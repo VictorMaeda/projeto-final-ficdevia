@@ -3,7 +3,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
-from engenharia_dados.dominio.seduc.servicos import CodigoServico
+from backend.dominio.seduc.servicos import CodigoServico
 
 
 class PerfilUsuario(StrEnum):

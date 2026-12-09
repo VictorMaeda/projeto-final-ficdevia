@@ -5,8 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
-from engenharia_dados.dominio.seduc.servicos import CodigoServico
-from engenharia_dados.esquemas.solicitacao import SituacaoSolicitacao
+from backend.dominio.seduc.servicos import CodigoServico
+from backend.esquemas.solicitacao import SituacaoSolicitacao
 
 VERSAO_ESQUEMA_RESPOSTA = "1.0.0"
 

@@ -1,8 +1,8 @@
 # controle das mudancas de estado de cada solicitacao
 from sqlalchemy.orm import Session
 
-from engenharia_dados.banco.modelos import HistoricoEstado, Solicitacao
-from engenharia_dados.esquemas.solicitacao import SituacaoSolicitacao
+from backend.banco.modelos import HistoricoEstado, Solicitacao
+from backend.esquemas.solicitacao import SituacaoSolicitacao
 
 
 class ErroTransicaoInvalida(ValueError):

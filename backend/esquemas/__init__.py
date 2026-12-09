@@ -1,13 +1,13 @@
 # exporta os esquemas base da fase 1
-from engenharia_dados.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
-from engenharia_dados.esquemas.dicionario_resposta import (
+from backend.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
+from backend.esquemas.dicionario_resposta import (
     VERSAO_ESQUEMA_RESPOSTA,
     DadosRevisao,
     DecisaoRevisao,
     DicionarioResposta,
     RespostaPublica,
 )
-from engenharia_dados.esquemas.solicitacao import (
+from backend.esquemas.solicitacao import (
     FormatoEntrada,
     NovaSolicitacao,
     NovoAnexo,

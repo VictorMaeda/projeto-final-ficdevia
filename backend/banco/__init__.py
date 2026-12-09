@@ -1,12 +1,12 @@
 # exporta conexao e tabelas base do banco
-from engenharia_dados.banco.conexao import (
+from backend.banco.conexao import (
     Base,
     abrir_sessao,
     criar_engine_banco,
     criar_fabrica_sessao,
     criar_tabelas,
 )
-from engenharia_dados.banco.modelos import (
+from backend.banco.modelos import (
     Anexo,
     DicionarioRespostaTabela,
     EventoAuditoria,

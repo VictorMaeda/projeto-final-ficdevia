@@ -15,7 +15,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from engenharia_dados.banco.conexao import Base
+from backend.banco.conexao import Base
 
 
 def _agora_utc() -> datetime:

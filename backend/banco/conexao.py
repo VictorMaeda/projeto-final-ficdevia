@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from engenharia_dados.configuracao import carregar_configuracao
+from backend.configuracao import carregar_configuracao
 
 
 class Base(DeclarativeBase):

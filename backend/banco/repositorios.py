@@ -5,7 +5,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from engenharia_dados.banco.modelos import (
+from backend.banco.modelos import (
     DicionarioRespostaTabela,
     EventoAuditoria,
     HistoricoEstado,
@@ -13,19 +13,19 @@ from engenharia_dados.banco.modelos import (
     Solicitacao,
     Solicitante,
 )
-from engenharia_dados.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
-from engenharia_dados.esquemas.dicionario_resposta import (
+from backend.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
+from backend.esquemas.dicionario_resposta import (
     DadosRevisao,
     DecisaoRevisao,
     DicionarioResposta,
     RespostaPublica,
 )
-from engenharia_dados.esquemas.solicitacao import (
+from backend.esquemas.solicitacao import (
     NovaSolicitacao,
     NovoSolicitante,
     SituacaoSolicitacao,
 )
-from engenharia_dados.servicos.estados import mudar_estado
+from backend.servicos.estados import mudar_estado
 
 
 class ErroAcessoNegado(PermissionError):

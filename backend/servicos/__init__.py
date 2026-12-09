@@ -1,5 +1,5 @@
 # exporta o controle de estados das solicitacoes
-from engenharia_dados.servicos.estados import (
+from backend.servicos.estados import (
     TRANSICOES_PERMITIDAS,
     ErroTransicaoInvalida,
     exige_nova_versao,
