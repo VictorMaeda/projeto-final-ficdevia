@@ -1,5 +1,5 @@
 /* Texto de tarefa legível; metadados ficam em uma escala secundária. */
-:root{--muted:#627367}
+:root{--muted:#5e6b83}
 .brand-name{font-size:1.08rem;white-space:nowrap}
 .brand-subtitle{font-size:.75rem;line-height:1.5}
 .nav-section-label,.sidebar-meta,.hero-eyebrow,.eyebrow{font-size:.75rem}
@@ -21,10 +21,31 @@ table,th,.protocol,.chart-panel table td,.chart-panel table th{font-size:.8125re
 .stat-caption,.table-subtext,.field-hint,.file-size,.source-item small,
 .definition-grid dt,.user-role,.bar-row,.method-note,.quick-note,.chat-time,
 .footer,.top-date,.breadcrumb,.table-footer,.service-card .card-code,
-.school-card p,.report-card p,.chart-panel summary{color:#5e6d5b}
-.line-chart text{fill:#637058}
-.review-note,.support-card p{color:#5e6d5b}
+.school-card p,.report-card p,.chart-panel summary{color:var(--muted)}
+.line-chart text{fill:var(--muted)}
+.review-note,.support-card p{color:var(--muted)}
 .badge-amber{color:#805b20}.badge-blue{color:#49658d}
+.badge-success{background:#e7f2ec;color:#286546}
+/* Paleta institucional inspirada na referência da SEDUC enviada pelo usuário. */
+.topbar{background:linear-gradient(110deg,var(--primary),var(--sidebar));border-bottom:3px solid var(--accent)}
+.topbar .breadcrumb,.topbar .breadcrumb strong,.topbar .top-date,.topbar .user-name,.topbar .user-button{color:#fff}
+.topbar .user-role{color:#d9e3f7}
+.topbar .header-divider{background:#ffffff40}
+.topbar .avatar{background:#edf2f9;color:var(--primary)}
+.topbar .icon-button,.topbar .btn-secondary{color:#fff;border-color:#ffffff66;background:#ffffff0d}
+.topbar .icon-button:hover,.topbar .btn-secondary:hover{background:#ffffff24}
+.topbar .notification-button:after{background:#59c8ef;border-color:var(--sidebar)}
+.sidebar{background:linear-gradient(180deg,var(--sidebar),#192d73)}
+.brand-icon{background:#fff;color:var(--primary)}
+.nav-item.active{background:var(--highlight);color:var(--sidebar);box-shadow:inset 3px 0 var(--accent)}
+.sidebar-help a{color:#d5edfc}
+.demo-light{background:#59c8ef}
+.hero{background:linear-gradient(110deg,var(--deep),var(--primary));border-bottom:3px solid var(--accent)}
+.hero p{color:#e1e8f7}
+.hero .btn-highlight{background:#dce3e9;color:var(--sidebar)}
+.hero .btn-highlight:hover{background:#fff}
+.hero .btn-secondary{background:#ffffff12;color:#fff;border-color:#ffffff80}
+.hero .btn-secondary:hover{background:#ffffff26}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:760px){.hero-eyebrow{font-size:.6875rem}.btn,.btn-sm{font-size:.8125rem}.service-card p,.service-card h3{font-size:.875rem}.form-actions p{max-width:none;font-size:.75rem}.stat-top{font-size:.8125rem}}
 @media(max-width:430px){.nav-section-label{font-size:.75rem}.service-card .card-code{font-size:.75rem}.stat-caption{font-size:.75rem}.brand-name{font-size:1.08rem}}
