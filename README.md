@@ -4,15 +4,26 @@ Versão preliminar local do portal de atendimento educacional do projeto final, 
 
 ## Executar
 
-Requisitos: Python 3.12 ou superior e as dependências do pyproject.toml compartilhado. Esta versão não exige Node, chave de IA nem configuração de banco para executar a demonstração.
+Use **Python 3.12.16**, a versão validada para o grupo e fixada em .python-version. O pyproject.toml declara o mínimo de Python 3.12; para reproduzir o ambiente do projeto, utilize a versão fixada. Esta versão não exige Node, chave de IA nem configuração de banco para executar a demonstração.
 
 Prepare o ambiente uma vez:
 
 ```bash
-uv sync
+uv sync --locked
 ```
 
-Como alternativa ao uv, use um ambiente virtual com Python 3.12 ou superior e instale com pip install -r requirements.txt.
+O uv utiliza a versão fixada e cria ou sincroniza a pasta .venv. O arquivo uv.lock registra as versões das dependências para toda a equipe. O SQLAlchemy validado neste ambiente é **2.1.10**. O pip também faz parte do ambiente de desenvolvimento.
+
+Se preferir trabalhar com o ambiente ativado, no Linux ou macOS:
+
+```bash
+source .venv/bin/activate
+python --version
+python -m pip show sqlalchemy
+python run.py
+```
+
+No PowerShell do Windows, a ativação é .venv\\Scripts\\Activate.ps1. Para sair do ambiente ativado, execute deactivate.
 
 Na pasta do projeto, execute:
 
@@ -29,6 +40,43 @@ uv run python run.py --port 8001
 ```
 
 O acesso fica restrito ao computador local por padrão. Não use as contas de demonstração como autenticação de produção.
+
+## Ambiente Python e dependências
+
+| Arquivo ou pasta | Responsabilidade |
+|---|---|
+| .python-version | Seleciona Python 3.12.16 para os comandos do uv |
+| pyproject.toml | Declara as dependências da aplicação e do desenvolvimento |
+| uv.lock | Registra as versões resolvidas e deve acompanhar o código no Git |
+| requirements.txt | Permite instalar a aplicação com pip em ambiente virtual |
+| .venv/ | Guarda o interpretador e os pacotes instalados; fica fora do Git |
+| .vscode/settings.json | Aponta o editor para .venv e configura a descoberta de testes |
+
+Para adicionar dependências ao projeto e atualizar o lockfile, use uv add nome-do-pacote. Para ferramentas de desenvolvimento, use uv add --dev nome-do-pacote. O SQLAlchemy já está declarado nas dependências e instalado no ambiente.
+
+Como alternativa ao uv, com Python 3.12.16 instalado, crie o ambiente e instale a aplicação:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python run.py
+```
+
+O caminho via pip usa os intervalos de versão do pyproject.toml; a reprodução das versões exatas é feita com uv sync --locked. A instalação alternativa acima cobre a aplicação; o grupo de ferramentas de desenvolvimento é instalado pelo uv sync padrão.
+
+No VS Code, abra a pasta do projeto. A configuração compartilhada aponta para .venv. Se o editor já tiver outro interpretador selecionado, use Ctrl+Shift+P, execute Python: Select Interpreter e escolha .venv/bin/python no Linux/macOS ou .venv\\Scripts\\python.exe no Windows. Abra um terminal novo após a seleção.
+
+Se aparecer ModuleNotFoundError para sqlalchemy, confira o interpretador ativo:
+
+```bash
+python -c "import sys; print(sys.executable)"
+python -c "import sqlalchemy; print(sqlalchemy.__version__)"
+```
+
+O primeiro comando deve apontar para .venv. Para conferir o ambiente sem depender da ativação do terminal, use uv run python no lugar de python.
+
+Referências: [seleção de Python no uv](https://docs.astral.sh/uv/concepts/python-versions/), [sincronização de dependências](https://docs.astral.sh/uv/concepts/projects/sync/) e [interpretador do VS Code](https://code.visualstudio.com/docs/python/settings-reference).
 
 ## Contas fictícias
 

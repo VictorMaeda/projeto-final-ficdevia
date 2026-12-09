@@ -1,4 +1,4 @@
-"""Execute com python3 run.py e abra http://127.0.0.1:8000."""
+"""Execute com uv run python run.py ou com o ambiente .venv ativado."""
 
 from backend.server import main
 

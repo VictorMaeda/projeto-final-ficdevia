@@ -1,3 +1,4 @@
 # Dependências compartilhadas definidas no pyproject.toml de engenharia de dados.
-# Requer Python 3.12 ou superior. Alternativa a uv sync: pip install -r requirements.txt
+# Python padrão do grupo: 3.12.16, fixado em .python-version.
+# Alternativa a uv sync --locked: python -m pip install -r requirements.txt
 -e .
