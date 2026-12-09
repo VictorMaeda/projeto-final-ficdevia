@@ -1,0 +1,22 @@
+# arquivos ignorados no git
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+uv.lock
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+arquivos_salvos/
+logs/
