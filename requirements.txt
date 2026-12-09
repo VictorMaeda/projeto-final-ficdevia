@@ -1,0 +1,3 @@
+# Dependências compartilhadas definidas no pyproject.toml de engenharia de dados.
+# Requer Python 3.12 ou superior. Alternativa a uv sync: pip install -r requirements.txt
+-e .

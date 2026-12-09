@@ -1,0 +1,4 @@
+# Documentos do acervo devem ser preservados e comparados como arquivos binários.
+*.pdf binary
+*.docx binary
+*.xlsx binary

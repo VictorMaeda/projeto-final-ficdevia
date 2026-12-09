@@ -1,11 +1,140 @@
-# Engenharia de Dados - SEDUC-MT
+# SEDUC Atende
 
-Base inicial de dados, esquemas e persistencia do projeto.
+Versão preliminar local do portal de atendimento educacional do projeto final, integrada à base de engenharia de dados do grupo. As telas usam HTML, CSS e JavaScript puro e são atendidas por uma API em Python. O fluxo permite abrir uma solicitação, anexar documentos fictícios, acompanhar pendências, revisar uma minuta e disponibilizar a resposta aprovada. A gestão consulta cinco tabelas, cinco gráficos e relatórios com revisão independente.
 
-## Como rodar os testes
+## Executar
+
+Requisitos: Python 3.12 ou superior e as dependências do pyproject.toml compartilhado. Esta versão não exige Node, chave de IA nem configuração de banco para executar a demonstração.
+
+Prepare o ambiente uma vez:
 
 ```bash
-cp .env.example .env
 uv sync
+```
+
+Como alternativa ao uv, use um ambiente virtual com Python 3.12 ou superior e instale com pip install -r requirements.txt.
+
+Na pasta do projeto, execute:
+
+```bash
+uv run python run.py
+```
+
+Abra [http://127.0.0.1:8000](http://127.0.0.1:8000). O servidor deve permanecer em execução enquanto o portal é usado. Use Ctrl+C no terminal para encerrar. Não abra o HTML diretamente por file://, pois as telas precisam da API.
+
+Para outra porta:
+
+```bash
+uv run python run.py --port 8001
+```
+
+O acesso fica restrito ao computador local por padrão. Não use as contas de demonstração como autenticação de produção.
+
+## Contas fictícias
+
+Todas as contas usam a senha **demo123**. O botão de entrada permite escolher cidadão, revisor e gestor sem digitar as credenciais. Para os outros perfis, preencha o formulário de acesso.
+
+| Perfil | E-mail | Permissões na prévia |
+|---|---|---|
+| Ana Oliveira, cidadão | ana@demo.local | Seus pedidos, anexos, complementações, chat e avaliações |
+| Bruno Santos, outro cidadão | bruno@demo.local | Seus próprios pedidos; útil para conferir isolamento entre contas |
+| Clara Mendes, revisor | revisor@demo.local | Pedidos, fila, minutas e decisões individuais da equipe de demonstração |
+| Rafael Costa, gestor | gestor@demo.local | Indicadores agregados e revisão de relatórios; sem acesso a pedidos individuais |
+| Administrador técnico | admin@demo.local | Referências e navegação pública; sem decisão administrativa |
+
+Os usuários e papéis são fixos nesta versão. Não existe cadastro público nem gestão de usuários implementada.
+
+## O que está funcional
+
+- Catálogo dos dez serviços e formulários condicionais baseados nas fichas.
+- Envio de arquivos PDF, DOCX, JSON, XLSX, CSV, texto e áudio nos formatos configurados.
+- Validação de campos, extensão, tamanho, cabeçalho PDF, estrutura ZIP de DOCX/XLSX e sintaxe JSON. Isso não equivale a extração ou validação de autenticidade.
+- Limites da prévia: até dez anexos por pedido, dez MB por arquivo e 25 MB no corpo da requisição. A interface limita a soma a 24 MB para reservar espaço ao multipart.
+- Protocolo, acompanhamento, histórico e complementação.
+- Revisão humana com edição, justificativa, aprovação, devolução e solicitação de complementação.
+- Versões: uma decisão desatualizada é recusada; reabrir uma resposta exige nova revisão e suspende a disponibilização anterior.
+- Aprovação individual libera a versão correspondente para a conta proprietária do pedido.
+- Cinco tabelas e cinco gráficos de indicadores calculados pelo Python, com filtros de período, serviço e situação. As tabelas podem ser expandidas abaixo dos gráficos.
+- Exportação CSV da distribuição por serviço do recorte selecionado.
+- Geração de relatório demonstrativo por código e revisão gerencial com fotografia dos cinco conjuntos de indicadores. A versão aprovada pode ser baixada em texto.
+- Avaliação de atendimento respondido, com nota de um a cinco.
+- Chat demonstrativo com orientações preparadas e links das fontes; consulta de situação de protocolos autorizados.
+- Busca com seis escolas explicitamente fictícias, para demonstrar filtros.
+- Acesso aos documentos locais de referência; anexos pessoais são acessíveis apenas pela API com autorização.
+- Layout responsivo, rótulos de campos, foco visível, estados por texto, navegação por teclado e mensagens de carregamento/erro.
+
+## Integração com a engenharia de dados
+
+O pacote engenharia_dados contém a base compartilhada trazida da branch leonardo-ramos: configuração de conexão, modelos SQLAlchemy, repositórios, códigos de serviço, esquemas Pydantic, auditoria e controle de estados. O portal reutiliza seus códigos, validação das minutas, barreira de publicação e regras de transição. O adaptador mantém o formato usado pelo JavaScript.
+
+Os arquivos originais desse pacote foram preservados. A base da integração é o commit 8122881, já presente também na branch gabriel-branco no momento da comparação. A diferença principal conciliada foi o caminho das transições: correções, complementações e novas revisões agora percorrem estados permitidos pelo módulo compartilhado.
+
+O servidor web não instancia os repositórios SQL automaticamente e não aplica DATABASE_URL ao JSON. A conexão com o banco definitivo e as migrações permanecem com a engenharia de dados. O arquivo .env.example da base foi mantido; a configuração de banco só será necessária para o uso correspondente.
+
+Leia também a [documentação de engenharia de dados](docs/engenharia-dados.md).
+
+## Armazenamento provisório e integração futura
+
+Os bancos SQL e vetorial continuam em aberto. Para reproduzir a prévia, o repositório de demonstração salva os registros em **.local/demo.json**, com gravação atômica e exclusão mútua dentro do processo. Os arquivos originais enviados ficam em **.local/uploads**. Esses caminhos são ignorados pelo Git. Sessões ficam na memória e exigem novo login após reiniciar o servidor.
+
+O JSON é uma solução provisória local de processo único, não o banco escolhido para o projeto. Não execute dois servidores apontando para a mesma pasta de dados. A substituição pelo repositório SQL deve preservar as regras de acesso, versões, transações e contrato HTTP. O banco vetorial entrará no fluxo de indexação e recuperação do acervo.
+
+Para testar com outra pasta sem alterar a demonstração atual:
+
+```bash
+uv run python run.py --port 8001 --data-dir /tmp/seduc-teste
+```
+
+Uma pasta de dados nova recebe 36 pedidos fictícios. Para obter outra demonstração inicial, use uma pasta diferente. Encerrar e abrir usando a mesma pasta preserva pedidos, revisões, relatórios e anexos.
+
+## O que ainda depende da integração do grupo
+
+- OCR, transcrição de áudio, extração de documentos e conferência semântica.
+- Embeddings, índice vetorial, recuperação RAG, modelo de linguagem e agente coordenador.
+- Banco SQL, migrações e armazenamento definitivo de arquivos.
+- Autenticação de produção, gestão real de usuários/equipes e configuração de implantação.
+- Cadastro real de escolas e ofertas; consulta de vagas e integrações com sistemas da SEDUC.
+- Validação do acervo, atualidade das normas, contatos e procedimentos ainda incompletos, especialmente declarações escolares.
+
+O chat usa seleção de orientações por palavras-chave. A minuta individual utiliza as fichas; o relatório utiliza cálculos determinísticos. A interface identifica esse caráter demonstrativo. Nenhuma etapa desta versão afirma que executou IA, OCR ou emissão oficial. Documentos recebidos não são automaticamente autenticados. Os registros de auditoria da prévia cobrem ações da aplicação; os logs do agente e dos modelos dependem da integração futura.
+
+## Organização
+
+```text
+run.py                       Entrada do servidor
+backend/domain.py            Serviços, campos, fontes e dados fictícios
+backend/repository.py        Repositório JSON provisório
+backend/integracao_dados.py  Adaptador dos contratos compartilhados
+engenharia_dados/             Modelos, esquemas, repositórios e estados do grupo
+backend/server.py            API, autenticação demonstrativa e regras de acesso
+frontend/index.html          Estrutura da interface
+frontend/assets/css/         Estilos e adaptação a telas menores
+frontend/assets/js/api.js    Comunicação centralizada com o Python
+frontend/assets/js/app.js    Telas e comportamentos
+documentos/                  Acervo fornecido pelo grupo
+docs/                        Fichas, roadmap e contrato implementado
+tests/                       Testes de API, permissões e estados
+testes/                      Testes de integração com a engenharia de dados
+```
+
+## Verificar
+
+```bash
 uv run pytest
 ```
+
+A suíte executa os testes web e os testes de integração com os contratos e repositórios do grupo. Os testes usam um servidor e uma pasta temporários; não modificam os dados da demonstração usada no navegador. Eles verificam isolamento entre usuários, autorização, bloqueio de minutas, decisões por versão, arquivos, relatórios e persistência.
+
+## Demonstração sugerida
+
+1. Entre como cidadão e abra um pedido com dados fictícios.
+2. Confira o protocolo, a situação e o histórico.
+3. Troque para revisor, localize o protocolo e solicite complementação ou revise a minuta.
+4. Se houver pendência, volte à conta proprietária do pedido e complemente.
+5. Como revisor, edite a minuta e selecione Aprovar e disponibilizar.
+6. Como cidadão, consulte a resposta liberada e registre uma avaliação.
+7. Entre como gestor, aplique filtros, consulte as cinco tabelas/gráficos e gere um relatório.
+8. Revise o relatório e baixe a versão aprovada. Isso não aprova solicitações individuais.
+9. Encerre e reinicie o servidor para conferir a preservação dos registros; faça login novamente.
+
+Documentação: [fichas dos serviços](docs/fichas-servicos.md), [roadmap web](docs/roadmap-web.md) e [contrato da API preliminar](docs/api-preliminar.md).

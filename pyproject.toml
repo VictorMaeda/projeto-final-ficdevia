@@ -25,7 +25,7 @@ build-backend = "hatchling.build"
 packages = ["engenharia_dados"]
 
 [tool.pytest.ini_options]
-testpaths = ["testes"]
+testpaths = ["testes", "tests"]
 pythonpath = ["."]
 
 [tool.ruff]

@@ -20,3 +20,8 @@ uv.lock
 *.sqlite3
 arquivos_salvos/
 logs/
+
+# dados locais e ferramentas da interface web
+.local/
+node_modules/
+test-results/
