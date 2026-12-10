@@ -9,6 +9,7 @@ from engenharia_dados.banco.conexao_dados import (
     criar_fabrica_sessao_dados,
     criar_tabelas_dados,
 )
+from engenharia_dados.catalogo.acervo_seduc_web import sincronizar_acervo_web_seduc
 from engenharia_dados.catalogo.extrator_dres import popular_dim_dre
 from engenharia_dados.catalogo.seed_demonstracao import executar_seed_ficticio_operacional
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
@@ -75,8 +76,13 @@ def main(argv: list[str] | None = None) -> int:
         storage = ClienteSilo(config)
         storage.garantir_buckets()
         with abrir_sessao_dados(fabrica) as sessao:
-            res = sincronizar_acervo_local(sessao, storage, Path(args.acervo), config=config)
-        print(json.dumps(res.__dict__, ensure_ascii=False))
+            res_web = sincronizar_acervo_web_seduc(sessao, storage, config=config)
+            saida: dict[str, object] = {"acervo_web": res_web.__dict__}
+            acervo_path = Path(args.acervo)
+            if (acervo_path / "MANIFEST.json").exists():
+                res_local = sincronizar_acervo_local(sessao, storage, acervo_path, config=config)
+                saida["acervo_local"] = res_local.__dict__
+        print(json.dumps(saida, ensure_ascii=False))
         return 0
 
     if args.comando == "popular-dres":

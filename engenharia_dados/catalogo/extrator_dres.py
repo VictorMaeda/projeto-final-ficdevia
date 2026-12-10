@@ -108,14 +108,45 @@ def extrair_dres_de_portaria(diretorio_acervo: Path) -> list[dict[str, Any]]:
     return dres
 
 
-def popular_dim_dre(sessao: Session, diretorio_acervo: Path) -> dict[str, int]:
-    """Popula analytics_gold.dim_dre de forma idempotente e registra execucao."""
+def gerar_dres_catalogo_oficial() -> list[dict[str, Any]]:
+    """Retorna as 15 DREs/DME oficiais ja mapeadas com e-mails COGER quando DOC15 local nao esta presente."""
+    dres: list[dict[str, Any]] = []
+    for norm, email in EMAILS_DRE_OFICIAIS.items():
+        if norm == "METROPOLITANA":
+            nome = "DME Metropolitana"
+            municipio = "Cuiaba"
+        else:
+            municipio = norm.title()
+            nome = f"DRE {municipio}"
+        dres.append(
+            {
+                "codigo_dre": f"DRE_{norm.replace(' ', '_')}"[:40],
+                "nome": nome[:200],
+                "municipio_sede": municipio[:120],
+                "endereco": None,
+                "telefone": None,
+                "email": email,
+                "fonte_codigo": "COGER_OFICIAL",
+                "vigente": True,
+            }
+        )
+    return dres
+
+
+def popular_dim_dre(sessao: Session, diretorio_acervo: Path) -> dict[str, Any]:
+    """Popula analytics_gold.dim_dre de forma idempotente (DOC15 se existir, senao catalogo oficial COGER)."""
     from uuid import uuid4
     import time
 
     batch_id = f"dres-{uuid4().hex[:8]}"
     inicio = time.monotonic()
-    dres = extrair_dres_de_portaria(diretorio_acervo)
+    caminho_doc15 = diretorio_acervo / "originais" / "DOC15-Portaria-902-DO-2026-11-18.pdf"
+    if caminho_doc15.exists():
+        dres = extrair_dres_de_portaria(diretorio_acervo)
+        origem = "DOC15"
+    else:
+        dres = gerar_dres_catalogo_oficial()
+        origem = "COGER_OFICIAL"
     gravados, ignorados = RepositorioGold(sessao).upsert_dres(dres)
     RepositorioPipelineAuditoria(sessao).registrar_execucao(
         batch_id=batch_id,
@@ -127,5 +158,6 @@ def popular_dim_dre(sessao: Session, diretorio_acervo: Path) -> dict[str, int]:
         registros_gravados=gravados,
         registros_duplicados_ignorados=ignorados,
         duracao_ms=int((time.monotonic() - inicio) * 1000),
+        detalhes={"origem": origem},
     )
-    return {"lidos": len(dres), "gravados": gravados, "ignorados": ignorados}
+    return {"origem": origem, "lidos": len(dres), "gravados": gravados, "ignorados": ignorados}

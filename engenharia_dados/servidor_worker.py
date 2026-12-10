@@ -10,6 +10,7 @@ from engenharia_dados.banco.conexao_dados import (
     criar_fabrica_sessao_dados,
     criar_tabelas_dados,
 )
+from engenharia_dados.catalogo.acervo_seduc_web import sincronizar_acervo_web_seduc
 from engenharia_dados.catalogo.extrator_dres import popular_dim_dre
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
@@ -62,17 +63,18 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
         return {"etapa": etapa, "servicos_seduc": servicos}
 
     if etapa == "sincronizar-acervo":
-        acervo_dir = _resolver_acervo_dir()
-        if not (acervo_dir / "MANIFEST.json").exists():
-            return {
-                "etapa": etapa,
-                "status": "ignorado",
-                "motivo": f"Acervo nao encontrado em '{acervo_dir}'.",
-            }
         storage.garantir_buckets()
         with abrir_sessao_dados(fabrica) as sessao:
-            res = sincronizar_acervo_local(sessao, storage, acervo_dir, config=config)
-        return {"etapa": etapa, **res.__dict__}
+            res_web = sincronizar_acervo_web_seduc(sessao, storage, config=config)
+            saida_acervo: dict[str, Any] = {
+                "etapa": etapa,
+                "acervo_web": res_web.__dict__,
+            }
+            acervo_dir = _resolver_acervo_dir()
+            if (acervo_dir / "MANIFEST.json").exists():
+                res_local = sincronizar_acervo_local(sessao, storage, acervo_dir, config=config)
+                saida_acervo["acervo_local"] = res_local.__dict__
+        return saida_acervo
 
     if etapa == "coletar-fontes-abertas":
         storage.garantir_buckets()
@@ -88,16 +90,8 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
         return {"etapa": etapa, **saida}
 
     if etapa == "popular-dres":
-        acervo_dir = _resolver_acervo_dir()
-        doc15 = acervo_dir / "originais" / "DOC15-Portaria-902-DO-2026-11-18.pdf"
-        if not doc15.exists():
-            return {
-                "etapa": etapa,
-                "status": "ignorado",
-                "motivo": f"DOC15 nao encontrado em '{doc15}'.",
-            }
         with abrir_sessao_dados(fabrica) as sessao:
-            res = popular_dim_dre(sessao, acervo_dir)
+            res = popular_dim_dre(sessao, _resolver_acervo_dir())
         return {"etapa": etapa, **res}
 
     if etapa == "coletar-inep-e-convenios":

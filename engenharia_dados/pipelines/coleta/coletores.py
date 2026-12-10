@@ -19,7 +19,8 @@ URL_ICAL_SECRETARIO = (
     "agenda.secretario%40edu.mt.gov.br/public/basic.ics"
 )
 URL_CKAN_MT = "https://dadosabertos.mt.gov.br/api/3/action/package_search"
-URL_PNCP_CONTRATACOES = "https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao"
+URL_PNCP_SEARCH = "https://pncp.gov.br/api/search/"
+URL_PNCP_CONTRATACOES = URL_PNCP_SEARCH
 
 CATALOGO_SERVICOS_SEDUC: list[dict[str, str]] = [
     {
@@ -324,31 +325,82 @@ def coletar_pncp_seduc(
     cnpj: str = "03507415000810",
     data_inicial: str = "20260101",
     data_final: str = "20261231",
+    max_paginas: int = 10,
+    tamanho_pagina: int = 50,
     config: ConfiguracaoDados | None = None,
 ) -> dict[str, Any]:
-    """Consulta contratacoes publicadas no PNCP com resiliencia a timeouts e DLQ (RF12)."""
+    """Consulta contratacoes publicadas pela SEDUC-MT no PNCP (/api/search/) com paginacao, idempotencia e DLQ."""
     import httpx
 
     cfg = config or carregar_configuracao_dados()
     batch_id = f"pncp-{uuid4().hex[:8]}"
     inicio = time.monotonic()
     repo_aud = RepositorioPipelineAuditoria(sessao)
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        ),
+        "Accept": "application/json",
+    }
 
     try:
-        resp = httpx.get(
-            URL_PNCP_CONTRATACOES,
-            params={
-                "dataInicial": data_inicial,
-                "dataFinal": data_final,
-                "cnpj": cnpj,
-                "pagina": 1,
-                "tamanhoPagina": 50,
-            },
-            timeout=cfg.pipeline_http_timeout_seconds,
-        )
-        resp.raise_for_status()
-        dados = resp.json()
-        payload = json.dumps(dados, ensure_ascii=False).encode("utf-8")
+        itens_brutos: list[dict[str, Any]] = []
+        total_reportado: int | None = None
+        paginas_lidas = 0
+
+        for pagina in range(1, max_paginas + 1):
+            resp = None
+            ultimo_erro: Exception | None = None
+            for tentativa in range(1, 4):
+                try:
+                    resp = httpx.get(
+                        URL_PNCP_SEARCH,
+                        params={
+                            "q": cnpj,
+                            "tipos_documento": "edital",
+                            "ordenacao": "-data",
+                            "pagina": pagina,
+                            "tam_pagina": tamanho_pagina,
+                        },
+                        headers=headers,
+                        timeout=max(float(cfg.pipeline_http_timeout_seconds), 30.0),
+                        follow_redirects=True,
+                    )
+                    resp.raise_for_status()
+                    ultimo_erro = None
+                    break
+                except Exception as exc:
+                    ultimo_erro = exc
+                    if tentativa < 3:
+                        time.sleep(2 * tentativa)
+            if ultimo_erro is not None or resp is None:
+                raise ultimo_erro or RuntimeError("Falha ao consultar API PNCP.")
+
+            dados_pag = resp.json()
+            if total_reportado is None and isinstance(dados_pag, dict):
+                total_reportado = dados_pag.get("total")
+            lote = dados_pag.get("items", []) if isinstance(dados_pag, dict) else []
+            if not lote:
+                break
+            paginas_lidas += 1
+            itens_brutos.extend(lote)
+            if len(lote) < tamanho_pagina or (
+                total_reportado is not None and len(itens_brutos) >= int(total_reportado)
+            ):
+                break
+
+        # Filtra estritamente contratacoes do CNPJ da SEDUC-MT
+        itens_seduc = [
+            row
+            for row in itens_brutos
+            if str(row.get("orgao_cnpj") or "").strip() == cnpj
+        ]
+
+        payload = json.dumps(
+            {"cnpj": cnpj, "total": len(itens_seduc), "items": itens_seduc},
+            ensure_ascii=False,
+        ).encode("utf-8")
         sha = calcular_sha256_bytes(payload)
         storage.enviar_se_ausente(
             cfg.bucket_bronze,
@@ -358,31 +410,58 @@ def coletar_pncp_seduc(
             content_type="application/json",
         )
 
-        itens_brutos = dados.get("data", []) if isinstance(dados, dict) else []
+        vistos: set[str] = set()
         normalizados: list[dict[str, Any]] = []
-        for row in itens_brutos:
-            ctrl = str(row.get("numeroControlePNCP", "")).strip()
-            if not ctrl:
+        for row in itens_seduc:
+            ctrl = str(
+                row.get("numero_controle_pncp") or row.get("numeroControlePNCP") or ""
+            ).strip()
+            if not ctrl or ctrl in vistos:
                 continue
-            objeto = str(row.get("objetoCompra", "")).strip()
-            ano = int(row.get("anoCompra") or 2026)
-            valor_est = row.get("valorTotalEstimado")
+            vistos.add(ctrl)
+
+            objeto = str(
+                row.get("description") or row.get("title") or row.get("objetoCompra") or ""
+            ).strip()
+            try:
+                ano = int(row.get("ano") or row.get("anoCompra") or 2026)
+            except (TypeError, ValueError):
+                ano = 2026
+
+            valor_est = row.get("valor_total_estimado")
+            if valor_est is None:
+                valor_est = row.get("valor_global")
+            if valor_est is None:
+                valor_est = row.get("valor_total_homologado")
+            if valor_est is None:
+                valor_est = row.get("valorTotalEstimado")
+
+            pub_raw = row.get("data_publicacao_pncp") or row.get("dataPublicacaoPncp")
+            data_pub = None
+            if pub_raw and isinstance(pub_raw, str) and len(pub_raw) >= 10:
+                try:
+                    data_pub = date.fromisoformat(pub_raw[:10])
+                except ValueError:
+                    data_pub = None
+
             row_hash = calcular_sha256_bytes(
                 json.dumps(row, sort_keys=True, default=str).encode("utf-8")
             )
             normalizados.append(
                 {
-                    "numero_controle_pncp": ctrl,
+                    "numero_controle_pncp": ctrl[:120],
                     "ano_compra": ano,
-                    "modalidade": row.get("modalidadeNome"),
+                    "modalidade": (
+                        str(row.get("modalidade_licitacao_nome") or row.get("modalidadeNome") or "")[:120]
+                        or None
+                    ),
                     "objeto": objeto or "Sem descricao",
                     "valor_estimado": valor_est,
-                    "situacao": row.get("situacaoCompraNome"),
-                    "data_publicacao": (
-                        date.fromisoformat(row["dataPublicacaoPncp"][:10])
-                        if row.get("dataPublicacaoPncp")
-                        else None
+                    "situacao": (
+                        str(row.get("situacao_nome") or row.get("situacaoCompraNome") or "")[:80]
+                        or None
                     ),
+                    "data_publicacao": data_pub,
                     "data_atualizacao": datetime.now(UTC),
                     "row_hash": row_hash,
                 }
@@ -400,14 +479,21 @@ def coletar_pncp_seduc(
             registros_gravados=gravados,
             registros_duplicados_ignorados=ignorados,
             duracao_ms=duracao_ms,
+            detalhes={"paginas_lidas": paginas_lidas, "total_api": total_reportado},
         )
-        return {"batch_id": batch_id, "lidos": len(normalizados), "gravados": gravados, "ignorados": ignorados}
+        return {
+            "batch_id": batch_id,
+            "paginas": paginas_lidas,
+            "lidos": len(normalizados),
+            "gravados": gravados,
+            "ignorados": ignorados,
+        }
     except Exception as exc:
         duracao_ms = int((time.monotonic() - inicio) * 1000)
         repo_aud.enviar_para_dlq(
             batch_id=batch_id,
             fonte="pncp_api",
-            caminho_bruto=f"{URL_PNCP_CONTRATACOES}?cnpj={cnpj}",
+            caminho_bruto=f"{URL_PNCP_SEARCH}?q={cnpj}",
             etapa_falha="coleta_pncp",
             tipo_erro=type(exc).__name__,
             mensagem_erro=str(exc),
