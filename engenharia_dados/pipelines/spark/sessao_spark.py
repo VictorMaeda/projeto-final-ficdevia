@@ -15,6 +15,11 @@ def criar_sessao_spark(
     from pyspark.sql import SparkSession
 
     cfg = config or carregar_configuracao_dados()
+    extra_packages = [
+        "org.apache.hadoop:hadoop-aws:3.3.4",
+        "com.amazonaws:aws-java-sdk-bundle:1.12.262",
+    ]
+
     builder = (
         SparkSession.builder.appName(app_name)
         .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
@@ -28,11 +33,16 @@ def criar_sessao_spark(
         .config("spark.hadoop.fs.s3a.path.style.access", "true")
         .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
         .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
+        .config(
+            "spark.hadoop.fs.s3a.aws.credentials.provider",
+            "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
+        )
     )
     if master:
         builder = builder.master(master)
 
-    if cfg.openmetadata_jwt_token is not None:
+    if cfg.openmetadata_jwt_token is not None and cfg.openmetadata_jwt_token.get_secret_value().strip():
+        extra_packages.append("io.openlineage:openlineage-spark_2.12:1.24.2")
         base_om = cfg.openmetadata_api_url.removesuffix("/api/v1")
         builder = (
             builder.config(
@@ -50,4 +60,4 @@ def criar_sessao_spark(
             .config("spark.openlineage.namespace", "seduc_mt_spark")
         )
 
-    return configure_spark_with_delta_pip(builder).getOrCreate()
+    return configure_spark_with_delta_pip(builder, extra_packages=extra_packages).getOrCreate()
