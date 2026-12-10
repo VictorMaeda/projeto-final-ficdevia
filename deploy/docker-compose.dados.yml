@@ -80,6 +80,7 @@ services:
       EXTRACTION_AUDIO_PROVIDER: ${EXTRACTION_AUDIO_PROVIDER:-auto}
       EXTRACTION_OCR_PROVIDER: ${EXTRACTION_OCR_PROVIDER:-auto}
       OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
+      OPENMETADATA_JWT_TOKEN: ${OPENMETADATA_JWT_TOKEN:-}
       OPENMETADATA_ADMIN_EMAIL: ${OPENMETADATA_ADMIN_EMAIL:-admin@open-metadata.org}
       OPENMETADATA_ADMIN_PASSWORD: ${OPENMETADATA_ADMIN_PASSWORD:-admin}
     command: ["python", "-m", "engenharia_dados.servidor_worker"]
@@ -92,6 +93,7 @@ services:
       retries: 5
     volumes:
       - acervo_data:/acervo:ro
+      - inep_cache:/tmp/inep_2025
     networks:
       - seduc-net
 
@@ -298,7 +300,7 @@ services:
       SILO_ENDPOINT: http://silo:9000
       SILO_ACCESS_KEY: ${SILO_ACCESS_KEY:-seduc_silo_admin}
       SILO_SECRET_KEY: ${SILO_SECRET_KEY}
-      CATALINA_OPTS: "-DHOP_CONFIG_FOLDER=/hop/config -DHOP_AUDIT_FOLDER=/hop/audit -DPOSTGRES_HOST=postgres -DPOSTGRES_PORT=5432 -DPOSTGRES_DB=${POSTGRES_DB:-seduc_dados} -DPOSTGRES_USER=${POSTGRES_USER:-seduc_admin} -DPOSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
+      CATALINA_OPTS: "-DHOP_CONFIG_FOLDER=/hop/config -DHOP_AUDIT_FOLDER=/hop/audit -DHOP_PLUGIN_BASE_FOLDERS=/usr/local/tomcat/plugins -DHOP_SHARED_JDBC_FOLDERS=/usr/local/tomcat/jdbc-drivers -DHOP_LOG_LEVEL=Basic -DPOSTGRES_HOST=postgres -DPOSTGRES_PORT=5432 -DPOSTGRES_DB=${POSTGRES_DB:-seduc_dados} -DPOSTGRES_USER=${POSTGRES_USER:-seduc_admin} -DPOSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
     volumes:
       - hop_config:/hop/config
       - hop_audit:/hop/audit
@@ -325,6 +327,7 @@ services:
       HOP_PROJECT_NAME: seduc-mt-dados
       HOP_RUN_CONFIG: local
       HOP_FILE_PATH: ${HOP_FILE_PATH:-/files/workflows/wf_ingestao_mestre.hwf}
+      HOP_DRIVERS_DOWNLOAD: postgresql
       HOP_OPTIONS: "-Xmx1024m -DPOSTGRES_HOST=postgres -DPOSTGRES_PORT=5432 -DPOSTGRES_DB=${POSTGRES_DB:-seduc_dados} -DPOSTGRES_USER=${POSTGRES_USER:-seduc_admin} -DPOSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
@@ -375,6 +378,7 @@ volumes:
   acervo_data:
   caddy_data:
   caddy_config:
+  inep_cache:
 
 networks:
   seduc-net:
