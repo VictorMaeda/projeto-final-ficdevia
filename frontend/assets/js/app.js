@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { requestExamples } from './request-examples.js';
 
 const paths = {
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
@@ -158,11 +159,66 @@ function renderField(f) {
   return `<div class="field"><label for="field-${e(f.key)}">${e(f.label)}${!f.required ? '<span class="optional">opcional</span>' : ''}</label>${f.type === 'select' ? `<select id="field-${e(f.key)}" name="${e(f.key)}" ${f.required ? 'required' : ''}>${option('', 'Selecione')}${f.options.map(v => option(v)).join('')}</select>` : `<input id="field-${e(f.key)}" name="${e(f.key)}" type="${e(f.type)}" maxlength="1000" ${f.required ? 'required' : ''} placeholder="${f.required ? 'Informe ou indique se não souber' : 'Preencha se souber'}">`}<span class="field-error" data-error="${e(f.key)}"></span></div>`;
 }
 
+function requestExamplePicker() {
+  return `<section class="form-section request-examples" aria-labelledby="request-examples-title">
+    <h2 id="request-examples-title">Preencher com um exemplo de teste</h2>
+    <p>Escolha um dos 10 pedidos fictícios. O exemplo preenche o serviço, o estudante, os campos e a descrição, incluindo anexos quando houver.</p>
+    <div class="field"><label for="request-example">Exemplo de solicitação</label>
+      <select id="request-example" aria-describedby="request-example-hint">${option('', 'Selecione um exemplo…')}${requestExamples.map((example, i) => option(example.id, `${i + 1}. ${example.title}`)).join('')}</select>
+      <p id="request-example-hint" class="field-hint" role="status">Você pode editar tudo antes de clicar em Enviar solicitação.</p>
+    </div>
+    <div class="button-row"><button type="button" class="btn btn-secondary btn-sm" data-action="reapply-request-example" disabled>${icon('renew', 15)}Preencher novamente</button><button type="button" class="btn btn-secondary btn-sm" data-action="clear-request-form">Limpar formulário</button></div>
+  </section>`;
+}
+
+function resetRequestForm(serviceId) {
+  const form = $('#request-form');
+  form.reset();
+  $('#service-select').value = serviceId;
+  updateService(serviceId);
+  $('#beneficiary').dispatchEvent(new Event('change', { bubbles: true }));
+  form.querySelectorAll('[aria-invalid]').forEach(input => input.removeAttribute('aria-invalid'));
+  form.querySelectorAll('.field-error').forEach(label => { label.textContent = ''; });
+  $('#request-error').textContent = '';
+  state.files = []; addFiles([]);
+  $('#request-example').dataset.appliedExample = '';
+  $('[data-action="reapply-request-example"]').disabled = true;
+  $('#request-example-hint').textContent = 'Você pode editar tudo antes de clicar em Enviar solicitação.';
+}
+
+function applyRequestExample(id) {
+  const example = requestExamples.find(item => item.id === id);
+  if (!example || !$('#request-form')) return;
+  if (state.submission?.record) {
+    $('#request-example').value = $('#request-example').dataset.appliedExample || '';
+    toast('Este pedido já foi salvo. Conclua o envio ou abra uma nova solicitação.', true);
+    return;
+  }
+  resetRequestForm(example.id);
+  $('#request-example').value = example.id;
+  $('#request-example').dataset.appliedExample = example.id;
+  $('#request-purpose').value = example.purpose;
+  $('#beneficiary').value = example.beneficiary;
+  $('#beneficiary').dispatchEvent(new Event('change', { bubbles: true }));
+  $('#student-name').value = example.student;
+  $('#relationship').value = example.relationship;
+  for (const [key, value] of Object.entries(example.fields)) {
+    const input = $('#request-form').elements.namedItem(key);
+    if (input) input.value = value;
+  }
+  $('#request-description').value = example.description;
+  addFiles((example.files || []).map(file => new File([file.content], file.name, { type: file.type })));
+  $('[data-action="reapply-request-example"]').disabled = false;
+  const count = example.files?.length || 0;
+  $('#request-example-hint').textContent = `${example.title}: formulário preenchido${count ? ` com ${count} anexo${count > 1 ? 's' : ''} fictício${count > 1 ? 's' : ''}` : ', sem anexos'}. Edite se quiser e clique em Enviar solicitação para registrar.`;
+  toast('Exemplo preenchido. Confira e envie quando quiser.');
+}
+
 function newRequest(query) {
   if (!requireRole(['cidadao'])) return;
   state.files = []; state.submission = null;
   const selected = service(query.get('servico')) || service('SED01');
-  $('#main').innerHTML = heading('Vamos cuidar do seu pedido.', 'Conte o que precisa. Você poderá acompanhar todas as etapas pelo protocolo.', button('Meus pedidos', '#/solicitacoes', 'folder', 'btn-secondary'), 'NOVA SOLICITAÇÃO') + `<div class="form-progress"><span class="current">${icon('checklist', 15)}Preencha o pedido</span><i></i><span>${icon('users', 15)}Revisão da equipe</span><i></i><span>${icon('chat', 15)}Resposta no portal</span></div><div class="two-columns"><form class="panel" id="request-form" novalidate><div class="form-section"><div class="form-section-title"><span class="step-number">1</span><h2>Sobre o atendimento</h2></div><div class="form-grid"><div class="field"><label for="service-select">Serviço</label><select id="service-select" name="service_id">${state.services.map(s => option(s.id, s.title, selected.id)).join('')}</select></div><div class="field"><label for="request-purpose">O que você precisa?</label><select name="purpose" id="request-purpose">${['Orientação', 'Registro de pedido', 'Conferência de documentos'].map(v => option(v)).join('')}</select></div></div><div id="service-note"></div></div><div class="form-section"><div class="form-section-title"><span class="step-number">2</span><h2>Quem será atendido?</h2></div><div class="form-grid"><div class="field"><label for="requester-name">Solicitante</label><input id="requester-name" value="${e(state.user.name)}" readonly></div><div class="field"><label for="beneficiary">Para quem é o pedido?</label><select id="beneficiary" name="beneficiary">${option('self', 'Para mim')}${option('other', 'Para outro estudante')}</select></div></div><div class="form-grid hidden" id="student-fields"><div class="field"><label for="student-name">Nome do estudante</label><input id="student-name" name="student" maxlength="150" placeholder="Nome fictício do estudante"><span class="field-error" data-error="student"></span></div><div class="field"><label for="relationship">Seu vínculo com o estudante</label><select id="relationship" name="relationship">${option('', 'Selecione')}${['Mãe / pai', 'Responsável legal', 'Representante', 'Outro'].map(v => option(v)).join('')}</select><span class="field-error" data-error="relationship"></span></div></div></div><div class="form-section"><div class="form-section-title"><span class="step-number">3</span><h2>Informações do serviço</h2></div><div class="form-grid" id="dynamic-fields"></div><div class="field"><label for="request-description">Conte um pouco mais sobre seu pedido</label><textarea id="request-description" name="description" maxlength="5000" required placeholder="Descreva o que precisa e o que gostaria de esclarecer."></textarea><span class="field-error" data-error="description"></span></div></div><div class="form-section"><div class="form-section-title"><span class="step-number">4</span><h2>Documentos e anexos</h2></div><label class="dropzone" id="dropzone" for="request-files">${icon('upload', 29)}<p><strong>Escolha os arquivos</strong> ou arraste para esta área</p><small>PDF, DOCX, JSON, XLSX, CSV, texto ou áudio · Até 10 MB por arquivo</small><input id="request-files" type="file" multiple accept="${state.meta.upload.extensions.join(',')}"></label><ul class="file-list" id="selected-files"></ul><p class="field-hint">Até 10 arquivos e 25 MB por envio. Utilize somente documentos fictícios.</p><div class="form-error" id="request-error" role="alert"></div></div><div class="form-actions"><p>${icon('shield', 13)}Seu pedido será acompanhado pela equipe.</p><div class="button-row">${button('Cancelar', '#/solicitacoes', 'close', 'btn-secondary')}<button type="submit" class="btn" id="submit-request">${icon('plus', 16)}Enviar solicitação</button></div></div></form><aside class="aside-stack sticky-aside" id="service-aside"></aside></div>`;
+  $('#main').innerHTML = heading('Vamos cuidar do seu pedido.', 'Conte o que precisa. Você poderá acompanhar todas as etapas pelo protocolo.', button('Meus pedidos', '#/solicitacoes', 'folder', 'btn-secondary'), 'NOVA SOLICITAÇÃO') + `<div class="form-progress"><span class="current">${icon('checklist', 15)}Preencha o pedido</span><i></i><span>${icon('users', 15)}Revisão da equipe</span><i></i><span>${icon('chat', 15)}Resposta no portal</span></div><div class="two-columns"><form class="panel" id="request-form" novalidate>${requestExamplePicker()}<div class="form-section"><div class="form-section-title"><span class="step-number">1</span><h2>Sobre o atendimento</h2></div><div class="form-grid"><div class="field"><label for="service-select">Serviço</label><select id="service-select" name="service_id">${state.services.map(s => option(s.id, s.title, selected.id)).join('')}</select></div><div class="field"><label for="request-purpose">O que você precisa?</label><select name="purpose" id="request-purpose">${['Orientação', 'Registro de pedido', 'Conferência de documentos'].map(v => option(v)).join('')}</select></div></div><div id="service-note"></div></div><div class="form-section"><div class="form-section-title"><span class="step-number">2</span><h2>Quem será atendido?</h2></div><div class="form-grid"><div class="field"><label for="requester-name">Solicitante</label><input id="requester-name" value="${e(state.user.name)}" readonly></div><div class="field"><label for="beneficiary">Para quem é o pedido?</label><select id="beneficiary" name="beneficiary">${option('self', 'Para mim')}${option('other', 'Para outro estudante')}</select></div></div><div class="form-grid hidden" id="student-fields"><div class="field"><label for="student-name">Nome do estudante</label><input id="student-name" name="student" maxlength="150" placeholder="Nome fictício do estudante"><span class="field-error" data-error="student"></span></div><div class="field"><label for="relationship">Seu vínculo com o estudante</label><select id="relationship" name="relationship">${option('', 'Selecione')}${['Mãe / pai', 'Responsável legal', 'Representante', 'Outro'].map(v => option(v)).join('')}</select><span class="field-error" data-error="relationship"></span></div></div></div><div class="form-section"><div class="form-section-title"><span class="step-number">3</span><h2>Informações do serviço</h2></div><div class="form-grid" id="dynamic-fields"></div><div class="field"><label for="request-description">Conte um pouco mais sobre seu pedido</label><textarea id="request-description" name="description" maxlength="5000" required placeholder="Descreva o que precisa e o que gostaria de esclarecer."></textarea><span class="field-error" data-error="description"></span></div></div><div class="form-section"><div class="form-section-title"><span class="step-number">4</span><h2>Documentos e anexos</h2></div><label class="dropzone" id="dropzone" for="request-files">${icon('upload', 29)}<p><strong>Escolha os arquivos</strong> ou arraste para esta área</p><small>PDF, DOCX, JSON, XLSX, CSV, texto ou áudio · Até 10 MB por arquivo</small><input id="request-files" type="file" multiple accept="${state.meta.upload.extensions.join(',')}"></label><ul class="file-list" id="selected-files"></ul><p class="field-hint">Até 10 arquivos e 25 MB por envio. Utilize somente documentos fictícios.</p><div class="form-error" id="request-error" role="alert"></div></div><div class="form-actions"><p>${icon('shield', 13)}Seu pedido será acompanhado pela equipe.</p><div class="button-row">${button('Cancelar', '#/solicitacoes', 'close', 'btn-secondary')}<button type="submit" class="btn" id="submit-request">${icon('plus', 16)}Enviar solicitação</button></div></div></form><aside class="aside-stack sticky-aside" id="service-aside"></aside></div>`;
   updateService(selected.id);
 }
 
@@ -397,12 +453,17 @@ document.addEventListener('click', async event => {
       case 'export-dashboard': { const data = state.lastDashboard; if (!data) break; const rows = [['Serviço', 'Quantidade', 'Participação (%)'], ...data.categories.map(r => [r.label, r.count, r.rate ?? ''])]; download('\uFEFF' + rows.map(row => row.map(c => '"' + String(c).replaceAll('"', '""') + '"').join(';')).join('\r\n'), 'atendimentos-por-servico.csv', 'text/csv;charset=utf-8'); toast('Dados do recorte exportados.'); break; }
       case 'download-report': if (state.currentReport?.status === 'aprovado') download(`${state.currentReport.title}\nVersão ${state.currentReport.version}\n\n${state.currentReport.text}\n\nDemonstração acadêmica com dados fictícios.`, 'relatorio-aprovado.txt', 'text/plain;charset=utf-8'); break;
       case 'finalize-request': await api(`/solicitacoes/${state.current.id}/envio`, { method: 'POST', body: {} }); route(); toast('Envio concluído.'); break;
+      case 'reapply-request-example': applyRequestExample($('#request-example').value); break;
+      case 'clear-request-form':
+        if (state.submission?.record) { toast('Este pedido já foi salvo. Conclua o envio ou abra uma nova solicitação.', true); break; }
+        resetRequestForm($('#service-select').value); toast('Formulário limpo.'); break;
     }
   } catch (error) { toast(error.message, true); }
 });
 
 document.addEventListener('change', event => {
-  if (event.target.id === 'service-select') { if (state.submission?.record) { toast('Este pedido já foi salvo. Conclua o envio ou consulte seu protocolo.', true); event.target.value = state.submission.record.service_id; return; } updateService(event.target.value); }
+  if (event.target.id === 'request-example') applyRequestExample(event.target.value);
+  if (event.target.id === 'service-select') { if (state.submission?.record) { toast('Este pedido já foi salvo. Conclua o envio ou consulte seu protocolo.', true); event.target.value = state.submission.record.service_id; return; } updateService(event.target.value); $('#request-example').value = ''; $('#request-example').dataset.appliedExample = ''; $('[data-action="reapply-request-example"]').disabled = true; $('#request-example-hint').textContent = 'Escolha outro exemplo para preencher este pedido ou informe os dados manualmente.'; }
   if (event.target.id === 'beneficiary') { const other = event.target.value === 'other'; $('#student-fields').classList.toggle('hidden', !other); $('#student-name').required = other; $('#relationship').required = other; }
   if (event.target.id === 'request-files') { addFiles(event.target.files); event.target.value = ''; }
   if (event.target.matches('#request-service, #request-status')) { state.page = 1; filterRequests(); }

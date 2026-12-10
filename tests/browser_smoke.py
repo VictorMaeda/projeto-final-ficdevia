@@ -50,6 +50,64 @@ def run():
                 page.get_by_role('button', name='Entrar no portal', exact=True).click()
                 page.locator('.login-personas [data-demo="ana"]').click()
                 expect(page.locator('#request-form')).to_be_visible()
+                expect(page.locator('#request-example option')).to_have_count(11)
+                examples = page.evaluate("async () => (await import('/assets/js/request-examples.js')).requestExamples")
+                assert len(examples) == 10
+                before_count = len(page.request.get(base + '/api/solicitacoes').json()['items'])
+                page.locator('#request-example').select_option('SED10')
+                expect(page.locator('#selected-files .file-item')).to_have_count(2)
+                page.locator('[data-action="clear-request-form"]').click()
+                expect(page.locator('#request-example')).to_have_value('')
+                expect(page.locator('#request-description')).to_have_value('')
+                expect(page.locator('#selected-files .file-item')).to_have_count(0)
+                expect(page.locator('#student-fields')).not_to_be_visible()
+                expect(page.locator('[data-action="reapply-request-example"]')).to_be_disabled()
+                for i, example in enumerate(examples):
+                    page.locator('#request-example').select_option(example['id'])
+                    expect(page.locator('#service-select')).to_have_value(example['id'])
+                    expect(page.locator('#requester-name')).to_have_value('Ana Oliveira')
+                    expect(page.locator('#request-purpose')).to_have_value(example['purpose'])
+                    expect(page.locator('#request-description')).to_have_value(example['description'])
+                    expect(page.locator('#selected-files .file-item')).to_have_count(len(example.get('files', [])))
+                    for key, value in example['fields'].items():
+                        expect(page.locator(f'#field-{key}')).to_have_value(value)
+                    if example['beneficiary'] == 'self':
+                        expect(page.locator('#student-fields')).not_to_be_visible()
+                    else:
+                        expect(page.locator('#student-fields')).to_be_visible()
+                        expect(page.locator('#student-name')).to_have_value(example['student'])
+                        expect(page.locator('#relationship')).to_have_value(example['relationship'])
+                    assert page.locator('#request-form').evaluate('(form) => form.checkValidity()')
+                    if i == 0:
+                        page.locator('#request-description').fill('Descrição editada manualmente para teste.')
+                        page.locator('#field-municipio').fill('Município editado')
+                        page.locator('[data-action="reapply-request-example"]').click()
+                        expect(page.locator('#request-description')).to_have_value(example['description'])
+                        expect(page.locator('#field-municipio')).to_have_value(example['fields']['municipio'])
+                    if example['id'] == 'SED10':
+                        page.set_viewport_size({'width': 390, 'height': 844})
+                        page.wait_for_timeout(350)
+                        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Overflow nos exemplos de solicitação'
+                        page.locator('.request-examples').screenshot(path=str(output / 'exemplos-cidadao-mobile.png'))
+                        page.set_viewport_size({'width': 1440, 'height': 1000})
+                    # Selecionar e editar não cadastra um pedido antes do envio.
+                    assert len(page.request.get(base + '/api/solicitacoes').json()['items']) == before_count + i
+                    page.locator('#submit-request').click()
+                    expect(page.locator('h1')).to_contain_text('SEDUC-')
+                    record_id = page.url.rsplit('/', 1)[-1]
+                    saved = page.request.get(base + f'/api/solicitacoes/{record_id}').json()
+                    assert saved['service_id'] == example['id']
+                    assert saved['fields'] == example['fields']
+                    assert saved['description'] == example['description']
+                    assert saved['student'] == ('Ana Oliveira' if example['beneficiary'] == 'self' else example['student'])
+                    assert saved['relationship'] == ('Próprio estudante' if example['beneficiary'] == 'self' else example['relationship'])
+                    assert len(saved['attachments']) == len(example.get('files', []))
+                    for attachment, fixture in zip(saved['attachments'], example.get('files', [])):
+                        received = page.request.get(base + attachment['url'])
+                        assert received.ok and received.body().decode() == fixture['content']
+                    page.goto(base + '/#/nova?servico=SED04')
+                    expect(page.locator('#request-form')).to_be_visible()
+                assert len(page.request.get(base + '/api/solicitacoes').json()['items']) == before_count + 10
                 page.locator('#field-municipio').fill('Cuiabá')
                 page.locator('#field-escola').fill('Escola Demonstração Ipê')
                 page.locator('#field-periodo').fill('2022 a 2024')
@@ -156,7 +214,7 @@ def run():
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
                 browser.close()
             assert not errors, errors
-            print(json.dumps({"status": 'ok', "ciclos": ['pedido com anexo', 'complementação', 'revisão humana', 'resposta aprovada', 'avaliação', 'chat e fontes', 'cinco tabelas e gráficos', 'relatório e download', 'busca de escolas', 'telas móveis sem overflow', 'texto recebido sem execução de HTML'], "erros_javascript": errors, "evidencias": str(output)}, ensure_ascii=False))
+            print(json.dumps({"status": 'ok', "ciclos": ['10 exemplos de pedidos preenchidos e enviados como cidadão', 'limpar e reaplicar exemplos', 'anexos fictícios preservados', 'pedido com anexo', 'complementação', 'revisão humana', 'resposta aprovada', 'avaliação', 'chat e fontes', 'cinco tabelas e gráficos', 'relatório e download', 'busca de escolas', 'telas móveis sem overflow', 'texto recebido sem execução de HTML'], "erros_javascript": errors, "evidencias": str(output)}, ensure_ascii=False))
         finally:
             server.shutdown()
             server.server_close()

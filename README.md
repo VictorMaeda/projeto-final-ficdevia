@@ -95,6 +95,7 @@ Os usuários e papéis são fixos nesta versão. Não existe cadastro público n
 ## O que está funcional
 
 - Catálogo dos dez serviços e formulários condicionais baseados nas fichas.
+- Na abertura de uma solicitação, dez exemplos fictícios (um por serviço) preenchem finalidade, estudante, vínculo, campos e descrição, com anexos de teste nos casos de certificado e conferência de documentos. Selecionar um exemplo não envia o pedido; é possível editar, preencher novamente ou limpar o formulário antes do envio.
 - Envio de arquivos PDF, DOCX, JSON, XLSX, CSV, texto e áudio nos formatos configurados.
 - Validação de campos, extensão, tamanho, cabeçalho PDF, estrutura ZIP de DOCX/XLSX e sintaxe JSON. Isso não equivale a extração ou validação de autenticidade.
 - Limites da prévia: até dez anexos por pedido, dez MB por arquivo e 25 MB no corpo da requisição. A interface limita a soma a 24 MB para reservar espaço ao multipart.
