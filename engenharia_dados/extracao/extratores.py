@@ -1,0 +1,635 @@
+# Extratores multiformato (RF02 / RF03) preservando hierarquia, tabelas e proveniencia de origem
+import csv
+from dataclasses import dataclass, field
+from io import BytesIO, StringIO
+import json
+from pathlib import Path
+import re
+import tempfile
+from typing import Any
+
+from backend.esquemas.solicitacao import FormatoEntrada
+from engenharia_dados.configuracao_dados import ConfiguracaoDados, carregar_configuracao_dados
+from engenharia_dados.extracao.openai_adaptador import AdaptadorOpenAI
+from engenharia_dados.extracao.pii import mascarar_pii
+from engenharia_dados.storage.silo_cliente import calcular_sha256_bytes
+
+_RE_SECAO_NORMATIVA = re.compile(
+    r"^(?:CAP[IÍ]TULO\s+[IVXLC\d]+|SE[CÇ][AÃ]O\s+[IVXLC\d]+|ANEXO\s+[IVXLC\d]+|Art\.?\s*\d+[º°]?)\b",
+    re.IGNORECASE,
+)
+_RE_PLACEHOLDER_JS = re.compile(r"\[DD/MM/AAAA\]")
+
+
+@dataclass(frozen=True)
+class ElementoExtraido:
+    ordem: int
+    tipo_elemento: str
+    conteudo_texto: str
+    elemento_hash: str
+    secao_hierarquia: str | None = None
+    pagina: int | None = None
+    linha_inicio: int | None = None
+    linha_fim: int | None = None
+    dados_tabela_json: dict[str, Any] | list[Any] | None = None
+    metadados_origem: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ResultadoExtracao:
+    formato: str
+    metodo_extracao: str
+    elementos: list[ElementoExtraido] = field(default_factory=list)
+    texto_consolidado: str = ""
+    tabelas: list[dict[str, Any]] = field(default_factory=list)
+    pii_detectado: bool = False
+    tipos_pii: list[str] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)
+    modelo_utilizado: str | None = None
+    versao_prompt: str | None = None
+    duracao_modelo_ms: int | None = None
+
+
+def _hash_elemento(texto: str, contexto: str) -> str:
+    return calcular_sha256_bytes(f"{contexto}::{texto}".encode("utf-8"))
+
+
+def _decodificar_texto(conteudo: bytes) -> str:
+    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
+        try:
+            return conteudo.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return conteudo.decode("utf-8", errors="replace")
+
+
+def _finalizar_resultado(
+    *,
+    formato: str,
+    metodo: str,
+    elementos: list[ElementoExtraido],
+    tabelas: list[dict[str, Any]] | None = None,
+    avisos: list[str] | None = None,
+    aplicar_mascara_pii: bool = False,
+    modelo: str | None = None,
+    versao_prompt: str | None = None,
+    duracao_ms: int | None = None,
+) -> ResultadoExtracao:
+    texto_bruto = "\n\n".join(el.conteudo_texto for el in elementos if el.conteudo_texto.strip())
+    info_pii = mascarar_pii(texto_bruto)
+    if aplicar_mascara_pii and info_pii.pii_detectado:
+        elementos_finais = []
+        for el in elementos:
+            texto_seguro = mascarar_pii(el.conteudo_texto).texto_mascarado
+            elementos_finais.append(
+                ElementoExtraido(
+                    ordem=el.ordem,
+                    tipo_elemento=el.tipo_elemento,
+                    conteudo_texto=texto_seguro,
+                    elemento_hash=_hash_elemento(
+                        texto_seguro,
+                        f"{el.ordem}:{el.pagina}:{el.linha_inicio}",
+                    ),
+                    secao_hierarquia=el.secao_hierarquia,
+                    pagina=el.pagina,
+                    linha_inicio=el.linha_inicio,
+                    linha_fim=el.linha_fim,
+                    dados_tabela_json=el.dados_tabela_json,
+                    metadados_origem=el.metadados_origem,
+                )
+            )
+        texto_final = info_pii.texto_mascarado
+    else:
+        elementos_finais = elementos
+        texto_final = texto_bruto
+
+    return ResultadoExtracao(
+        formato=formato,
+        metodo_extracao=metodo,
+        elementos=elementos_finais,
+        texto_consolidado=texto_final,
+        tabelas=list(tabelas or []),
+        pii_detectado=info_pii.pii_detectado,
+        tipos_pii=list(info_pii.tipos_detectados),
+        avisos=list(avisos or []),
+        modelo_utilizado=modelo,
+        versao_prompt=versao_prompt,
+        duracao_modelo_ms=duracao_ms,
+    )
+
+
+def _extrair_texto_puro(conteudo: bytes, nome_arquivo: str) -> list[ElementoExtraido]:
+    texto = _decodificar_texto(conteudo)
+    elementos: list[ElementoExtraido] = []
+    secao_atual: str | None = None
+    for idx, linha in enumerate(texto.splitlines(), start=1):
+        limpa = linha.strip()
+        if not limpa:
+            continue
+        if _RE_SECAO_NORMATIVA.match(limpa):
+            secao_atual = limpa[:200]
+        elementos.append(
+            ElementoExtraido(
+                ordem=len(elementos) + 1,
+                tipo_elemento="linha_texto",
+                secao_hierarquia=secao_atual,
+                linha_inicio=idx,
+                linha_fim=idx,
+                conteudo_texto=limpa,
+                elemento_hash=_hash_elemento(limpa, f"{nome_arquivo}:{idx}"),
+                metadados_origem={"arquivo": nome_arquivo, "linha": idx},
+            )
+        )
+    return elementos
+
+
+def _extrair_csv(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]], list[str]]:
+    texto = _decodificar_texto(conteudo)
+    avisos: list[str] = []
+    amostra = texto[:4096]
+    try:
+        dialeto = csv.Sniffer().sniff(amostra, delimiters=",;\t|")
+    except csv.Error:
+        dialeto = csv.excel
+
+    leitor = csv.reader(StringIO(texto), dialeto)
+    linhas = list(leitor)
+    if not linhas:
+        return [], [], ["CSV sem linhas."]
+
+    cabecalho = [c.strip() or f"coluna_{i}" for i, c in enumerate(linhas[0], start=1)]
+    registros: list[dict[str, Any]] = []
+    elementos: list[ElementoExtraido] = []
+
+    for num_linha, row in enumerate(linhas[1:], start=2):
+        if not any(celula.strip() for celula in row):
+            continue
+        registro: dict[str, Any] = {}
+        for col_idx, nome_col in enumerate(cabecalho):
+            valor = row[col_idx].strip() if col_idx < len(row) else ""
+            registro[nome_col] = valor if valor != "" else None
+        registros.append({"linha": num_linha, "dados": registro})
+        resumo = " | ".join(f"{k}={v}" for k, v in registro.items() if v is not None)
+        elementos.append(
+            ElementoExtraido(
+                ordem=len(elementos) + 1,
+                tipo_elemento="registro_tabular",
+                linha_inicio=num_linha,
+                linha_fim=num_linha,
+                conteudo_texto=resumo or f"Linha {num_linha} sem valores preenchidos",
+                dados_tabela_json=registro,
+                elemento_hash=_hash_elemento(json.dumps(registro, sort_keys=True), f"{nome_arquivo}:{num_linha}"),
+                metadados_origem={"arquivo": nome_arquivo, "linha": num_linha},
+            )
+        )
+    if len(registros) == 0:
+        avisos.append("CSV contem apenas cabecalho sem linhas de dados.")
+    return elementos, [{"aba": "csv", "colunas": cabecalho, "registros": registros}], avisos
+
+
+def _extrair_xlsx(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]], list[str]]:
+    import openpyxl
+
+    wb = openpyxl.load_workbook(BytesIO(conteudo), read_only=True, data_only=True)
+    elementos: list[ElementoExtraido] = []
+    tabelas: list[dict[str, Any]] = []
+    avisos: list[str] = []
+
+    try:
+        for nome_aba in wb.sheetnames:
+            ws = wb[nome_aba]
+            linhas_iter = ws.iter_rows(values_only=True)
+            primeira = next(linhas_iter, None)
+            if primeira is None:
+                avisos.append(f"Aba '{nome_aba}' vazia.")
+                continue
+            cabecalho = [
+                str(c).strip() if c is not None and str(c).strip() else f"coluna_{i}"
+                for i, c in enumerate(primeira, start=1)
+            ]
+            registros_aba: list[dict[str, Any]] = []
+            for num_linha, row in enumerate(linhas_iter, start=2):
+                if row is None or all(v is None or str(v).strip() == "" for v in row):
+                    continue
+                registro: dict[str, Any] = {}
+                for col_idx, nome_col in enumerate(cabecalho):
+                    val = row[col_idx] if col_idx < len(row) else None
+                    if isinstance(val, str):
+                        val = val.strip() or None
+                    registro[nome_col] = val
+                registros_aba.append({"linha": num_linha, "dados": registro})
+                resumo = " | ".join(f"{k}={v}" for k, v in registro.items() if v is not None)
+                elementos.append(
+                    ElementoExtraido(
+                        ordem=len(elementos) + 1,
+                        tipo_elemento="registro_tabular",
+                        secao_hierarquia=nome_aba,
+                        linha_inicio=num_linha,
+                        linha_fim=num_linha,
+                        conteudo_texto=resumo,
+                        dados_tabela_json=registro,
+                        elemento_hash=_hash_elemento(
+                            json.dumps(registro, sort_keys=True, default=str),
+                            f"{nome_arquivo}:{nome_aba}:{num_linha}",
+                        ),
+                        metadados_origem={"arquivo": nome_arquivo, "aba": nome_aba, "linha": num_linha},
+                    )
+                )
+            tabelas.append({"aba": nome_aba, "colunas": cabecalho, "registros": registros_aba})
+    finally:
+        wb.close()
+
+    return elementos, tabelas, avisos
+
+
+def _extrair_json(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]]]:
+    dados = json.loads(_decodificar_texto(conteudo))
+    itens = dados if isinstance(dados, list) else [dados]
+    elementos: list[ElementoExtraido] = []
+    for idx, item in enumerate(itens, start=1):
+        serializado = json.dumps(item, ensure_ascii=False, sort_keys=True)
+        elementos.append(
+            ElementoExtraido(
+                ordem=idx,
+                tipo_elemento="objeto_json",
+                linha_inicio=idx,
+                linha_fim=idx,
+                conteudo_texto=serializado,
+                dados_tabela_json=item if isinstance(item, (dict, list)) else {"valor": item},
+                elemento_hash=_hash_elemento(serializado, f"{nome_arquivo}:json:{idx}"),
+                metadados_origem={"arquivo": nome_arquivo, "indice_json": idx},
+            )
+        )
+    return elementos, [{"aba": "json", "registros": itens}]
+
+
+def _extrair_docx(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]]]:
+    import docx
+
+    doc = docx.Document(BytesIO(conteudo))
+    elementos: list[ElementoExtraido] = []
+    tabelas: list[dict[str, Any]] = []
+    secao_atual: str | None = None
+
+    for idx, paragrafo in enumerate(doc.paragraphs, start=1):
+        texto = paragrafo.text.strip()
+        if not texto:
+            continue
+        estilo = getattr(paragrafo.style, "name", "") or ""
+        if estilo.startswith("Heading") or _RE_SECAO_NORMATIVA.match(texto):
+            secao_atual = texto[:250]
+        elementos.append(
+            ElementoExtraido(
+                ordem=len(elementos) + 1,
+                tipo_elemento="paragrafo",
+                secao_hierarquia=secao_atual,
+                linha_inicio=idx,
+                linha_fim=idx,
+                conteudo_texto=texto,
+                elemento_hash=_hash_elemento(texto, f"{nome_arquivo}:p:{idx}"),
+                metadados_origem={"arquivo": nome_arquivo, "paragrafo": idx, "estilo": estilo},
+            )
+        )
+
+    for t_idx, tabela in enumerate(doc.tables, start=1):
+        linhas_tab = [[cel.text.strip() for cel in row.cells] for row in tabela.rows]
+        if not linhas_tab:
+            continue
+        tabelas.append({"tabela_idx": t_idx, "linhas": linhas_tab})
+        texto_tab = "\n".join(" | ".join(l) for l in linhas_tab)
+        elementos.append(
+            ElementoExtraido(
+                ordem=len(elementos) + 1,
+                tipo_elemento="tabela",
+                secao_hierarquia=secao_atual,
+                conteudo_texto=texto_tab,
+                dados_tabela_json=linhas_tab,
+                elemento_hash=_hash_elemento(texto_tab, f"{nome_arquivo}:tab:{t_idx}"),
+                metadados_origem={"arquivo": nome_arquivo, "tabela_idx": t_idx},
+            )
+        )
+
+    return elementos, tabelas
+
+
+def _extrair_pdf_textual(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]]]:
+    import pymupdf
+
+    elementos: list[ElementoExtraido] = []
+    tabelas: list[dict[str, Any]] = []
+    secao_atual: str | None = None
+
+    with pymupdf.open(stream=conteudo, filetype="pdf") as doc:
+        extrair_tabelas = doc.page_count <= 80
+        for num_pag in range(doc.page_count):
+            pagina = doc[num_pag]
+            pag_1based = num_pag + 1
+            texto_pag = pagina.get_text("text")
+            blocos = [b.strip() for b in re.split(r"\n\s*\n", texto_pag) if b.strip()]
+            for bloco in blocos:
+                primeira_linha = bloco.splitlines()[0].strip()
+                if _RE_SECAO_NORMATIVA.match(primeira_linha):
+                    secao_atual = primeira_linha[:250]
+                elementos.append(
+                    ElementoExtraido(
+                        ordem=len(elementos) + 1,
+                        tipo_elemento="artigo" if _RE_SECAO_NORMATIVA.match(primeira_linha) else "bloco_pdf",
+                        secao_hierarquia=secao_atual,
+                        pagina=pag_1based,
+                        conteudo_texto=bloco,
+                        elemento_hash=_hash_elemento(bloco, f"{nome_arquivo}:pag:{pag_1based}:{len(elementos)+1}"),
+                        metadados_origem={"arquivo": nome_arquivo, "pagina": pag_1based},
+                    )
+                )
+
+            if extrair_tabelas and hasattr(pagina, "find_tables"):
+                finder = pagina.find_tables()
+                for t_idx, tab in enumerate(finder.tables, start=1):
+                    dados_tab = tab.extract()
+                    if dados_tab:
+                        tabelas.append({"pagina": pag_1based, "tabela_idx": t_idx, "linhas": dados_tab})
+
+    return elementos, tabelas
+
+
+def _extrair_pdf_digitalizado(
+    conteudo: bytes,
+    nome_arquivo: str,
+    config: ConfiguracaoDados,
+) -> ResultadoExtracao:
+    import pymupdf
+    from PIL import Image
+    import pytesseract
+
+    elementos: list[ElementoExtraido] = []
+    avisos: list[str] = []
+    adaptador_openai = AdaptadorOpenAI(config)
+    modelo_usado: str | None = None
+    versao_prompt: str | None = None
+    duracao_total_ms = 0
+    metodo = "ocr_tesseract"
+
+    with pymupdf.open(stream=conteudo, filetype="pdf") as doc:
+        for num_pag in range(doc.page_count):
+            pag_1based = num_pag + 1
+            pix = doc[num_pag].get_pixmap(dpi=150)
+            img_bytes = pix.tobytes("png")
+            imagem = Image.open(BytesIO(img_bytes))
+            texto_ocr = pytesseract.image_to_string(imagem, lang="por").strip()
+
+            usar_vision = (
+                config.extraction_ocr_provider == "openai"
+                or (
+                    config.extraction_ocr_provider == "auto"
+                    and len(texto_ocr) < config.extraction_ocr_min_chars_per_page
+                    and adaptador_openai.disponivel
+                )
+            )
+            if usar_vision:
+                resp = adaptador_openai.ocr_imagem_pagina(img_bytes, pag_1based)
+                if resp.conteudo:
+                    texto_ocr = resp.conteudo
+                    metodo = "ocr_tesseract_e_openai_vision"
+                    modelo_usado = resp.modelo
+                    versao_prompt = resp.versao_prompt
+                    duracao_total_ms += resp.duracao_ms
+
+            if not texto_ocr:
+                avisos.append(f"Pagina {pag_1based} sem texto legivel apos OCR.")
+                continue
+
+            elementos.append(
+                ElementoExtraido(
+                    ordem=len(elementos) + 1,
+                    tipo_elemento="pagina_ocr",
+                    pagina=pag_1based,
+                    conteudo_texto=texto_ocr,
+                    elemento_hash=_hash_elemento(texto_ocr, f"{nome_arquivo}:ocr:{pag_1based}"),
+                    metadados_origem={"arquivo": nome_arquivo, "pagina": pag_1based, "ocr": metodo},
+                )
+            )
+
+    return _finalizar_resultado(
+        formato=FormatoEntrada.PDF_DIGITALIZADO.value,
+        metodo=metodo,
+        elementos=elementos,
+        avisos=avisos,
+        modelo=modelo_usado,
+        versao_prompt=versao_prompt,
+        duracao_ms=duracao_total_ms or None,
+    )
+
+
+def _extrair_audio(
+    conteudo: bytes,
+    nome_arquivo: str,
+    config: ConfiguracaoDados,
+) -> ResultadoExtracao:
+    adaptador_openai = AdaptadorOpenAI(config)
+    usar_openai = config.extraction_audio_provider == "openai" or (
+        config.extraction_audio_provider == "auto" and adaptador_openai.disponivel
+    )
+
+    if usar_openai:
+        resp = adaptador_openai.transcrever_audio(conteudo, nome_arquivo)
+        texto = resp.conteudo
+        elemento = ElementoExtraido(
+            ordem=1,
+            tipo_elemento="transcricao_audio",
+            conteudo_texto=texto,
+            elemento_hash=_hash_elemento(texto, f"{nome_arquivo}:audio"),
+            metadados_origem={"arquivo": nome_arquivo, "modelo": resp.modelo},
+        )
+        return _finalizar_resultado(
+            formato=FormatoEntrada.AUDIO.value,
+            metodo="openai_whisper",
+            elementos=[elemento] if texto else [],
+            modelo=resp.modelo,
+            versao_prompt=resp.versao_prompt,
+            duracao_ms=resp.duracao_ms,
+        )
+
+    from faster_whisper import WhisperModel
+
+    sufixo = Path(nome_arquivo).suffix or ".wav"
+    with tempfile.NamedTemporaryFile(suffix=sufixo, delete=True) as tmp:
+        tmp.write(conteudo)
+        tmp.flush()
+        modelo = WhisperModel("base", device="cpu", compute_type="int8")
+        segmentos, _ = modelo.transcribe(tmp.name, language="pt")
+        texto = " ".join(seg.text.strip() for seg in segmentos).strip()
+
+    elemento = ElementoExtraido(
+        ordem=1,
+        tipo_elemento="transcricao_audio",
+        conteudo_texto=texto,
+        elemento_hash=_hash_elemento(texto, f"{nome_arquivo}:audio_local"),
+        metadados_origem={"arquivo": nome_arquivo, "modelo": "faster-whisper-base"},
+    )
+    return _finalizar_resultado(
+        formato=FormatoEntrada.AUDIO.value,
+        metodo="faster_whisper_local",
+        elementos=[elemento] if texto else [],
+        modelo="faster-whisper-base",
+    )
+
+
+def _extrair_html(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]], list[str]]:
+    from bs4 import BeautifulSoup
+
+    html_texto = _decodificar_texto(conteudo)
+    soup = BeautifulSoup(html_texto, "html.parser")
+    for tag in soup(["script", "style", "noscript", "svg"]):
+        tag.decompose()
+
+    avisos: list[str] = []
+    if _RE_PLACEHOLDER_JS.search(soup.get_text(" ")):
+        avisos.append("HTML contem placeholders de data [DD/MM/AAAA] preenchidos dinamicamente por JS.")
+
+    elementos: list[ElementoExtraido] = []
+    tabelas: list[dict[str, Any]] = []
+    secao_atual: str | None = None
+
+    for tag in soup.find_all(["h1", "h2", "h3", "h4", "p", "li", "article"]):
+        texto = " ".join(tag.get_text(" ", strip=True).split())
+        if not texto or len(texto) < 3:
+            continue
+        if tag.name in ("h1", "h2", "h3", "h4"):
+            secao_atual = texto[:250]
+        elementos.append(
+            ElementoExtraido(
+                ordem=len(elementos) + 1,
+                tipo_elemento="html_secao" if tag.name.startswith("h") else "html_bloco",
+                secao_hierarquia=secao_atual,
+                conteudo_texto=texto,
+                elemento_hash=_hash_elemento(texto, f"{nome_arquivo}:html:{len(elementos)+1}"),
+                metadados_origem={"arquivo": nome_arquivo, "tag": tag.name},
+            )
+        )
+
+    for t_idx, tab in enumerate(soup.find_all("table"), start=1):
+        linhas_tab = [
+            [c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
+            for tr in tab.find_all("tr")
+        ]
+        linhas_tab = [l for l in linhas_tab if any(l)]
+        if linhas_tab:
+            tabelas.append({"tabela_idx": t_idx, "linhas": linhas_tab})
+
+    return elementos, tabelas, avisos
+
+
+def extrair_conteudo_multiformato(
+    nome_arquivo: str,
+    conteudo: bytes,
+    formato: str,
+    *,
+    mascarar_pii_nos_elementos: bool = False,
+    config: ConfiguracaoDados | None = None,
+) -> ResultadoExtracao:
+    """Roteia o arquivo para o extrator adequado ao formato preservando proveniencia (RF02/RF03)."""
+    cfg = config or carregar_configuracao_dados()
+
+    if formato == FormatoEntrada.TEXTO.value:
+        elementos = _extrair_texto_puro(conteudo, nome_arquivo)
+        return _finalizar_resultado(
+            formato=formato,
+            metodo="texto_direto",
+            elementos=elementos,
+            aplicar_mascara_pii=mascarar_pii_nos_elementos,
+        )
+
+    if formato == FormatoEntrada.CSV.value:
+        elementos, tabelas, avisos = _extrair_csv(conteudo, nome_arquivo)
+        return _finalizar_resultado(
+            formato=formato,
+            metodo="csv_parser",
+            elementos=elementos,
+            tabelas=tabelas,
+            avisos=avisos,
+            aplicar_mascara_pii=mascarar_pii_nos_elementos,
+        )
+
+    if formato == FormatoEntrada.XLSX.value:
+        elementos, tabelas, avisos = _extrair_xlsx(conteudo, nome_arquivo)
+        return _finalizar_resultado(
+            formato=formato,
+            metodo="openpyxl_parser",
+            elementos=elementos,
+            tabelas=tabelas,
+            avisos=avisos,
+            aplicar_mascara_pii=mascarar_pii_nos_elementos,
+        )
+
+    if formato == FormatoEntrada.JSON.value:
+        elementos, tabelas = _extrair_json(conteudo, nome_arquivo)
+        return _finalizar_resultado(
+            formato=formato,
+            metodo="json_parser",
+            elementos=elementos,
+            tabelas=tabelas,
+            aplicar_mascara_pii=mascarar_pii_nos_elementos,
+        )
+
+    if formato == FormatoEntrada.DOCX.value:
+        elementos, tabelas = _extrair_docx(conteudo, nome_arquivo)
+        return _finalizar_resultado(
+            formato=formato,
+            metodo="python_docx",
+            elementos=elementos,
+            tabelas=tabelas,
+            aplicar_mascara_pii=mascarar_pii_nos_elementos,
+        )
+
+    if formato == FormatoEntrada.PDF_TEXTUAL.value:
+        elementos, tabelas = _extrair_pdf_textual(conteudo, nome_arquivo)
+        return _finalizar_resultado(
+            formato=formato,
+            metodo="pymupdf_textual",
+            elementos=elementos,
+            tabelas=tabelas,
+            aplicar_mascara_pii=mascarar_pii_nos_elementos,
+        )
+
+    if formato == FormatoEntrada.PDF_DIGITALIZADO.value:
+        res = _extrair_pdf_digitalizado(conteudo, nome_arquivo, cfg)
+        if mascarar_pii_nos_elementos and res.pii_detectado:
+            return _finalizar_resultado(
+                formato=res.formato,
+                metodo=res.metodo_extracao,
+                elementos=res.elementos,
+                avisos=res.avisos,
+                aplicar_mascara_pii=True,
+                modelo=res.modelo_utilizado,
+                versao_prompt=res.versao_prompt,
+                duracao_ms=res.duracao_modelo_ms,
+            )
+        return res
+
+    if formato == FormatoEntrada.AUDIO.value:
+        res = _extrair_audio(conteudo, nome_arquivo, cfg)
+        if mascarar_pii_nos_elementos and res.pii_detectado:
+            return _finalizar_resultado(
+                formato=res.formato,
+                metodo=res.metodo_extracao,
+                elementos=res.elementos,
+                avisos=res.avisos,
+                aplicar_mascara_pii=True,
+                modelo=res.modelo_utilizado,
+                versao_prompt=res.versao_prompt,
+                duracao_ms=res.duracao_modelo_ms,
+            )
+        return res
+
+    if formato == "html":
+        elementos, tabelas, avisos = _extrair_html(conteudo, nome_arquivo)
+        return _finalizar_resultado(
+            formato=formato,
+            metodo="beautifulsoup_html",
+            elementos=elementos,
+            tabelas=tabelas,
+            avisos=avisos,
+            aplicar_mascara_pii=mascarar_pii_nos_elementos,
+        )
+
+    raise ValueError(f"Formato sem extrator registrado: '{formato}'.")
