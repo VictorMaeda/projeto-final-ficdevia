@@ -62,9 +62,16 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
         return {"etapa": etapa, "servicos_seduc": servicos}
 
     if etapa == "sincronizar-acervo":
+        acervo_dir = _resolver_acervo_dir()
+        if not (acervo_dir / "MANIFEST.json").exists():
+            return {
+                "etapa": etapa,
+                "status": "ignorado",
+                "motivo": f"Acervo nao encontrado em '{acervo_dir}'.",
+            }
         storage.garantir_buckets()
         with abrir_sessao_dados(fabrica) as sessao:
-            res = sincronizar_acervo_local(sessao, storage, _resolver_acervo_dir(), config=config)
+            res = sincronizar_acervo_local(sessao, storage, acervo_dir, config=config)
         return {"etapa": etapa, **res.__dict__}
 
     if etapa == "coletar-fontes-abertas":
@@ -81,17 +88,28 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
         return {"etapa": etapa, **saida}
 
     if etapa == "popular-dres":
+        acervo_dir = _resolver_acervo_dir()
+        doc15 = acervo_dir / "originais" / "DOC15-Portaria-902-DO-2026-11-18.pdf"
+        if not doc15.exists():
+            return {
+                "etapa": etapa,
+                "status": "ignorado",
+                "motivo": f"DOC15 nao encontrado em '{doc15}'.",
+            }
         with abrir_sessao_dados(fabrica) as sessao:
-            res = popular_dim_dre(sessao, _resolver_acervo_dir())
+            res = popular_dim_dre(sessao, acervo_dir)
         return {"etapa": etapa, **res}
 
     if etapa == "coletar-inep-e-convenios":
         storage.garantir_buckets()
         conv = preparar_convenios_ckan_para_spark(storage, config=config)
-        with abrir_sessao_dados(fabrica) as sessao:
-            inep = baixar_e_extrair_inep_2025(
-                sessao, storage, Path("/tmp/inep_2025"), config=config
-            )
+        try:
+            with abrir_sessao_dados(fabrica) as sessao:
+                inep = baixar_e_extrair_inep_2025(
+                    sessao, storage, Path("/tmp/inep_2025"), config=config
+                )
+        except Exception as exc:
+            inep = {"status": "erro_externo", "erro": f"{type(exc).__name__}: {exc}"}
         return {"etapa": etapa, "convenios": conv, "inep": inep}
 
     if etapa == "spark-orcamento":

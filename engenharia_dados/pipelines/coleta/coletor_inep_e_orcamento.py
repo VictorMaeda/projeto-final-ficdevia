@@ -54,10 +54,36 @@ def baixar_e_extrair_inep_2025(
     repo_aud = RepositorioPipelineAuditoria(sessao)
 
     try:
-        if not caminho_zip.exists() or caminho_zip.stat().st_size < 100_000_000:
-            req = urllib.request.Request(url_zip, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=120) as resp, caminho_zip.open("wb") as out:
-                shutil.copyfileobj(resp, out, length=1024 * 1024)
+        if not caminho_zip.exists() or not zipfile.is_zipfile(caminho_zip):
+            caminho_tmp = caminho_zip.with_suffix(".zip.part")
+            ultimo_erro: Exception | None = None
+            for tentativa in range(1, 4):
+                try:
+                    req = urllib.request.Request(
+                        url_zip,
+                        headers={
+                            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+                            "Accept": "*/*",
+                            "Connection": "close",
+                        },
+                    )
+                    with (
+                        urllib.request.urlopen(req, timeout=120) as resp,
+                        caminho_tmp.open("wb") as out,
+                    ):
+                        shutil.copyfileobj(resp, out, length=1024 * 1024)
+                    if zipfile.is_zipfile(caminho_tmp):
+                        caminho_tmp.replace(caminho_zip)
+                        ultimo_erro = None
+                        break
+                    raise zipfile.BadZipFile("Arquivo ZIP baixado do INEP esta incompleto.")
+                except Exception as exc:
+                    ultimo_erro = exc
+                    caminho_tmp.unlink(missing_ok=True)
+                    if tentativa < 3:
+                        time.sleep(2 * tentativa)
+            if ultimo_erro is not None:
+                raise ultimo_erro
 
         sha_zip = calcular_sha256_arquivo(caminho_zip)
         storage.enviar_se_ausente(

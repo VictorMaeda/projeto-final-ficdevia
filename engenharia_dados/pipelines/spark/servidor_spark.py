@@ -52,9 +52,12 @@ def _executar_job_spark(nome_job: str, payload: dict[str, Any]) -> dict[str, Any
             )
 
     if nome_job == "censo-inep":
-        entrada = payload.get("caminho_csv") or _resolver_mais_recente_bronze(
-            "inep/2025/", "censo_escolar_2025_mt_estadual.csv"
-        )
+        try:
+            entrada = payload.get("caminho_csv") or _resolver_mais_recente_bronze(
+                "inep/2025/", "censo_escolar_2025_mt_estadual.csv"
+            )
+        except FileNotFoundError as exc:
+            return {"status": "ignorado", "motivo": str(exc)}
         delta_silver = payload.get("delta_silver") or f"s3a://{config.bucket_silver}/inep_censo_mt"
         with abrir_sessao_dados(fabrica) as sessao:
             return executar_job_censo_spark(entrada, delta_silver, sessao)
