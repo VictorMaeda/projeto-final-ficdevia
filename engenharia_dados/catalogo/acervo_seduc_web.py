@@ -338,6 +338,45 @@ def _baixar_fonte_web(url: str, *, timeout: float = 60.0) -> tuple[bytes, str, s
     return conteudo, ct or "text/html", "html"
 
 
+def _calcular_hash_canonico_conteudo(conteudo: bytes, ext: str) -> str:
+    """Gera hash SHA-256 estavel do conteudo semantico (evita falsas versoes por tokens CSRF/timestamps)."""
+    if ext == "json":
+        try:
+            obj = json.loads(conteudo.decode("utf-8"))
+            canonico = json.dumps(obj, sort_keys=True, ensure_ascii=False).encode("utf-8")
+            return calcular_sha256_bytes(canonico)
+        except Exception:
+            return calcular_sha256_bytes(conteudo)
+
+    if ext == "html":
+        try:
+            from bs4 import BeautifulSoup
+
+            sopa = BeautifulSoup(conteudo.decode("utf-8", errors="replace"), "html.parser")
+            for tag in sopa(["script", "style", "noscript", "input", "meta"]):
+                tag.decompose()
+            texto_limpo = " ".join(sopa.get_text(" ").split())
+            if texto_limpo:
+                return calcular_sha256_bytes(texto_limpo.encode("utf-8"))
+        except Exception:
+            pass
+        return calcular_sha256_bytes(conteudo)
+
+    if ext == "pdf":
+        try:
+            import pymupdf
+
+            with pymupdf.open(stream=conteudo, filetype="pdf") as doc:
+                texto_pdf = "\n".join(p.get_text("text").strip() for p in doc).strip()
+            if len(texto_pdf) >= 50:
+                return calcular_sha256_bytes(texto_pdf.encode("utf-8"))
+        except Exception:
+            pass
+        return calcular_sha256_bytes(conteudo)
+
+    return calcular_sha256_bytes(conteudo)
+
+
 def sincronizar_acervo_web_seduc(
     sessao: Session,
     storage: ProtocoloStorage,
@@ -368,7 +407,8 @@ def sincronizar_acervo_web_seduc(
         try:
             conteudo, mime, ext = _baixar_fonte_web(url, timeout=timeout_http)
             nome_arquivo = f"{codigo}.{ext}"
-            sha_real = calcular_sha256_bytes(conteudo)
+            sha_bruto = calcular_sha256_bytes(conteudo)
+            sha_versao = _calcular_hash_canonico_conteudo(conteudo, ext)
 
             fonte = repo_cat.upsert_fonte(
                 codigo_documento=codigo,
@@ -385,12 +425,12 @@ def sincronizar_acervo_web_seduc(
                 observacoes=obs,
             )
 
-            chave_silo = f"acervo/{codigo}/{sha_real}/{nome_arquivo}"
+            chave_silo = f"acervo/{codigo}/{sha_versao}/{nome_arquivo}"
             armazenado = storage.enviar_se_ausente(
                 cfg.bucket_bronze,
                 chave_silo,
                 conteudo,
-                sha256_esperado=sha_real,
+                sha256_esperado=sha_bruto,
                 content_type=mime,
             )
 
@@ -402,7 +442,7 @@ def sincronizar_acervo_web_seduc(
             )
             versao_doc, criada_agora = repo_cat.registrar_versao_documento(
                 fonte=fonte,
-                sha256=sha_real,
+                sha256=sha_versao,
                 caminho_silo=armazenado.uri_s3,
                 tamanho_bytes=len(conteudo),
                 metodo_extracao=validado.formato_detectado,

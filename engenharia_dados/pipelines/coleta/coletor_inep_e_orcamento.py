@@ -38,20 +38,59 @@ def baixar_e_extrair_inep_2025(
     diretorio_trabalho: Path,
     *,
     url_zip: str = URL_INEP_CENSO_2025_HTTP,
+    forcar_redownload: bool = False,
     config: ConfiguracaoDados | None = None,
 ) -> dict[str, Any]:
-    """Baixa ZIP do Censo Escolar INEP 2025, salva ZIP na Landing e CSV MT na Bronze do Silo."""
+    """Baixa ZIP do Censo Escolar INEP 2025, salva ZIP na Landing e CSV MT na Bronze do Silo (idempotente)."""
     import shutil
     import urllib.request
 
     cfg = config or carregar_configuracao_dados()
-    diretorio_trabalho.mkdir(parents=True, exist_ok=True)
-    caminho_zip = diretorio_trabalho / "microdados_censo_escolar_2025.zip"
-    caminho_csv_mt = diretorio_trabalho / "censo_escolar_2025_mt_estadual.csv"
-
     batch_id = f"inep-dl-{uuid4().hex[:8]}"
     inicio = time.monotonic()
     repo_aud = RepositorioPipelineAuditoria(sessao)
+
+    # Idempotencia cloud-first: se o CSV MT 2025 ja esta na Bronze do Silo, evita redownload de 537 MB
+    if not forcar_redownload and hasattr(storage, "_s3"):
+        try:
+            existentes = storage._s3.list_objects_v2(  # type: ignore[attr-defined]
+                Bucket=cfg.bucket_bronze,
+                Prefix="inep/2025/",
+            ).get("Contents", [])
+            csv_existente = next(
+                (
+                    obj
+                    for obj in sorted(existentes, key=lambda o: o["LastModified"], reverse=True)
+                    if str(obj.get("Key", "")).endswith("censo_escolar_2025_mt_estadual.csv")
+                ),
+                None,
+            )
+            if csv_existente is not None:
+                uri_bronze = f"s3a://{cfg.bucket_bronze}/{csv_existente['Key']}"
+                duracao_ms = int((time.monotonic() - inicio) * 1000)
+                repo_aud.registrar_execucao(
+                    batch_id=batch_id,
+                    pipeline_nome="coletar_inep_2025",
+                    ferramenta="python",
+                    etapa="landing_e_bronze",
+                    status="concluida",
+                    registros_lidos=0,
+                    registros_gravados=0,
+                    registros_duplicados_ignorados=1,
+                    duracao_ms=duracao_ms,
+                    detalhes={"bronze_uri": uri_bronze, "cache_silo": True},
+                )
+                return {
+                    "batch_id": batch_id,
+                    "status": "ja_em_bronze",
+                    "bronze_uri": uri_bronze,
+                }
+        except Exception:
+            pass
+
+    diretorio_trabalho.mkdir(parents=True, exist_ok=True)
+    caminho_zip = diretorio_trabalho / "microdados_censo_escolar_2025.zip"
+    caminho_csv_mt = diretorio_trabalho / "censo_escolar_2025_mt_estadual.csv"
 
     try:
         if not caminho_zip.exists() or not zipfile.is_zipfile(caminho_zip):
