@@ -1,0 +1,381 @@
+# Stack do ecossistema de dados SEDUC-MT para implantacao na GCP (Compute Engine)
+# Execucao: docker compose --env-file .env -f deploy/docker-compose.dados.yml up -d --build
+
+name: seduc-dados
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: seduc-postgres
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-seduc_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:-seduc_dados}
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init-schemas.sql:/docker-entrypoint-initdb.d/01-init-schemas.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-seduc_admin} -d ${POSTGRES_DB:-seduc_dados}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - seduc-net
+
+  silo:
+    image: pgsty/silo:latest
+    container_name: seduc-silo
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      MINIO_ROOT_USER: ${SILO_ACCESS_KEY:-seduc_silo_admin}
+      MINIO_ROOT_PASSWORD: ${SILO_SECRET_KEY:?Defina SILO_SECRET_KEY no .env}
+    command: server /data --console-address ":9001"
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:9000:9000"
+      - "${BIND_HOST:-127.0.0.1}:9001:9001"
+    volumes:
+      - silo_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - seduc-net
+
+  worker-extracao:
+    build:
+      context: ..
+      dockerfile: deploy/worker/Dockerfile
+    image: seduc-worker-extracao:dados
+    container_name: seduc-worker-extracao
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      silo:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-seduc_admin}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-seduc_dados}
+      SILO_ENDPOINT: http://silo:9000
+      SILO_ACCESS_KEY: ${SILO_ACCESS_KEY:-seduc_silo_admin}
+      SILO_SECRET_KEY: ${SILO_SECRET_KEY}
+      SILO_REGION: ${SILO_REGION:-us-east-1}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_AUDIO_MODEL: ${OPENAI_AUDIO_MODEL:-whisper-1}
+      OPENAI_VISION_MODEL: ${OPENAI_VISION_MODEL:-gpt-4o-mini}
+      OPENAI_EXTRACTION_MODEL: ${OPENAI_EXTRACTION_MODEL:-gpt-4o-mini}
+      EXTRACTION_AUDIO_PROVIDER: ${EXTRACTION_AUDIO_PROVIDER:-auto}
+      EXTRACTION_OCR_PROVIDER: ${EXTRACTION_OCR_PROVIDER:-auto}
+      OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
+      OPENMETADATA_ADMIN_EMAIL: ${OPENMETADATA_ADMIN_EMAIL:-admin@open-metadata.org}
+      OPENMETADATA_ADMIN_PASSWORD: ${OPENMETADATA_ADMIN_PASSWORD:-admin}
+    command: ["python", "-m", "engenharia_dados.servidor_worker"]
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:8090:8090"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8090/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - acervo_data:/acervo:ro
+    networks:
+      - seduc-net
+
+  silo-init:
+    image: seduc-worker-extracao:dados
+    container_name: seduc-silo-init
+    logging: *default-logging
+    depends_on:
+      silo:
+        condition: service_healthy
+      worker-extracao:
+        condition: service_started
+    environment:
+      SILO_ENDPOINT: http://silo:9000
+      SILO_ACCESS_KEY: ${SILO_ACCESS_KEY:-seduc_silo_admin}
+      SILO_SECRET_KEY: ${SILO_SECRET_KEY}
+      SILO_REGION: ${SILO_REGION:-us-east-1}
+    command: ["python", "-m", "engenharia_dados.cli", "inicializar-buckets"]
+    restart: "no"
+    networks:
+      - seduc-net
+
+  opensearch:
+    image: opensearchproject/opensearch:2.11.1
+    container_name: seduc-opensearch
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      - cluster.name=seduc-openmetadata-cluster
+      - node.name=opensearch
+      - discovery.type=single-node
+      - bootstrap.memory_lock=false
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+      - DISABLE_SECURITY_PLUGIN=true
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${OPENSEARCH_PORT:-9200}:9200"
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    networks:
+      - seduc-net
+
+  openmetadata-migrate:
+    image: openmetadata/server:1.6.0
+    container_name: seduc-openmetadata-migrate
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+    environment:
+      DB_DRIVER_CLASS: org.postgresql.Driver
+      DB_SCHEME: postgresql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      OM_DATABASE: ${OPENMETADATA_DB:-openmetadata_db}
+      DB_PARAMS: ssl=false
+      DB_USER: ${POSTGRES_USER:-seduc_admin}
+      DB_USER_PASSWORD: ${POSTGRES_PASSWORD}
+      SEARCH_TYPE: opensearch
+      ELASTICSEARCH_HOST: opensearch
+      ELASTICSEARCH_PORT: 9200
+      ELASTICSEARCH_SCHEME: http
+    command: ["./bootstrap/openmetadata-ops.sh", "migrate"]
+    restart: "no"
+    networks:
+      - seduc-net
+
+  openmetadata-server:
+    image: openmetadata/server:1.6.0
+    container_name: seduc-openmetadata-server
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      openmetadata-migrate:
+        condition: service_completed_successfully
+    environment:
+      DB_DRIVER_CLASS: org.postgresql.Driver
+      DB_SCHEME: postgresql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      OM_DATABASE: ${OPENMETADATA_DB:-openmetadata_db}
+      DB_PARAMS: ssl=false
+      DB_USER: ${POSTGRES_USER:-seduc_admin}
+      DB_USER_PASSWORD: ${POSTGRES_PASSWORD}
+      SEARCH_TYPE: opensearch
+      ELASTICSEARCH_HOST: opensearch
+      ELASTICSEARCH_PORT: 9200
+      ELASTICSEARCH_SCHEME: http
+      OPENMETADATA_HEAP_OPTS: -Xms512m -Xmx1024m
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:8585:8585"
+      - "${BIND_HOST:-127.0.0.1}:8586:8586"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8586/healthcheck || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+    networks:
+      - seduc-net
+
+  openmetadata-ingestion:
+    image: openmetadata/ingestion:1.6.0
+    container_name: seduc-openmetadata-ingestion
+    profiles: ["governanca"]
+    logging: *default-logging
+    depends_on:
+      openmetadata-server:
+        condition: service_healthy
+    volumes:
+      - ../engenharia_dados/openmetadata/configs:/opt/openmetadata/configs:ro
+    entrypoint: ["metadata"]
+    command: ["ingest", "-c", "/opt/openmetadata/configs/postgres_ingest.yaml"]
+    networks:
+      - seduc-net
+
+  spark-master:
+    build:
+      context: ./spark
+      dockerfile: Dockerfile
+    image: seduc-spark:dados
+    container_name: seduc-spark-master
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      SPARK_MODE: master
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-seduc_admin}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-seduc_dados}
+      SILO_ENDPOINT: http://silo:9000
+      SILO_ACCESS_KEY: ${SILO_ACCESS_KEY:-seduc_silo_admin}
+      SILO_SECRET_KEY: ${SILO_SECRET_KEY}
+      OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
+      OPENMETADATA_JWT_TOKEN: ${OPENMETADATA_JWT_TOKEN:-}
+    command:
+      [
+        "sh",
+        "-c",
+        "python3 -m engenharia_dados.pipelines.spark.servidor_spark & exec /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master",
+      ]
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:7077:7077"
+      - "${BIND_HOST:-127.0.0.1}:8091:8091"
+    volumes:
+      - ..:/app
+      - acervo_data:/acervo:ro
+    networks:
+      - seduc-net
+
+  spark-worker:
+    image: seduc-spark:dados
+    restart: unless-stopped
+    logging: *default-logging
+    deploy:
+      replicas: ${SPARK_WORKERS:-4}
+    depends_on:
+      - spark-master
+    environment:
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-4g}
+      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-2}
+      SILO_ENDPOINT: http://silo:9000
+      SILO_ACCESS_KEY: ${SILO_ACCESS_KEY:-seduc_silo_admin}
+      SILO_SECRET_KEY: ${SILO_SECRET_KEY}
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
+    volumes:
+      - ..:/app
+      - acervo_data:/acervo:ro
+    networks:
+      - seduc-net
+
+  hop-web:
+    image: apache/hop-web:latest
+    container_name: seduc-hop-web
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      silo:
+        condition: service_healthy
+      worker-extracao:
+        condition: service_healthy
+    environment:
+      HOP_CONFIG_FOLDER: /hop/config
+      HOP_AUDIT_FOLDER: /hop/audit
+      HOP_PROJECT_NAME: seduc-mt-dados
+      HOP_PROJECT_FOLDER: /hop/projects/seduc-mt-dados
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-seduc_dados}
+      POSTGRES_USER: ${POSTGRES_USER:-seduc_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SILO_ENDPOINT: http://silo:9000
+      SILO_ACCESS_KEY: ${SILO_ACCESS_KEY:-seduc_silo_admin}
+      SILO_SECRET_KEY: ${SILO_SECRET_KEY}
+      CATALINA_OPTS: "-DHOP_CONFIG_FOLDER=/hop/config -DHOP_AUDIT_FOLDER=/hop/audit -DPOSTGRES_HOST=postgres -DPOSTGRES_PORT=5432 -DPOSTGRES_DB=${POSTGRES_DB:-seduc_dados} -DPOSTGRES_USER=${POSTGRES_USER:-seduc_admin} -DPOSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
+    volumes:
+      - hop_config:/hop/config
+      - hop_audit:/hop/audit
+      - ../engenharia_dados/pipelines/hop:/hop/projects/seduc-mt-dados
+      - acervo_data:/acervo:ro
+    networks:
+      - seduc-net
+
+  apache-hop:
+    image: apache/hop:latest
+    container_name: seduc-hop
+    profiles: ["pipelines"]
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      silo:
+        condition: service_healthy
+      worker-extracao:
+        condition: service_healthy
+    environment:
+      HOP_LOG_LEVEL: Basic
+      HOP_PROJECT_FOLDER: /files
+      HOP_PROJECT_NAME: seduc-mt-dados
+      HOP_RUN_CONFIG: local
+      HOP_FILE_PATH: ${HOP_FILE_PATH:-/files/workflows/wf_ingestao_mestre.hwf}
+      HOP_OPTIONS: "-Xmx1024m -DPOSTGRES_HOST=postgres -DPOSTGRES_PORT=5432 -DPOSTGRES_DB=${POSTGRES_DB:-seduc_dados} -DPOSTGRES_USER=${POSTGRES_USER:-seduc_admin} -DPOSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-seduc_dados}
+      POSTGRES_USER: ${POSTGRES_USER:-seduc_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SILO_ENDPOINT: http://silo:9000
+      SILO_ACCESS_KEY: ${SILO_ACCESS_KEY:-seduc_silo_admin}
+      SILO_SECRET_KEY: ${SILO_SECRET_KEY}
+    volumes:
+      - ../engenharia_dados/pipelines/hop:/files
+      - acervo_data:/acervo:ro
+    restart: "no"
+    networks:
+      - seduc-net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: seduc-caddy
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      - hop-web
+      - spark-master
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-35.255.62.107.sslip.io}
+      UI_AUTH_USER: ${UI_AUTH_USER:-seduc}
+      UI_AUTH_HASH: ${UI_AUTH_HASH:?Defina UI_AUTH_HASH no .env}
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:80:80"
+      - "${BIND_HOST:-127.0.0.1}:443:443"
+      - "${BIND_HOST:-127.0.0.1}:443:443/udp"
+      - "${BIND_HOST:-127.0.0.1}:${HOP_WEB_PORT:-8084}:8084"
+      - "${BIND_HOST:-127.0.0.1}:${SPARK_UI_PORT:-8082}:8082"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - seduc-net
+
+volumes:
+  postgres_data:
+  silo_data:
+  opensearch_data:
+  hop_config:
+  hop_audit:
+  acervo_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  seduc-net:
+    driver: bridge
