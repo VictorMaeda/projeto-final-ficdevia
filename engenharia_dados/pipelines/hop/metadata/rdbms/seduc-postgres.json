@@ -1,0 +1,19 @@
+{
+  "rdbms": {
+    "POSTGRESQL": {
+      "databaseName": "${POSTGRES_DB}",
+      "pluginId": "POSTGRESQL",
+      "accessType": 0,
+      "hostname": "${POSTGRES_HOST}",
+      "password": "${POSTGRES_PASSWORD}",
+      "pluginName": "PostgreSQL",
+      "port": "${POSTGRES_PORT}",
+      "username": "${POSTGRES_USER}",
+      "manualUrl": "",
+      "attributes": {
+        "EXTRA_OPTION_POSTGRESQL.currentSchema": "analytics_gold"
+      }
+    }
+  },
+  "name": "seduc-postgres"
+}

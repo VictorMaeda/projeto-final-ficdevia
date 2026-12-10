@@ -1,0 +1,8 @@
+{
+  "engineRunConfiguration": {
+    "Local": {}
+  },
+  "defaultSelection": true,
+  "name": "local",
+  "description": "Configuracao de execucao local para workflows Apache Hop"
+}

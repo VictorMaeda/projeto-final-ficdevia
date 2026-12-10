@@ -1,0 +1,107 @@
+# Interface CLI unificada para operacao dos pipelines de dados e containers Docker
+import argparse
+import json
+from pathlib import Path
+
+from engenharia_dados.banco.conexao_dados import (
+    abrir_sessao_dados,
+    criar_engine_dados,
+    criar_fabrica_sessao_dados,
+    criar_tabelas_dados,
+)
+from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
+from engenharia_dados.configuracao_dados import carregar_configuracao_dados
+from engenharia_dados.openmetadata.governanca_openmetadata import ClienteOpenMetadata
+from engenharia_dados.pipelines.coleta.coletores import (
+    coletar_agenda_secretario,
+    coletar_ckan_mt,
+    coletar_pncp_seduc,
+    semear_dim_servico_seduc,
+)
+from engenharia_dados.pipelines.spark.job_metricas_solicitacoes import (
+    consolidar_metricas_solicitacoes,
+)
+from engenharia_dados.storage.silo_cliente import ClienteSilo
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="CLI Engenharia de Dados SEDUC-MT")
+    sub = parser.add_subparsers(dest="comando", required=True)
+
+    sub.add_parser("inicializar-buckets", help="Garante buckets no Silo (pgsty/silo)")
+    sub.add_parser("preparar-ambiente", help="Cria schemas/tabelas Postgres, buckets Silo e seed SED01-10")
+
+    p_acervo = sub.add_parser("sincronizar-acervo", help="Sincroniza acervo/MANIFEST.json")
+    p_acervo.add_argument("--acervo", default="../../acervo", help="Diretorio do acervo")
+
+    sub.add_parser("coletar-fontes-abertas", help="Executa coletores CKAN, iCal e PNCP")
+    sub.add_parser("consolidar-gold", help="Consolida metricas operacionais na Gold")
+    sub.add_parser("sincronizar-openmetadata", help="Envia glossario, tags e pipeline Hop ao OpenMetadata")
+
+    args = parser.parse_args(argv)
+    config = carregar_configuracao_dados()
+
+    if args.comando == "inicializar-buckets":
+        criados = ClienteSilo(config).garantir_buckets()
+        print(json.dumps({"buckets_criados": criados}, ensure_ascii=False))
+        return 0
+
+    if args.comando == "preparar-ambiente":
+        engine = criar_engine_dados()
+        criar_tabelas_dados(engine)
+        fabrica = criar_fabrica_sessao_dados(engine)
+        with abrir_sessao_dados(fabrica) as sessao:
+            servicos = semear_dim_servico_seduc(sessao)
+        criados = ClienteSilo(config).garantir_buckets()
+        print(json.dumps({"servicos_seduc": servicos, "buckets_criados": criados}, ensure_ascii=False))
+        return 0
+
+    if args.comando == "sincronizar-acervo":
+        engine = criar_engine_dados()
+        criar_tabelas_dados(engine)
+        fabrica = criar_fabrica_sessao_dados(engine)
+        storage = ClienteSilo(config)
+        storage.garantir_buckets()
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = sincronizar_acervo_local(sessao, storage, Path(args.acervo), config=config)
+        print(json.dumps(res.__dict__, ensure_ascii=False))
+        return 0
+
+    if args.comando == "coletar-fontes-abertas":
+        engine = criar_engine_dados()
+        criar_tabelas_dados(engine)
+        fabrica = criar_fabrica_sessao_dados(engine)
+        storage = ClienteSilo(config)
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = {
+                "ckan": coletar_ckan_mt(sessao, storage, config=config),
+                "pncp": coletar_pncp_seduc(sessao, storage, config=config),
+            }
+            try:
+                res["agenda"] = coletar_agenda_secretario(sessao, storage, config=config)
+            except Exception as exc:
+                res["agenda_erro"] = str(exc)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+
+    if args.comando == "consolidar-gold":
+        engine = criar_engine_dados()
+        criar_tabelas_dados(engine)
+        fabrica = criar_fabrica_sessao_dados(engine)
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = consolidar_metricas_solicitacoes(sessao)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+
+    if args.comando == "sincronizar-openmetadata":
+        engine = criar_engine_dados()
+        criar_tabelas_dados(engine)
+        res = ClienteOpenMetadata(config).sincronizar_governanca(engine=engine)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

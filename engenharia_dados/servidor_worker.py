@@ -1,0 +1,103 @@
+# Servidor HTTP interno leve para acionamento de etapas pelo Apache Hop (sem acoplamento de socket Docker)
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+from typing import Any
+
+from engenharia_dados.banco.conexao_dados import (
+    abrir_sessao_dados,
+    criar_engine_dados,
+    criar_fabrica_sessao_dados,
+    criar_tabelas_dados,
+)
+from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
+from engenharia_dados.configuracao_dados import carregar_configuracao_dados
+from engenharia_dados.pipelines.coleta.coletores import (
+    coletar_agenda_secretario,
+    coletar_ckan_mt,
+    coletar_pncp_seduc,
+    semear_dim_servico_seduc,
+)
+from engenharia_dados.pipelines.spark.job_metricas_solicitacoes import (
+    consolidar_metricas_solicitacoes,
+)
+from engenharia_dados.storage.silo_cliente import ClienteSilo
+
+
+def _executar_etapa(etapa: str) -> dict[str, Any]:
+    config = carregar_configuracao_dados()
+    engine = criar_engine_dados()
+    criar_tabelas_dados(engine)
+    fabrica = criar_fabrica_sessao_dados(engine)
+    storage = ClienteSilo(config)
+
+    if etapa == "preparar-ambiente":
+        storage.garantir_buckets()
+        with abrir_sessao_dados(fabrica) as sessao:
+            servicos = semear_dim_servico_seduc(sessao)
+        return {"etapa": etapa, "servicos_seduc": servicos}
+
+    if etapa == "sincronizar-acervo":
+        storage.garantir_buckets()
+        acervo_dir = Path("/acervo") if Path("/acervo/MANIFEST.json").exists() else Path("../../acervo")
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = sincronizar_acervo_local(sessao, storage, acervo_dir, config=config)
+        return {"etapa": etapa, **res.__dict__}
+
+    if etapa == "coletar-fontes-abertas":
+        storage.garantir_buckets()
+        with abrir_sessao_dados(fabrica) as sessao:
+            saida: dict[str, Any] = {
+                "ckan": coletar_ckan_mt(sessao, storage, config=config),
+                "pncp": coletar_pncp_seduc(sessao, storage, config=config),
+            }
+            try:
+                saida["agenda"] = coletar_agenda_secretario(sessao, storage, config=config)
+            except Exception as exc:
+                saida["agenda_erro"] = str(exc)
+        return {"etapa": etapa, **saida}
+
+    if etapa == "consolidar-gold":
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = consolidar_metricas_solicitacoes(sessao)
+        return {"etapa": etapa, **res}
+
+    raise KeyError(f"Etapa desconhecida: '{etapa}'.")
+
+
+class HandlerWorkerDados(BaseHTTPRequestHandler):
+    def _responder(self, codigo: int, payload: dict[str, Any]) -> None:
+        corpo = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+        self.send_response(codigo)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def do_GET(self) -> None:  # noqa: N802
+        if self.path == "/health":
+            self._responder(200, {"status": "ok"})
+            return
+        if self.path.startswith("/executar/"):
+            etapa = self.path.removeprefix("/executar/").strip("/")
+            try:
+                self._responder(200, _executar_etapa(etapa))
+            except KeyError as exc:
+                self._responder(404, {"erro": str(exc)})
+            except Exception as exc:
+                self._responder(500, {"erro": str(exc)})
+            return
+        self._responder(404, {"erro": "Rota nao encontrada"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        self.do_GET()
+
+
+def main() -> None:
+    servidor = ThreadingHTTPServer(("0.0.0.0", 8090), HandlerWorkerDados)
+    print("Worker de Engenharia de Dados ouvindo em 0.0.0.0:8090")
+    servidor.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
