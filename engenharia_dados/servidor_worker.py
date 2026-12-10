@@ -10,18 +10,42 @@ from engenharia_dados.banco.conexao_dados import (
     criar_fabrica_sessao_dados,
     criar_tabelas_dados,
 )
+from engenharia_dados.catalogo.extrator_dres import popular_dim_dre
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
+from engenharia_dados.openmetadata.governanca_openmetadata import ClienteOpenMetadata
 from engenharia_dados.pipelines.coleta.coletores import (
     coletar_agenda_secretario,
     coletar_ckan_mt,
     coletar_pncp_seduc,
     semear_dim_servico_seduc,
 )
+from engenharia_dados.pipelines.coleta.coletor_inep_e_orcamento import (
+    baixar_e_extrair_inep_2025,
+    preparar_convenios_ckan_para_spark,
+)
 from engenharia_dados.pipelines.spark.job_metricas_solicitacoes import (
     consolidar_metricas_solicitacoes,
 )
 from engenharia_dados.storage.silo_cliente import ClienteSilo
+
+SPARK_RUNNER_URL = "http://spark-master:8091"
+
+
+def _resolver_acervo_dir() -> Path:
+    return Path("/acervo") if Path("/acervo/MANIFEST.json").exists() else Path("../../acervo")
+
+
+def _acionar_spark(nome_job: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    import httpx
+
+    resp = httpx.post(
+        f"{SPARK_RUNNER_URL}/executar/{nome_job}",
+        json=payload or {},
+        timeout=600.0,
+    )
+    resp.raise_for_status()
+    return dict(resp.json())
 
 
 def _executar_etapa(etapa: str) -> dict[str, Any]:
@@ -39,9 +63,8 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
 
     if etapa == "sincronizar-acervo":
         storage.garantir_buckets()
-        acervo_dir = Path("/acervo") if Path("/acervo/MANIFEST.json").exists() else Path("../../acervo")
         with abrir_sessao_dados(fabrica) as sessao:
-            res = sincronizar_acervo_local(sessao, storage, acervo_dir, config=config)
+            res = sincronizar_acervo_local(sessao, storage, _resolver_acervo_dir(), config=config)
         return {"etapa": etapa, **res.__dict__}
 
     if etapa == "coletar-fontes-abertas":
@@ -57,9 +80,33 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
                 saida["agenda_erro"] = str(exc)
         return {"etapa": etapa, **saida}
 
+    if etapa == "popular-dres":
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = popular_dim_dre(sessao, _resolver_acervo_dir())
+        return {"etapa": etapa, **res}
+
+    if etapa == "coletar-inep-e-convenios":
+        storage.garantir_buckets()
+        conv = preparar_convenios_ckan_para_spark(storage, config=config)
+        with abrir_sessao_dados(fabrica) as sessao:
+            inep = baixar_e_extrair_inep_2025(
+                sessao, storage, Path("/tmp/inep_2025"), config=config
+            )
+        return {"etapa": etapa, "convenios": conv, "inep": inep}
+
+    if etapa == "spark-orcamento":
+        return {"etapa": etapa, **_acionar_spark("orcamento")}
+
+    if etapa == "spark-censo-inep":
+        return {"etapa": etapa, **_acionar_spark("censo-inep")}
+
     if etapa == "consolidar-gold":
         with abrir_sessao_dados(fabrica) as sessao:
             res = consolidar_metricas_solicitacoes(sessao)
+        return {"etapa": etapa, **res}
+
+    if etapa == "sincronizar-openmetadata":
+        res = ClienteOpenMetadata(config).sincronizar_governanca(engine=engine)
         return {"etapa": etapa, **res}
 
     raise KeyError(f"Etapa desconhecida: '{etapa}'.")

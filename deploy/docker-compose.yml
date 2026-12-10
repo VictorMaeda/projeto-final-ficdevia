@@ -181,10 +181,16 @@ services:
       SILO_SECRET_KEY: ${SILO_SECRET_KEY:-seduc_silo_dev_secret}
       OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
       OPENMETADATA_JWT_TOKEN: ${OPENMETADATA_JWT_TOKEN:-}
-    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
+    command:
+      [
+        "sh",
+        "-c",
+        "python3 -m engenharia_dados.pipelines.spark.servidor_spark & exec /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master",
+      ]
     ports:
       - "7077:7077"
       - "${SPARK_UI_PORT:-8082}:8080"
+      - "8091:8091"
     volumes:
       - ..:/app
       - ../../../acervo:/acervo:ro
