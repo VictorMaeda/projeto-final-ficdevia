@@ -1,0 +1,29 @@
+# Configuracao de ingestao de buckets S3 do Silo (pgsty/silo) no OpenMetadata
+source:
+  type: s3
+  serviceName: seduc_silo
+  serviceConnection:
+    config:
+      type: S3
+      awsConfig:
+        awsAccessKeyId: ${SILO_ACCESS_KEY}
+        awsSecretAccessKey: ${SILO_SECRET_KEY}
+        awsRegion: ${SILO_REGION:-us-east-1}
+        endPointURL: http://silo:9000
+      bucketNames:
+        - landing
+        - bronze
+        - silver
+        - anexos
+  sourceConfig:
+    config:
+      type: StorageMetadata
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: http://openmetadata-server:8585/api
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

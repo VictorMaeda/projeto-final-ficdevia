@@ -111,19 +111,19 @@ Os usuários e papéis são fixos nesta versão. Não existe cadastro público n
 - Acesso aos documentos locais de referência; anexos pessoais são acessíveis apenas pela API com autorização.
 - Layout responsivo, rótulos de campos, foco visível, estados por texto, navegação por teclado e mensagens de carregamento/erro.
 
-## Integração com a engenharia de dados
+## Integração com a estrutura do grupo
 
-O pacote engenharia_dados contém a base compartilhada trazida da branch leonardo-ramos: configuração de conexão, modelos SQLAlchemy, repositórios, códigos de serviço, esquemas Pydantic, auditoria e controle de estados. O portal reutiliza seus códigos, validação das minutas, barreira de publicação e regras de transição. O adaptador mantém o formato usado pelo JavaScript.
+A branch integra a versão 14aa57c de leonardo-ramos, que já incorpora a reorganização de pastas proposta por Victor. O código operacional compartilhado fica em backend/banco, backend/dominio, backend/esquemas e backend/servicos. O portal usa esses contratos diretamente, inclusive validação da resposta pública e controle de estados.
 
-Os arquivos originais desse pacote foram preservados. A base da integração é o commit 8122881, já presente também na branch gabriel-branco no momento da comparação. A diferença principal conciliada foi o caminho das transições: correções, complementações e novas revisões agora percorrem estados permitidos pelo módulo compartilhado.
+A pasta engenharia_dados concentra ingestão, extração multiformato, armazenamento Silo, catálogo e pipelines Hop/Spark. As configurações e repositórios dessa camada são separados dos modelos operacionais. A pasta superset contém a estrutura inicial de visualização; deploy reúne as configurações de containers e GCP.
 
-O servidor web não instancia os repositórios SQL automaticamente e não aplica DATABASE_URL ao JSON. A conexão com o banco definitivo e as migrações permanecem com a engenharia de dados. O arquivo .env.example da base foi mantido; a configuração de banco só será necessária para o uso correspondente.
+O portal preserva as telas, os endpoints, os perfis e a paleta institucional. Seu armazenamento demonstrativo continua em JSON, enquanto a camada de dados disponibiliza os componentes SQL e os serviços de processamento. A ligação do portal a esses serviços será uma etapa própria; o merge não ativa containers, chamadas de IA nem recursos de nuvem.
 
-Leia também a [documentação de engenharia de dados](docs/engenharia-dados.md).
+A documentação de dados está em [Engenharia de dados](docs/engenharia-dados.md). O pacote completo mantém os extras extracao, dados e governanca no pyproject.toml. O ambiente básico do portal é preparado com uv sync --locked; os serviços e requisitos adicionais estão descritos no guia de dados.
 
 ## Armazenamento provisório e integração futura
 
-Os bancos SQL e vetorial continuam em aberto. Para reproduzir a prévia, o repositório de demonstração salva os registros em **.local/demo.json**, com gravação atômica e exclusão mútua dentro do processo. Os arquivos originais enviados ficam em **.local/uploads**. Esses caminhos são ignorados pelo Git. Sessões ficam na memória e exigem novo login após reiniciar o servidor.
+A stack de dados traz PostgreSQL nas configurações Docker. O portal ainda não está conectado a essa stack, e a recuperação vetorial permanece uma integração futura. Para reproduzir a prévia, o repositório de demonstração salva os registros em **.local/demo.json**, com gravação atômica e exclusão mútua dentro do processo. Os arquivos originais enviados ficam em **.local/uploads**. Esses caminhos são ignorados pelo Git. Sessões ficam na memória e exigem novo login após reiniciar o servidor.
 
 O JSON é uma solução provisória local de processo único, não o banco escolhido para o projeto. Não execute dois servidores apontando para a mesma pasta de dados. A substituição pelo repositório SQL deve preservar as regras de acesso, versões, transações e contrato HTTP. O banco vetorial entrará no fluxo de indexação e recuperação do acervo.
 
@@ -137,9 +137,9 @@ Uma pasta de dados nova recebe 36 pedidos fictícios. Para obter outra demonstra
 
 ## O que ainda depende da integração do grupo
 
-- OCR, transcrição de áudio, extração de documentos e conferência semântica.
+- Conexão do portal aos extratores, OCR e transcrição disponibilizados na camada de engenharia de dados.
 - Embeddings, índice vetorial, recuperação RAG, modelo de linguagem e agente coordenador.
-- Banco SQL, migrações e armazenamento definitivo de arquivos.
+- Conexão do portal aos repositórios SQL, configuração de migrações e armazenamento definitivo de arquivos.
 - Autenticação de produção, gestão real de usuários/equipes e configuração de implantação.
 - Cadastro real de escolas e ofertas; consulta de vagas e integrações com sistemas da SEDUC.
 - Validação do acervo, atualidade das normas, contatos e procedimentos ainda incompletos, especialmente declarações escolares.
@@ -153,7 +153,13 @@ run.py                       Entrada do servidor
 backend/domain.py            Serviços, campos, fontes e dados fictícios
 backend/repository.py        Repositório JSON provisório
 backend/integracao_dados.py  Adaptador dos contratos compartilhados
-engenharia_dados/             Modelos, esquemas, repositórios e estados do grupo
+backend/banco/               Modelos e repositórios operacionais SQL
+backend/dominio/             Códigos de serviços
+backend/esquemas/            Contratos de dados e resposta pública
+backend/servicos/            Controle de estados
+engenharia_dados/            Ingestão, extração, catálogo, Silo e pipelines
+deploy/                      Containers e infraestrutura
+superset/                    Estrutura inicial de visualização
 backend/server.py            API, autenticação demonstrativa e regras de acesso
 frontend/index.html          Estrutura da interface
 frontend/assets/css/         Estilos e adaptação a telas menores

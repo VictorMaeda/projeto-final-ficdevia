@@ -4,9 +4,9 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import unicodedata
 
-from engenharia_dados.dominio.seduc import CodigoServico
-from engenharia_dados.esquemas.dicionario_resposta import DicionarioResposta
-from engenharia_dados.esquemas.solicitacao import SituacaoSolicitacao
+from backend.dominio.seduc import CodigoServico
+from backend.esquemas.dicionario_resposta import DicionarioResposta
+from backend.esquemas.solicitacao import SituacaoSolicitacao
 
 from .integracao_dados import sincronizar_dicionario
 

@@ -1,0 +1,341 @@
+# Servico de processamento documental de solicitacoes: RF02 + RF03 + RF10 (estruturacao/persistencia) + RF12
+from pathlib import Path
+import time
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.banco.modelos import Anexo, DicionarioRespostaTabela, Solicitacao
+from backend.banco.repositorios import RepositorioAuditoria, RepositorioDicionario
+from backend.dominio.seduc.servicos import CodigoServico
+from backend.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
+from backend.esquemas.dicionario_resposta import DicionarioResposta
+from backend.esquemas.solicitacao import FormatoEntrada, SituacaoSolicitacao
+from backend.servicos.estados import mudar_estado
+from engenharia_dados.banco.repositorios_dados import RepositorioPipelineAuditoria
+from engenharia_dados.configuracao_dados import ConfiguracaoDados, carregar_configuracao_dados
+from engenharia_dados.extracao.extratores import extrair_conteudo_multiformato
+from engenharia_dados.extracao.openai_adaptador import AdaptadorOpenAI
+from engenharia_dados.extracao.pii import mascarar_pii
+from engenharia_dados.extracao.validador_entrada import (
+    ErroValidacaoEntrada,
+    validar_entrada_multiformato,
+)
+from engenharia_dados.storage.silo_cliente import ProtocoloStorage
+
+# Campos minimos esperados por servico SEDUC para verificacao de pendencias (RF03 / RF10)
+CAMPOS_OBRIGATORIOS_POR_SERVICO: dict[CodigoServico, tuple[str, ...]] = {
+    CodigoServico.SED01: ("municipio", "etapa_ensino"),
+    CodigoServico.SED02: ("municipio", "escola_citada"),
+    CodigoServico.SED03: ("municipio", "escola_citada"),
+    CodigoServico.SED08: ("municipio",),
+    CodigoServico.SED10: ("etapa_ensino", "documentos_mencionados"),
+}
+
+
+class ProcessadorSolicitacaoDados:
+    """Processa anexos e texto da solicitacao, estrutura dados_extraidos e persiste DicionarioResposta (RF10)."""
+
+    def __init__(
+        self,
+        sessao: Session,
+        storage: ProtocoloStorage,
+        *,
+        config: ConfiguracaoDados | None = None,
+    ) -> None:
+        self.sessao = sessao
+        self.storage = storage
+        self.config = config or carregar_configuracao_dados()
+        self.repo_auditoria = RepositorioAuditoria(sessao)
+        self.repo_pipeline = RepositorioPipelineAuditoria(sessao)
+        self.repo_dicionario = RepositorioDicionario(sessao)
+
+    def registrar_anexo_idempotente(
+        self,
+        solicitacao: Solicitacao,
+        nome_arquivo: str,
+        conteudo: bytes,
+        *,
+        tipo_mime: str | None = None,
+    ) -> tuple[Anexo, bool]:
+        """Valida entrada (RF02), armazena no Silo sem duplicar por SHA-256 e registra Anexo."""
+        meta = validar_entrada_multiformato(
+            nome_arquivo,
+            conteudo,
+            tipo_mime_informado=tipo_mime,
+            config=self.config,
+        )
+
+        existente = self.sessao.scalar(
+            select(Anexo).where(
+                Anexo.solicitacao_id == solicitacao.id,
+                Anexo.sha256 == meta.sha256,
+            )
+        )
+        if existente is not None:
+            return existente, False
+
+        chave_silo = f"{solicitacao.protocolo}/{meta.sha256}{meta.extensao}"
+        armazenado = self.storage.enviar_se_ausente(
+            self.config.bucket_anexos,
+            chave_silo,
+            conteudo,
+            sha256_esperado=meta.sha256,
+            content_type=meta.tipo_mime,
+        )
+
+        anexo = Anexo(
+            solicitacao_id=solicitacao.id,
+            nome_original=meta.nome_original,
+            tipo_mime=meta.tipo_mime,
+            formato=meta.formato_detectado,
+            tamanho_bytes=meta.tamanho_bytes,
+            sha256=meta.sha256,
+            caminho_arquivo=armazenado.uri_s3,
+            status_leitura="recebido",
+        )
+        self.sessao.add(anexo)
+        self.sessao.flush()
+        return anexo, True
+
+    def processar_solicitacao(
+        self,
+        solicitacao: Solicitacao,
+        *,
+        usar_openai_estruturacao: bool = False,
+        autor_id: str = "pipeline_dados",
+    ) -> DicionarioResposta | None:
+        """Executa extracao, validacao, estruturacao RF10 e auditoria RF12 de forma idempotente."""
+        ja_existe_versao = self.sessao.scalar(
+            select(DicionarioRespostaTabela).where(
+                DicionarioRespostaTabela.solicitacao_id == solicitacao.id,
+                DicionarioRespostaTabela.versao == solicitacao.versao_atual,
+            )
+        )
+        if ja_existe_versao is not None:
+            return DicionarioResposta.model_validate(ja_existe_versao.dados_json)
+
+        inicio = time.monotonic()
+        batch_id = f"sol-{solicitacao.protocolo}-v{solicitacao.versao_atual}-{uuid4().hex[:6]}"
+
+        if SituacaoSolicitacao(solicitacao.situacao) in (
+            SituacaoSolicitacao.RECEBIDA,
+            SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO,
+            SituacaoSolicitacao.EM_CORRECAO,
+            SituacaoSolicitacao.ERRO_PROCESSAMENTO,
+            SituacaoSolicitacao.REPROVADA,
+        ):
+            mudar_estado(
+                self.sessao,
+                solicitacao,
+                SituacaoSolicitacao.EM_PROCESSAMENTO,
+                motivo="Inicio do processamento de dados e extracao documental",
+                autor_id=autor_id,
+            )
+
+        dados_anexos: list[dict[str, Any]] = []
+        fontes_rastreadas: list[dict[str, Any]] = []
+        pendencias: list[str] = []
+        verificacoes: list[dict[str, Any]] = []
+        observacoes_internas: list[str] = []
+        erros_leitura = 0
+        textos_para_estruturar: list[str] = []
+
+        if solicitacao.texto_solicitacao:
+            info_pii = mascarar_pii(solicitacao.texto_solicitacao)
+            textos_para_estruturar.append(info_pii.texto_mascarado)
+            fontes_rastreadas.append(
+                {
+                    "origem": "texto_solicitacao",
+                    "protocolo": solicitacao.protocolo,
+                    "pii_mascarado": info_pii.pii_detectado,
+                }
+            )
+
+        for anexo in solicitacao.anexos:
+            try:
+                _, _, resto = anexo.caminho_arquivo.partition("://")
+                bucket, _, chave = resto.partition("/")
+                conteudo = self.storage.ler_bytes(bucket, chave)
+                resultado = extrair_conteudo_multiformato(
+                    anexo.nome_original,
+                    conteudo,
+                    anexo.formato,
+                    mascarar_pii_nos_elementos=True,
+                    config=self.config,
+                )
+                anexo.status_leitura = "extraido"
+                anexo.erro_leitura = None
+
+                if resultado.texto_consolidado:
+                    textos_para_estruturar.append(resultado.texto_consolidado)
+                if resultado.pii_detectado:
+                    observacoes_internas.append(
+                        f"PII detectado e mascarado em '{anexo.nome_original}': {', '.join(resultado.tipos_pii)}"
+                    )
+                for aviso in resultado.avisos:
+                    pendencias.append(f"{anexo.nome_original}: {aviso}")
+
+                dados_anexos.append(
+                    {
+                        "anexo_id": anexo.id,
+                        "arquivo": anexo.nome_original,
+                        "formato": resultado.formato,
+                        "metodo_extracao": resultado.metodo_extracao,
+                        "sha256": anexo.sha256,
+                        "total_elementos": len(resultado.elementos),
+                        "total_tabelas": len(resultado.tabelas),
+                        "trechos_origem": [
+                            {
+                                "ordem": el.ordem,
+                                "pagina": el.pagina,
+                                "linha_inicio": el.linha_inicio,
+                                "secao": el.secao_hierarquia,
+                                "trecho": el.conteudo_texto[:300],
+                            }
+                            for el in resultado.elementos[:20]
+                        ],
+                        "tabelas": resultado.tabelas[:5],
+                    }
+                )
+                fontes_rastreadas.append(
+                    {
+                        "origem": "anexo",
+                        "arquivo": anexo.nome_original,
+                        "sha256": anexo.sha256,
+                        "caminho_silo": anexo.caminho_arquivo,
+                        "paginas_ou_linhas": len(resultado.elementos),
+                    }
+                )
+                verificacoes.append(
+                    {
+                        "regra": "extracao_anexo_rf02_rf03",
+                        "arquivo": anexo.nome_original,
+                        "status": "aprovada",
+                    }
+                )
+            except (ErroValidacaoEntrada, ValueError, Exception) as exc:
+                erros_leitura += 1
+                anexo.status_leitura = "erro"
+                anexo.erro_leitura = str(exc)
+                pendencias.append(f"Falha ao ler anexo '{anexo.nome_original}': {exc}")
+                verificacoes.append(
+                    {
+                        "regra": "extracao_anexo_rf02_rf03",
+                        "arquivo": anexo.nome_original,
+                        "status": "falha",
+                        "detalhe": str(exc),
+                    }
+                )
+                self.repo_pipeline.enviar_para_dlq(
+                    batch_id=batch_id,
+                    protocolo=solicitacao.protocolo,
+                    fonte="solicitacao_anexo",
+                    caminho_bruto=anexo.caminho_arquivo,
+                    sha256=anexo.sha256,
+                    formato=anexo.formato,
+                    etapa_falha="extracao_multiformato",
+                    tipo_erro=type(exc).__name__,
+                    mensagem_erro=str(exc),
+                )
+
+        campos_estruturados: dict[str, Any] = {}
+        modelo_usado: str | None = None
+        versao_prompt: str | None = None
+
+        if usar_openai_estruturacao and textos_para_estruturar:
+            adaptador = AdaptadorOpenAI(self.config)
+            if adaptador.disponivel:
+                resp = adaptador.extrair_campos_solicitacao(
+                    "\n\n".join(textos_para_estruturar),
+                    categoria_sugerida=solicitacao.categoria,
+                )
+                campos_estruturados = dict(resp.conteudo)
+                modelo_usado = resp.modelo
+                versao_prompt = resp.versao_prompt
+
+        categoria = CodigoServico(solicitacao.categoria)
+        campos_exigidos = CAMPOS_OBRIGATORIOS_POR_SERVICO.get(categoria, ())
+        for campo in campos_exigidos:
+            if not campos_estruturados.get(campo) and not dados_anexos:
+                pendencias.append(f"Campo obrigatorio ausente para {categoria.value}: '{campo}'.")
+
+        if erros_leitura > 0 and not dados_anexos and not solicitacao.texto_solicitacao:
+            mudar_estado(
+                self.sessao,
+                solicitacao,
+                SituacaoSolicitacao.ERRO_PROCESSAMENTO,
+                motivo="Todos os anexos falharam na leitura",
+                autor_id=autor_id,
+            )
+            duracao_ms = int((time.monotonic() - inicio) * 1000)
+            self.repo_auditoria.registrar_evento(
+                NovoEventoAuditoria(
+                    protocolo=solicitacao.protocolo,
+                    etapa="extracao_e_estruturacao_dados",
+                    status=StatusEtapa.FALHA,
+                    ferramenta="processador_solicitacao_dados",
+                    duracao_ms=duracao_ms,
+                    erro="Falha integral na leitura de anexos",
+                    autor_id=autor_id,
+                )
+            )
+            return None
+
+        situacao_destino = (
+            SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO
+            if (erros_leitura > 0 or (not solicitacao.texto_solicitacao and not dados_anexos))
+            else SituacaoSolicitacao.AGUARDANDO_REVISAO
+        )
+
+        mudar_estado(
+            self.sessao,
+            solicitacao,
+            situacao_destino,
+            motivo="Dados estruturados e persistidos (aguardando revisao/complementacao)",
+            autor_id=autor_id,
+        )
+
+        dicionario = DicionarioResposta(
+            protocolo=solicitacao.protocolo,
+            categoria=categoria,
+            dados_extraidos={
+                "texto_mascarado": mascarar_pii(solicitacao.texto_solicitacao or "").texto_mascarado
+                or None,
+                "campos_estruturados": campos_estruturados,
+                "anexos": dados_anexos,
+            },
+            verificacoes=verificacoes,
+            fontes=fontes_rastreadas,
+            pendencias=pendencias,
+            resultado_proposto=None,
+            minuta_resposta=None,
+            versao=solicitacao.versao_atual,
+            situacao=situacao_destino,
+            revisao=None,
+            observacoes_internas=observacoes_internas,
+        )
+
+        self.repo_dicionario.salvar_versao(solicitacao, dicionario)
+        duracao_ms = int((time.monotonic() - inicio) * 1000)
+        self.repo_auditoria.registrar_evento(
+            NovoEventoAuditoria(
+                protocolo=solicitacao.protocolo,
+                etapa="extracao_e_estruturacao_dados",
+                status=StatusEtapa.CONCLUIDA,
+                ferramenta="processador_solicitacao_dados",
+                fontes=[f.get("arquivo", f.get("origem", "")) for f in fontes_rastreadas],
+                modelo=modelo_usado,
+                versao_prompt=versao_prompt,
+                duracao_ms=duracao_ms,
+                autor_id=autor_id,
+                detalhes={
+                    "versao_dicionario": dicionario.versao,
+                    "situacao_destino": situacao_destino.value,
+                    "erros_leitura": erros_leitura,
+                },
+            )
+        )
+        return dicionario

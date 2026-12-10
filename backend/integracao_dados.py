@@ -5,14 +5,14 @@ Este módulo não abre conexão, cria tabelas nem seleciona um banco de dados.
 
 from copy import deepcopy
 
-from engenharia_dados.dominio.seduc import CodigoServico
-from engenharia_dados.esquemas.dicionario_resposta import (
+from backend.dominio.seduc import CodigoServico
+from backend.esquemas.dicionario_resposta import (
     DadosRevisao,
     DecisaoRevisao,
     DicionarioResposta,
     RespostaPublica,
 )
-from engenharia_dados.esquemas.solicitacao import SituacaoSolicitacao
+from backend.esquemas.solicitacao import SituacaoSolicitacao
 
 
 def dicionario_da_solicitacao(record):

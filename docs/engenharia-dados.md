@@ -1,19 +1,87 @@
-# Engenharia de Dados - SEDUC-MT
+# Engenharia de dados e estrutura compartilhada
 
-Base inicial de dados, esquemas e persistencia do projeto.
+Guia da camada trazida de leonardo-ramos, versão 14aa57c. Os comandos abaixo são executados na raiz do repositório. Os exemplos de ambiente são locais; a subida de containers e o uso de chaves de API dependem da configuração correspondente.
+
+## Conexão com o portal
+
+Os modelos operacionais, códigos de serviço, contratos e estados ficam em backend/. A camada engenharia_dados/ usa esses mesmos contratos e acrescenta seus próprios modelos de ingestão, catálogo e processamento. A interface HTML, CSS e JS fica em frontend/.
+
+O adaptador web está em backend/integracao_dados.py. A API preserva o formato HTTP publicado em docs/api-preliminar.md. O JSON anterior em .local/demo.json continua legível; os extratores e os repositórios da stack ainda não são acionados pelo atendimento demonstrativo.
+
+Para executar o portal, use uv sync --locked e uv run python run.py. Para testar os contratos e os fluxos web, use uv run pytest. A configuração de descoberta contempla testes/ e tests/.
+
+## Guia da camada de dados
+
+O extra governanca instala o cliente HTTP utilizado pela integração REST do projeto. O SDK openmetadata-ingestion 1.6 exige SQLAlchemy anterior à versão 2, enquanto o backend usa SQLAlchemy 2. Por isso, a ingestão oficial permanece isolada no serviço openmetadata-ingestion dos arquivos Docker Compose, com a imagem fornecida pelo Leonardo. O SDK não deve ser instalado no mesmo ambiente do portal.
+
+
+Projeto SEDUC-MT com backend, frontend e visualizacao de dados no Superset.
+
+## Estrutura do projeto
+
+```text
+.
+├── .github/workflows/
+│   ├── backend-ci-cd.yml
+│   ├── frontend-ci-cd.yml
+│   └── superset-ci-cd.yml
+├── backend/
+│   ├── __init__.py
+│   ├── configuracao.py
+│   ├── banco/
+│   ├── dominio/
+│   ├── esquemas/
+│   └── servicos/
+├── frontend/
+├── superset/
+│   ├── Dockerfile
+│   ├── superset_config.py
+│   ├── requirements.txt
+│   ├── assets/
+│   │   ├── metadata.yaml
+│   │   ├── dashboards/
+│   │   ├── charts/
+│   │   ├── datasets/
+│   │   └── databases/
+│   ├── scripts/
+│   │   ├── export_assets.py
+│   │   ├── import_assets.py
+│   │   └── validate_assets.py
+│   └── tests/
+├── deploy/
+│   └── docker-compose.prod.yml
+├── .env.example
+├── .gitignore
+├── pyproject.toml
+└── README.md
+```
+
+O `backend/` concentra a configuracao, a persistencia (`banco/`), os codigos
+de dominio (`dominio/`), os contratos de validacao (`esquemas/`) e as regras
+de negocio (`servicos/`). Os imports Python usam o pacote `backend`.
+
+O `engenharia_dados/` implementa a camada de ingestao, extracao multiformato (`RF02`, `RF03`),
+persistencia isolada (`RF04`), estruturacao do `DicionarioResposta` (`RF10`),
+auditoria/DLQ (`RF12`), pipelines **Apache Hop** e **Apache Spark (Delta Lake)**,
+armazenamento **Silo (`pgsty/silo`)** e governanca **OpenMetadata**.
+
+## Como subir a stack de dados local (Docker)
+
+```bash
+cp .env.example .env
+docker compose --env-file .env -f deploy/docker-compose.yml --profile pipelines --profile governanca up -d
+```
 
 ## Como rodar os testes
 
 ```bash
 cp .env.example .env
-uv sync
+uv sync --extra extracao
 uv run pytest
 ```
 
-## Uso pelo portal web
+Ou via container `worker-extracao` (Python 3.12 + Tesseract PT-BR):
 
-O portal utiliza CodigoServico, SituacaoSolicitacao, DicionarioResposta, RespostaPublica, validar_transicao e exige_nova_versao deste pacote. O adaptador está em backend/integracao_dados.py e mantém o formato HTTP já utilizado pelas telas. Os modelos e repositórios SQL originais permanecem disponíveis sem mudanças.
-
-A aplicação demonstrativa continua usando .local/demo.json. Importar os contratos não abre conexão nem cria tabelas. DATABASE_URL é a configuração do pacote SQL para quando o repositório definitivo for conectado ao portal.
-
-A bateria de testes inclui contratos entre portal e dados e um fluxo com os repositórios SQL em SQLite temporário em memória; isso não define o banco de implantação.
+```bash
+docker compose -f deploy/docker-compose.yml --profile pipelines run --rm worker-extracao pytest
+```

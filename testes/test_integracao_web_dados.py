@@ -8,11 +8,11 @@ from sqlalchemy import func, select
 from backend.domain import SERVICES, STATUS, USERS, seed_data
 from backend.integracao_dados import dicionario_da_solicitacao, resposta_publica_da_solicitacao
 from backend.server import APIError, public_record, transition
-from engenharia_dados.banco import Solicitante, abrir_sessao, criar_engine_banco, criar_fabrica_sessao, criar_tabelas
-from engenharia_dados.banco.repositorios import ErroAcessoNegado, RepositorioDicionario, RepositorioSolicitacao, RepositorioSolicitante
-from engenharia_dados.dominio.seduc import CodigoServico
-from engenharia_dados.esquemas import DecisaoRevisao, DicionarioResposta, NovaSolicitacao, NovoSolicitante, SituacaoSolicitacao
-from engenharia_dados.servicos import mudar_estado, validar_transicao
+from backend.banco import Solicitante, abrir_sessao, criar_engine_banco, criar_fabrica_sessao, criar_tabelas
+from backend.banco.repositorios import ErroAcessoNegado, RepositorioDicionario, RepositorioSolicitacao, RepositorioSolicitante
+from backend.dominio.seduc import CodigoServico
+from backend.esquemas import DecisaoRevisao, DicionarioResposta, NovaSolicitacao, NovoSolicitante, SituacaoSolicitacao
+from backend.servicos import mudar_estado, validar_transicao
 
 
 def approved_record():

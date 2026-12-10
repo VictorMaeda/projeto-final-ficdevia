@@ -4,7 +4,7 @@ O frontend e a API são servidos pela mesma origem. A base é /api. As respostas
 
 ## Contratos compartilhados
 
-A implementação usa os códigos e estados de engenharia_dados. As análises são validadas por DicionarioResposta e a resposta individual por RespostaPublica, mantendo o envelope HTTP em inglês que a interface já utiliza. verificacoes segue o esquema compartilhado como lista de objetos. O campo mode identifica a demonstração.
+A implementação usa os códigos e estados de backend.dominio, backend.esquemas e backend.servicos. As análises são validadas por DicionarioResposta e a resposta individual por RespostaPublica, mantendo o envelope HTTP em inglês que a interface já utiliza. verificacoes segue o esquema compartilhado como lista de objetos. O campo mode identifica a demonstração.
 
 As transições passam por validar_transicao e exige_nova_versao. A reabertura de um pedido respondido percorre em_correcao, em_processamento e aguardando_revisao; uma complementação solicitada durante revisão também respeita o fluxo de correção e processamento antes de aguardar informações. Nenhum desses passos abre uma conexão SQL.
 

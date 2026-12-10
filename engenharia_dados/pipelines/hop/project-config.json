@@ -1,0 +1,15 @@
+{
+  "metadataBaseFolder": "${PROJECT_HOME}/metadata",
+  "unitTestsBasePath": "${PROJECT_HOME}",
+  "dataSetsCsvFolder": "${PROJECT_HOME}/datasets",
+  "enforcingExecutionInHome": true,
+  "config": {
+    "variables": [
+      {
+        "name": "PROJECT_NAME",
+        "value": "seduc-mt-dados",
+        "description": "Projeto Apache Hop de Engenharia de Dados SEDUC-MT"
+      }
+    ]
+  }
+}

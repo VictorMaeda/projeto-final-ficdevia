@@ -1,0 +1,78 @@
+# Configuracoes centralizadas da camada de Engenharia de Dados
+from functools import lru_cache
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ConfiguracaoDados(BaseSettings):
+    """Carrega configuracoes de banco, Silo, OpenMetadata, OpenAI e limites de pipeline."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,
+    )
+
+    # PostgreSQL
+    url_banco: str = Field(default="sqlite:///./seduc_dev.db", alias="DATABASE_URL")
+    exibir_sql: bool = Field(default=False, alias="EXIBIR_SQL")
+
+    # Silo (pgsty/silo - S3 compativel)
+    silo_endpoint: str = Field(default="http://localhost:9000", alias="SILO_ENDPOINT")
+    silo_access_key: str = Field(default="seduc_silo_admin", alias="SILO_ACCESS_KEY")
+    silo_secret_key: SecretStr = Field(
+        default=SecretStr("seduc_silo_dev_secret"), alias="SILO_SECRET_KEY"
+    )
+    silo_region: str = Field(default="us-east-1", alias="SILO_REGION")
+    bucket_landing: str = Field(default="landing", alias="SILO_BUCKET_LANDING")
+    bucket_bronze: str = Field(default="bronze", alias="SILO_BUCKET_BRONZE")
+    bucket_silver: str = Field(default="silver", alias="SILO_BUCKET_SILVER")
+    bucket_anexos: str = Field(default="anexos", alias="SILO_BUCKET_ANEXOS")
+    bucket_quarentena: str = Field(default="quarentena", alias="SILO_BUCKET_QUARENTENA")
+
+    # OpenMetadata
+    openmetadata_api_url: str = Field(
+        default="http://localhost:8585/api/v1", alias="OPENMETADATA_API_URL"
+    )
+    openmetadata_jwt_token: SecretStr | None = Field(default=None, alias="OPENMETADATA_JWT_TOKEN")
+    openmetadata_admin_email: str = Field(
+        default="admin@open-metadata.org", alias="OPENMETADATA_ADMIN_EMAIL"
+    )
+    openmetadata_admin_password: SecretStr = Field(
+        default=SecretStr("admin"), alias="OPENMETADATA_ADMIN_PASSWORD"
+    )
+
+    # OpenAI (opcional, via ambiente; nunca hardcoded)
+    openai_api_key: SecretStr | None = Field(default=None, alias="OPENAI_API_KEY")
+    openai_audio_model: str = Field(default="whisper-1", alias="OPENAI_AUDIO_MODEL")
+    openai_vision_model: str = Field(default="gpt-4o-mini", alias="OPENAI_VISION_MODEL")
+    openai_extraction_model: str = Field(default="gpt-4o-mini", alias="OPENAI_EXTRACTION_MODEL")
+
+    # Extracao e limites operacionais (RF02 / RF03 / RF12)
+    extraction_audio_provider: str = Field(default="auto", alias="EXTRACTION_AUDIO_PROVIDER")
+    extraction_ocr_provider: str = Field(default="auto", alias="EXTRACTION_OCR_PROVIDER")
+    extraction_max_file_mb: int = Field(default=50, ge=1, alias="EXTRACTION_MAX_FILE_MB")
+    extraction_ocr_min_chars_per_page: int = Field(
+        default=40, ge=0, alias="EXTRACTION_OCR_MIN_CHARS_PER_PAGE"
+    )
+    pipeline_http_timeout_seconds: int = Field(
+        default=30, ge=1, alias="PIPELINE_HTTP_TIMEOUT_SECONDS"
+    )
+    pipeline_max_retries: int = Field(default=3, ge=1, alias="PIPELINE_MAX_RETRIES")
+
+    @property
+    def todos_buckets(self) -> tuple[str, ...]:
+        return (
+            self.bucket_landing,
+            self.bucket_bronze,
+            self.bucket_silver,
+            self.bucket_anexos,
+            self.bucket_quarentena,
+        )
+
+
+@lru_cache(maxsize=1)
+def carregar_configuracao_dados() -> ConfiguracaoDados:
+    return ConfiguracaoDados()

@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 import uuid
 import zipfile
 
-from engenharia_dados.servicos.estados import (
+from backend.servicos.estados import (
     ErroTransicaoInvalida,
     exige_nova_versao,
     validar_transicao,
