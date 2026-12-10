@@ -84,8 +84,8 @@ def main(argv: list[str] | None = None) -> int:
         criar_tabelas_dados(engine)
         fabrica = criar_fabrica_sessao_dados(engine)
         with abrir_sessao_dados(fabrica) as sessao:
-            total = popular_dim_dre(sessao, Path(args.acervo))
-        print(json.dumps({"dres_gravadas": total}, ensure_ascii=False))
+            res = popular_dim_dre(sessao, Path(args.acervo))
+        print(json.dumps(res, ensure_ascii=False))
         return 0
 
     if args.comando == "coletar-fontes-abertas":

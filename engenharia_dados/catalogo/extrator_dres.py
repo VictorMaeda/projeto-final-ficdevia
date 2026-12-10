@@ -108,7 +108,7 @@ def extrair_dres_de_portaria(diretorio_acervo: Path) -> list[dict[str, Any]]:
     return dres
 
 
-def popular_dim_dre(sessao: Session, diretorio_acervo: Path) -> int:
+def popular_dim_dre(sessao: Session, diretorio_acervo: Path) -> dict[str, int]:
     """Popula analytics_gold.dim_dre de forma idempotente e registra execucao."""
     from uuid import uuid4
     import time
@@ -116,7 +116,7 @@ def popular_dim_dre(sessao: Session, diretorio_acervo: Path) -> int:
     batch_id = f"dres-{uuid4().hex[:8]}"
     inicio = time.monotonic()
     dres = extrair_dres_de_portaria(diretorio_acervo)
-    gravados = RepositorioGold(sessao).upsert_dres(dres)
+    gravados, ignorados = RepositorioGold(sessao).upsert_dres(dres)
     RepositorioPipelineAuditoria(sessao).registrar_execucao(
         batch_id=batch_id,
         pipeline_nome="popular_dim_dre",
@@ -125,6 +125,7 @@ def popular_dim_dre(sessao: Session, diretorio_acervo: Path) -> int:
         status="concluida",
         registros_lidos=len(dres),
         registros_gravados=gravados,
+        registros_duplicados_ignorados=ignorados,
         duracao_ms=int((time.monotonic() - inicio) * 1000),
     )
-    return gravados
+    return {"lidos": len(dres), "gravados": gravados, "ignorados": ignorados}

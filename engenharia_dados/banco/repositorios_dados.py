@@ -1,5 +1,7 @@
 # Repositorios idempotentes para catalogo, acervo estruturado, auditoria/DLQ e camada Gold
 from datetime import UTC, date, datetime
+import hashlib
+import json
 from typing import Any
 
 from sqlalchemy import select
@@ -282,26 +284,57 @@ class RepositorioGold:
         return alterados
 
     @staticmethod
-    def _mesmo_instante(a: datetime | None, b: datetime | None) -> bool:
-        if a is None or b is None:
-            return a is b
-        a_utc = a.astimezone(UTC) if a.tzinfo else a.replace(tzinfo=UTC)
-        b_utc = b.astimezone(UTC) if b.tzinfo else b.replace(tzinfo=UTC)
-        return a_utc == b_utc
+    def _iso_utc(dt: datetime | None) -> str | None:
+        if dt is None:
+            return None
+        norm = dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
+        return norm.isoformat()
+
+    @classmethod
+    def _hash_conteudo_agenda(
+        cls,
+        *,
+        titulo: str,
+        inicio_utc: datetime,
+        fim_utc: datetime | None,
+        local: str | None,
+        descricao: str | None,
+    ) -> str:
+        carga = {
+            "titulo": titulo,
+            "inicio_utc": cls._iso_utc(inicio_utc),
+            "fim_utc": cls._iso_utc(fim_utc),
+            "local": local,
+            "descricao": descricao,
+        }
+        return hashlib.sha256(json.dumps(carga, sort_keys=True).encode("utf-8")).hexdigest()
 
     def upsert_agenda_secretario(self, eventos: list[dict[str, Any]]) -> tuple[int, int]:
-        """Retorna (inseridos_ou_atualizados, ignorados_sem_mudanca)."""
+        """Retorna (inseridos_ou_atualizados, ignorados_sem_mudanca) por hash de conteudo."""
         gravados = 0
         ignorados = 0
         for ev in eventos:
+            hash_novo = self._hash_conteudo_agenda(
+                titulo=ev["titulo"],
+                inicio_utc=ev["inicio_utc"],
+                fim_utc=ev.get("fim_utc"),
+                local=ev.get("local"),
+                descricao=ev.get("descricao"),
+            )
             existente = self.sessao.get(FatoAgendaSecretario, ev["uid"])
             if existente is None:
                 self.sessao.add(FatoAgendaSecretario(**ev))
                 gravados += 1
-            elif (
-                not self._mesmo_instante(existente.dtstamp, ev.get("dtstamp"))
-                or existente.titulo != ev["titulo"]
-            ):
+                continue
+
+            hash_atual = self._hash_conteudo_agenda(
+                titulo=existente.titulo,
+                inicio_utc=existente.inicio_utc,
+                fim_utc=existente.fim_utc,
+                local=existente.local,
+                descricao=existente.descricao,
+            )
+            if hash_atual != hash_novo:
                 existente.titulo = ev["titulo"]
                 existente.inicio_utc = ev["inicio_utc"]
                 existente.fim_utc = ev.get("fim_utc")
@@ -331,18 +364,23 @@ class RepositorioGold:
         self.sessao.flush()
         return gravados, ignorados
 
-    def upsert_dres(self, dres: list[dict[str, Any]]) -> int:
+    def upsert_dres(self, dres: list[dict[str, Any]]) -> tuple[int, int]:
         gravados = 0
+        ignorados = 0
+        campos_comparacao = ("nome", "municipio_sede", "endereco", "telefone", "email", "fonte_codigo", "vigente")
         for item in dres:
             existente = self.sessao.get(DimDre, item["codigo_dre"])
             if existente is None:
                 self.sessao.add(DimDre(**item))
-            else:
+                gravados += 1
+            elif any(getattr(existente, c) != item.get(c) for c in campos_comparacao):
                 for campo, valor in item.items():
                     setattr(existente, campo, valor)
-            gravados += 1
+                gravados += 1
+            else:
+                ignorados += 1
         self.sessao.flush()
-        return gravados
+        return gravados, ignorados
 
     def upsert_escolas_censo(
         self,
