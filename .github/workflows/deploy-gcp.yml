@@ -3,7 +3,7 @@ name: Deploy Ecossistema de Dados (GCP)
 on:
   push:
     branches:
-      - main
+      - leonardo-ramos
   workflow_dispatch:
 
 concurrency:
