@@ -20,19 +20,23 @@ from engenharia_dados.banco.repositorios_dados import (
 from engenharia_dados.pipelines.spark.sessao_spark import criar_sessao_spark
 from engenharia_dados.storage.silo_cliente import calcular_sha256_bytes
 
-ETAPAS_MAP = (
-    ("IN_INF", "Educacao Infantil"),
-    ("IN_FUND_AI", "Ensino Fundamental - Anos Iniciais"),
-    ("IN_FUND_AF", "Ensino Fundamental - Anos Finais"),
-    ("IN_MED", "Ensino Medio"),
-    ("IN_EJA", "Educacao de Jovens e Adultos (EJA)"),
-    ("IN_ESP", "Educacao Especial"),
+ETAPAS_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("IN_INF", "IN_COMUM_CRECHE", "IN_COMUM_PRE", "IN_ESP_EXCLUSIVA_CRECHE", "IN_ESP_EXCLUSIVA_PRE"), "Educacao Infantil"),
+    (("IN_FUND_AI", "IN_COMUM_FUND_AI", "IN_ESP_EXCLUSIVA_FUND_AI"), "Ensino Fundamental - Anos Iniciais"),
+    (("IN_FUND_AF", "IN_COMUM_FUND_AF", "IN_ESP_EXCLUSIVA_FUND_AF"), "Ensino Fundamental - Anos Finais"),
+    (("IN_MED", "IN_COMUM_MEDIO_MEDIO", "IN_COMUM_MEDIO_INTEGRADO", "IN_COMUM_MEDIO_FIC", "IN_COMUM_MEDIO_NORMAL", "IN_ESP_EXCLUSIVA_MEDIO_MEDIO", "IN_ESP_EXCLUSIVA_MEDIO_INTEGR"), "Ensino Medio"),
+    (("IN_EJA", "IN_COMUM_EJA_FUND", "IN_COMUM_EJA_MEDIO"), "Educacao de Jovens e Adultos (EJA)"),
+    (("IN_ESP", "IN_ESPECIAL_EXCLUSIVA"), "Educacao Especial"),
 )
 
 
 def transformar_linha_censo(row: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Converte registro normalizado do INEP para registros de dim_escola_mt e fato_censo_escolar_mt."""
-    etapas = [nome for col, nome in ETAPAS_MAP if str(row.get(col, "0")) in ("1", "True", "true")]
+    etapas = [
+        nome
+        for cols, nome in ETAPAS_MAP
+        if any(str(row.get(col, "0")) in ("1", "True", "true") for col in cols)
+    ]
     ano = int(row["NU_ANO_CENSO"])
     co_entidade = str(row["CO_ENTIDADE"]).strip()
 

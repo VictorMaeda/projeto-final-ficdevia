@@ -9,6 +9,8 @@ from engenharia_dados.banco.conexao_dados import (
     criar_fabrica_sessao_dados,
     criar_tabelas_dados,
 )
+from engenharia_dados.catalogo.extrator_dres import popular_dim_dre
+from engenharia_dados.catalogo.seed_demonstracao import executar_seed_ficticio_operacional
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
 from engenharia_dados.openmetadata.governanca_openmetadata import ClienteOpenMetadata
@@ -17,6 +19,10 @@ from engenharia_dados.pipelines.coleta.coletores import (
     coletar_ckan_mt,
     coletar_pncp_seduc,
     semear_dim_servico_seduc,
+)
+from engenharia_dados.pipelines.coleta.coletor_inep_e_orcamento import (
+    baixar_e_extrair_inep_2025,
+    preparar_convenios_ckan_para_spark,
 )
 from engenharia_dados.pipelines.spark.job_metricas_solicitacoes import (
     consolidar_metricas_solicitacoes,
@@ -34,9 +40,15 @@ def main(argv: list[str] | None = None) -> int:
     p_acervo = sub.add_parser("sincronizar-acervo", help="Sincroniza acervo/MANIFEST.json")
     p_acervo.add_argument("--acervo", default="../../acervo", help="Diretorio do acervo")
 
+    p_dres = sub.add_parser("popular-dres", help="Extrai DREs do DOC15/NOVO e popula dim_dre")
+    p_dres.add_argument("--acervo", default="../../acervo", help="Diretorio do acervo")
+
     sub.add_parser("coletar-fontes-abertas", help="Executa coletores CKAN, iCal e PNCP")
+    sub.add_parser("coletar-inep-2025", help="Baixa Censo Escolar 2025 para Landing e Bronze Silo")
+    sub.add_parser("preparar-convenios", help="Normaliza CSV de convenios CKAN na Bronze para o Spark")
+    sub.add_parser("seed-demonstracao", help="Cria solicitacoes ficticias e consolida metricas Gold")
     sub.add_parser("consolidar-gold", help="Consolida metricas operacionais na Gold")
-    sub.add_parser("sincronizar-openmetadata", help="Envia glossario, tags e pipeline Hop ao OpenMetadata")
+    sub.add_parser("sincronizar-openmetadata", help="Envia glossario, tags, Postgres e linhagem ao OpenMetadata")
 
     args = parser.parse_args(argv)
     config = carregar_configuracao_dados()
@@ -67,6 +79,15 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res.__dict__, ensure_ascii=False))
         return 0
 
+    if args.comando == "popular-dres":
+        engine = criar_engine_dados()
+        criar_tabelas_dados(engine)
+        fabrica = criar_fabrica_sessao_dados(engine)
+        with abrir_sessao_dados(fabrica) as sessao:
+            total = popular_dim_dre(sessao, Path(args.acervo))
+        print(json.dumps({"dres_gravadas": total}, ensure_ascii=False))
+        return 0
+
     if args.comando == "coletar-fontes-abertas":
         engine = criar_engine_dados()
         criar_tabelas_dados(engine)
@@ -81,6 +102,36 @@ def main(argv: list[str] | None = None) -> int:
                 res["agenda"] = coletar_agenda_secretario(sessao, storage, config=config)
             except Exception as exc:
                 res["agenda_erro"] = str(exc)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+
+    if args.comando == "coletar-inep-2025":
+        engine = criar_engine_dados()
+        criar_tabelas_dados(engine)
+        fabrica = criar_fabrica_sessao_dados(engine)
+        storage = ClienteSilo(config)
+        storage.garantir_buckets()
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = baixar_e_extrair_inep_2025(
+                sessao, storage, Path("/tmp/inep_2025"), config=config
+            )
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+
+    if args.comando == "preparar-convenios":
+        storage = ClienteSilo(config)
+        res = preparar_convenios_ckan_para_spark(storage, config=config)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+
+    if args.comando == "seed-demonstracao":
+        engine = criar_engine_dados()
+        criar_tabelas_dados(engine)
+        fabrica = criar_fabrica_sessao_dados(engine)
+        storage = ClienteSilo(config)
+        storage.garantir_buckets()
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = executar_seed_ficticio_operacional(sessao, storage, config=config)
         print(json.dumps(res, ensure_ascii=False))
         return 0
 
