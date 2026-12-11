@@ -44,7 +44,7 @@ jobs:
               cd $APP_DIR
               sudo git config --system --add safe.directory \"$APP_DIR\"
               sudo git fetch origin $BRANCH
-              sudo git checkout -B $BRANCH origin/$BRANCH
+              sudo git checkout -f -B $BRANCH origin/$BRANCH
               sudo git reset --hard origin/$BRANCH
               test -f .env || { echo \"Arquivo .env nao encontrado em $APP_DIR\"; exit 1; }
               sudo docker compose --env-file .env -f deploy/docker-compose.core.yml up -d --remove-orphans
@@ -73,7 +73,7 @@ jobs:
               cd $APP_DIR
               sudo git config --system --add safe.directory \"$APP_DIR\"
               sudo git fetch origin $BRANCH
-              sudo git checkout -B $BRANCH origin/$BRANCH
+              sudo git checkout -f -B $BRANCH origin/$BRANCH
               sudo git reset --hard origin/$BRANCH
               sudo chmod -R a+rwX \"$APP_DIR/engenharia_dados/pipelines/hop\"
               test -f .env || { echo \"Arquivo .env nao encontrado em $APP_DIR\"; exit 1; }
