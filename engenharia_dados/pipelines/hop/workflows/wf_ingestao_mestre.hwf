@@ -115,6 +115,34 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/spark-cens
       <yloc>260</yloc>
     </action>
     <action>
+      <name>Coletar FNDE SEDUC-MT (Landing e Bronze)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/coletar-fnde-seduc</script>
+      <xloc>440</xloc>
+      <yloc>330</yloc>
+    </action>
+    <action>
+      <name>Executar Spark FNDE SEDUC-MT (Silver e Gold)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/spark-fnde</script>
+      <xloc>240</xloc>
+      <yloc>330</yloc>
+    </action>
+    <action>
       <name>Consolidar Camada Gold</name>
       <type>SHELL</type>
       <filename/>
@@ -209,6 +237,20 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincroniza
     </hop>
     <hop>
       <from>Executar Spark Censo INEP (Silver e Gold)</from>
+      <to>Coletar FNDE SEDUC-MT (Landing e Bronze)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Coletar FNDE SEDUC-MT (Landing e Bronze)</from>
+      <to>Executar Spark FNDE SEDUC-MT (Silver e Gold)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Executar Spark FNDE SEDUC-MT (Silver e Gold)</from>
       <to>Consolidar Camada Gold</to>
       <enabled>Y</enabled>
       <evaluation>Y</evaluation>

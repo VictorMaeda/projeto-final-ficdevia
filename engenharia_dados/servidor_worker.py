@@ -1,6 +1,6 @@
 # Servidor HTTP interno leve para acionamento de etapas pelo Apache Hop (sem acoplamento de socket Docker)
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -15,15 +15,16 @@ from engenharia_dados.catalogo.extrator_dres import popular_dim_dre
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
 from engenharia_dados.openmetadata.governanca_openmetadata import ClienteOpenMetadata
+from engenharia_dados.pipelines.coleta.coletor_fnde import coletar_fnde_seduc_mt
+from engenharia_dados.pipelines.coleta.coletor_inep_e_orcamento import (
+    baixar_e_extrair_inep_2025,
+    preparar_convenios_ckan_para_spark,
+)
 from engenharia_dados.pipelines.coleta.coletores import (
     coletar_agenda_secretario,
     coletar_ckan_mt,
     coletar_pncp_seduc,
     semear_dim_servico_seduc,
-)
-from engenharia_dados.pipelines.coleta.coletor_inep_e_orcamento import (
-    baixar_e_extrair_inep_2025,
-    preparar_convenios_ckan_para_spark,
 )
 from engenharia_dados.pipelines.spark.job_metricas_solicitacoes import (
     consolidar_metricas_solicitacoes,
@@ -106,11 +107,20 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
             inep = {"status": "erro_externo", "erro": f"{type(exc).__name__}: {exc}"}
         return {"etapa": etapa, "convenios": conv, "inep": inep}
 
+    if etapa == "coletar-fnde-seduc":
+        storage.garantir_buckets()
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = coletar_fnde_seduc_mt(sessao, storage, persistir_gold=False, config=config)
+        return {"etapa": etapa, **res}
+
     if etapa == "spark-orcamento":
         return {"etapa": etapa, **_acionar_spark("orcamento")}
 
     if etapa == "spark-censo-inep":
         return {"etapa": etapa, **_acionar_spark("censo-inep")}
+
+    if etapa == "spark-fnde":
+        return {"etapa": etapa, **_acionar_spark("fnde")}
 
     if etapa == "consolidar-gold":
         with abrir_sessao_dados(fabrica) as sessao:
@@ -133,7 +143,7 @@ class HandlerWorkerDados(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(corpo)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         if self.path == "/health":
             self._responder(200, {"status": "ok"})
             return
@@ -148,7 +158,7 @@ class HandlerWorkerDados(BaseHTTPRequestHandler):
             return
         self._responder(404, {"erro": "Rota nao encontrada"})
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         self.do_GET()
 
 
