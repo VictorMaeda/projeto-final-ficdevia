@@ -1,5 +1,6 @@
 # Servidor HTTP interno leve para acionamento de etapas pelo Apache Hop (sem acoplamento de socket Docker)
 import json
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -206,7 +207,8 @@ class HandlerWorkerDados(BaseHTTPRequestHandler):
             except KeyError as exc:
                 self._responder(404, {"erro": str(exc)})
             except Exception as exc:
-                self._responder(500, {"erro": str(exc)})
+                traceback.print_exc()
+                self._responder(500, {"erro": f"{type(exc).__name__}: {exc}"})
             return
         self._responder(404, {"erro": "Rota nao encontrada"})
 
