@@ -144,6 +144,7 @@ services:
       HOP_PROJECT_FOLDER: /files
       HOP_PROJECT_NAME: seduc-mt-dados
       HOP_RUN_CONFIG: local
+      HOP_DRIVERS_DOWNLOAD: postgresql
       HOP_FILE_PATH: ${HOP_FILE_PATH:-/files/workflows/wf_ingestao_mestre.hwf}
       HOP_OPTIONS: "-Xmx1024m -DPOSTGRES_HOST=${CORE_HOST} -DPOSTGRES_PORT=${POSTGRES_PORT:-5432} -DPOSTGRES_DB=${POSTGRES_DB:-seduc_dados} -DPOSTGRES_USER=${POSTGRES_USER:-seduc_admin} -DPOSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
       POSTGRES_HOST: ${CORE_HOST}

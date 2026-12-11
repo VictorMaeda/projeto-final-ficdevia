@@ -1,0 +1,197 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<workflow>
+  <name>wf_fnde_seduc</name>
+  <name_sync_with_filename>Y</name_sync_with_filename>
+  <description>Workflow modular Apache Hop para coletar e consolidar todos os dados FNDE de Mato Grosso (SEDUC-MT) com idempotencia, Spark Silver/Gold e governanca OpenMetadata.</description>
+  <workflow_version>1</workflow_version>
+  <created_date>2026/12/11 14:55:00.000</created_date>
+  <actions>
+    <action>
+      <name>Start</name>
+      <type>SPECIAL</type>
+      <start>Y</start>
+      <dummy>N</dummy>
+      <repeat>N</repeat>
+      <schedulerType>0</schedulerType>
+      <xloc>60</xloc>
+      <yloc>120</yloc>
+    </action>
+    <action>
+      <name>Preparar Schemas e Buckets Silo</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 120 -X POST http://worker-extracao:8090/executar/preparar-ambiente</script>
+      <xloc>240</xloc>
+      <yloc>120</yloc>
+    </action>
+    <action>
+      <name>Coletar FNDE FUNDEB (Landing e Bronze)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/coletar-fnde-fundeb</script>
+      <xloc>460</xloc>
+      <yloc>120</yloc>
+    </action>
+    <action>
+      <name>Coletar FNDE Repasses (Landing e Bronze)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/coletar-fnde-repasses</script>
+      <xloc>700</xloc>
+      <yloc>120</yloc>
+    </action>
+    <action>
+      <name>Coletar FNDE SIOPE (Landing e Bronze)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/coletar-fnde-siope</script>
+      <xloc>700</xloc>
+      <yloc>260</yloc>
+    </action>
+    <action>
+      <name>Coletar FNDE APIs REST e OData</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/coletar-fnde-apis</script>
+      <xloc>460</xloc>
+      <yloc>260</yloc>
+    </action>
+    <action>
+      <name>Executar Spark FNDE SEDUC-MT (Silver e Gold)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/spark-fnde</script>
+      <xloc>240</xloc>
+      <yloc>260</yloc>
+    </action>
+    <action>
+      <name>Sincronizar OpenMetadata</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincronizar-openmetadata</script>
+      <xloc>240</xloc>
+      <yloc>390</yloc>
+    </action>
+    <action>
+      <name>Validacao Gold Postgres</name>
+      <type>PIPELINE</type>
+      <filename>${PROJECT_HOME}/pipelines/pl_validacao_gold_postgres.hpl</filename>
+      <run_configuration>local</run_configuration>
+      <xloc>460</xloc>
+      <yloc>390</yloc>
+    </action>
+    <action>
+      <name>Success</name>
+      <type>SUCCESS</type>
+      <xloc>700</xloc>
+      <yloc>390</yloc>
+    </action>
+  </actions>
+  <hops>
+    <hop>
+      <from>Start</from>
+      <to>Preparar Schemas e Buckets Silo</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>Y</unconditional>
+    </hop>
+    <hop>
+      <from>Preparar Schemas e Buckets Silo</from>
+      <to>Coletar FNDE FUNDEB (Landing e Bronze)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Coletar FNDE FUNDEB (Landing e Bronze)</from>
+      <to>Coletar FNDE Repasses (Landing e Bronze)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Coletar FNDE Repasses (Landing e Bronze)</from>
+      <to>Coletar FNDE SIOPE (Landing e Bronze)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Coletar FNDE SIOPE (Landing e Bronze)</from>
+      <to>Coletar FNDE APIs REST e OData</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Coletar FNDE APIs REST e OData</from>
+      <to>Executar Spark FNDE SEDUC-MT (Silver e Gold)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Executar Spark FNDE SEDUC-MT (Silver e Gold)</from>
+      <to>Sincronizar OpenMetadata</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Sincronizar OpenMetadata</from>
+      <to>Validacao Gold Postgres</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Validacao Gold Postgres</from>
+      <to>Success</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+  </hops>
+</workflow>
