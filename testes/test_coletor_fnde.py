@@ -19,7 +19,6 @@ from engenharia_dados.banco.modelos_dados import (
     RegistroDLQ,
 )
 from engenharia_dados.configuracao_dados import ConfiguracaoDados
-from engenharia_dados.openmetadata.governanca_openmetadata import construir_payloads_governanca
 from engenharia_dados.pipelines.coleta.coletor_fnde import (
     PRODUTOS_FNDE_SEDUC_MT,
     coletar_produto_antonieta_seduc,
@@ -155,11 +154,3 @@ def test_coleta_siope_estadual_e_falha_isolada_dlq(tmp_path: Path) -> None:
     finally:
         sessao.close()
         engine.dispose()
-
-
-def test_governanca_openmetadata_contem_fnde_e_seduc_mt() -> None:
-    payload = construir_payloads_governanca()
-    nomes_termos = {t["name"] for t in payload.termos}
-    assert {"FNDE", "FUNDEB", "SIOPE", "CNPJ_SEDUC_MT"}.issubset(nomes_termos)
-    nomes_pipelines = {p["name"] for p in payload.pipelines_spark}
-    assert "spark_fnde_seduc" in nomes_pipelines

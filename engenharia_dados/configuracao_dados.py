@@ -6,7 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class ConfiguracaoDados(BaseSettings):
-    """Carrega configuracoes de banco, Silo, OpenMetadata, OpenAI e limites de pipeline."""
+    """Carrega configuracoes de banco, Silo, OpenAI e limites de pipeline."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -31,18 +31,6 @@ class ConfiguracaoDados(BaseSettings):
     bucket_silver: str = Field(default="silver", alias="SILO_BUCKET_SILVER")
     bucket_anexos: str = Field(default="anexos", alias="SILO_BUCKET_ANEXOS")
     bucket_quarentena: str = Field(default="quarentena", alias="SILO_BUCKET_QUARENTENA")
-
-    # OpenMetadata
-    openmetadata_api_url: str = Field(
-        default="http://localhost:8585/api/v1", alias="OPENMETADATA_API_URL"
-    )
-    openmetadata_jwt_token: SecretStr | None = Field(default=None, alias="OPENMETADATA_JWT_TOKEN")
-    openmetadata_admin_email: str = Field(
-        default="admin@open-metadata.org", alias="OPENMETADATA_ADMIN_EMAIL"
-    )
-    openmetadata_admin_password: SecretStr = Field(
-        default=SecretStr("admin"), alias="OPENMETADATA_ADMIN_PASSWORD"
-    )
 
     # OpenAI (opcional, via ambiente; nunca hardcoded)
     openai_api_key: SecretStr | None = Field(default=None, alias="OPENAI_API_KEY")

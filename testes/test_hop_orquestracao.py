@@ -17,7 +17,6 @@ from engenharia_dados.banco.conexao_dados import (
 )
 from engenharia_dados.banco.modelos_dados import FatoSolicitacaoMetrica
 from engenharia_dados.configuracao_dados import ConfiguracaoDados
-from engenharia_dados.openmetadata.governanca_openmetadata import construir_payloads_governanca
 from engenharia_dados.pipelines.coleta.coletor_fnde import (
     PRODUTOS_FNDE_SEDUC_MT,
     coletar_fnde_seduc_mt,
@@ -97,10 +96,10 @@ def test_workflows_hop_xml_valido_e_rotas_worker_existentes() -> None:
         "spark-fnde",
         "processar-solicitacoes",
         "consolidar-gold",
-        "sincronizar-openmetadata",
         "seed-demonstracao",
     }
     assert esperadas.issubset(etapas_chamadas)
+    assert "sincronizar-openmetadata" not in etapas_chamadas
 
     with (
         patch.object(servidor_worker, "criar_engine_dados", side_effect=_criar_engine_memoria),
@@ -278,16 +277,3 @@ def test_worker_executa_processar_solicitacoes_e_seed_demonstracao(tmp_path: Pat
         assert len(metricas) >= 1
 
     engine.dispose()
-
-
-def test_openmetadata_reflete_tasks_granulares_do_hop() -> None:
-    payload = construir_payloads_governanca()
-    nomes_tasks = {t["name"] for t in payload.pipeline_hop["tasks"]}
-    assert {
-        "sincronizar_projetos",
-        "coletar_fnde_fundeb",
-        "coletar_fnde_repasses",
-        "coletar_fnde_siope",
-        "coletar_fnde_apis",
-        "processar_solicitacoes",
-    }.issubset(nomes_tasks)

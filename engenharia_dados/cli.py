@@ -15,7 +15,6 @@ from engenharia_dados.catalogo.projetos_seduc import sincronizar_projetos_seduc
 from engenharia_dados.catalogo.seed_demonstracao import executar_seed_ficticio_operacional
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
-from engenharia_dados.openmetadata.governanca_openmetadata import ClienteOpenMetadata
 from engenharia_dados.pipelines.coleta.coletor_fnde import coletar_fnde_seduc_mt
 from engenharia_dados.pipelines.coleta.coletor_inep_e_orcamento import (
     baixar_e_extrair_inep_2025,
@@ -81,7 +80,6 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("preparar-convenios", help="Normaliza CSV de convenios CKAN na Bronze para o Spark")
     sub.add_parser("seed-demonstracao", help="Cria solicitacoes ficticias e consolida metricas Gold")
     sub.add_parser("consolidar-gold", help="Consolida metricas operacionais na Gold")
-    sub.add_parser("sincronizar-openmetadata", help="Envia glossario, tags, Postgres e linhagem ao OpenMetadata")
 
     args = parser.parse_args(argv)
     config = carregar_configuracao_dados()
@@ -213,13 +211,6 @@ def main(argv: list[str] | None = None) -> int:
         fabrica = criar_fabrica_sessao_dados(engine)
         with abrir_sessao_dados(fabrica) as sessao:
             res = consolidar_metricas_solicitacoes(sessao)
-        print(json.dumps(res, ensure_ascii=False))
-        return 0
-
-    if args.comando == "sincronizar-openmetadata":
-        engine = criar_engine_dados()
-        criar_tabelas_dados(engine)
-        res = ClienteOpenMetadata(config).sincronizar_governanca(engine=engine)
         print(json.dumps(res, ensure_ascii=False))
         return 0
 

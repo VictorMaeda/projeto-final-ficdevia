@@ -1,4 +1,4 @@
-# Fabrica de SparkSession configurada com Delta Lake, Silo (S3A) e OpenLineage -> OpenMetadata
+# Fabrica de SparkSession configurada com Delta Lake e Silo (S3A)
 from typing import Any
 
 from engenharia_dados.configuracao_dados import ConfiguracaoDados, carregar_configuracao_dados
@@ -10,7 +10,7 @@ def criar_sessao_spark(
     master: str | None = None,
     config: ConfiguracaoDados | None = None,
 ) -> Any:
-    """Inicializa SparkSession com Delta Lake, S3A para Silo e OpenLineage opcional."""
+    """Inicializa SparkSession com Delta Lake e S3A para o Silo."""
     from delta import configure_spark_with_delta_pip
     from pyspark.sql import SparkSession
 
@@ -40,24 +40,5 @@ def criar_sessao_spark(
     )
     if master:
         builder = builder.master(master)
-
-    if cfg.openmetadata_jwt_token is not None and cfg.openmetadata_jwt_token.get_secret_value().strip():
-        extra_packages.append("io.openlineage:openlineage-spark_2.12:1.24.2")
-        base_om = cfg.openmetadata_api_url.removesuffix("/api/v1")
-        builder = (
-            builder.config(
-                "spark.extraListeners",
-                "io.openlineage.spark.agent.OpenLineageSparkListener",
-            )
-            .config("spark.openlineage.transport.type", "http")
-            .config("spark.openlineage.transport.url", base_om)
-            .config("spark.openlineage.transport.endpoint", "/api/v1/openlineage/lineage")
-            .config("spark.openlineage.transport.auth.type", "api_key")
-            .config(
-                "spark.openlineage.transport.auth.apiKey",
-                cfg.openmetadata_jwt_token.get_secret_value(),
-            )
-            .config("spark.openlineage.namespace", "seduc_mt_spark")
-        )
 
     return configure_spark_with_delta_pip(builder, extra_packages=extra_packages).getOrCreate()

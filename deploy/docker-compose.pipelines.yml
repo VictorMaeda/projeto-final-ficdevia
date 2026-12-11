@@ -1,5 +1,5 @@
 # Stack Pipelines (VM Spot GCP: Worker de Extracao + Apache Spark 4x + Apache Hop Web + Caddy HTTPS)
-# Conecta via rede interna VPC GCP (CORE_HOST) ao servidor Standard (Postgres + Silo + OpenMetadata)
+# Conecta via rede interna VPC GCP (CORE_HOST) ao servidor Standard (Postgres + Silo)
 # Execucao: docker compose --env-file .env -f deploy/docker-compose.pipelines.yml up -d --build
 
 name: seduc-dados
@@ -31,10 +31,6 @@ services:
       OPENAI_EXTRACTION_MODEL: ${OPENAI_EXTRACTION_MODEL:-gpt-4o-mini}
       EXTRACTION_AUDIO_PROVIDER: ${EXTRACTION_AUDIO_PROVIDER:-auto}
       EXTRACTION_OCR_PROVIDER: ${EXTRACTION_OCR_PROVIDER:-auto}
-      OPENMETADATA_API_URL: http://${CORE_HOST}:8585/api/v1
-      OPENMETADATA_JWT_TOKEN: ${OPENMETADATA_JWT_TOKEN:-}
-      OPENMETADATA_ADMIN_EMAIL: ${OPENMETADATA_ADMIN_EMAIL:-admin@open-metadata.org}
-      OPENMETADATA_ADMIN_PASSWORD: ${OPENMETADATA_ADMIN_PASSWORD:-admin}
     command: ["python", "-m", "engenharia_dados.servidor_worker"]
     ports:
       - "${BIND_HOST:-0.0.0.0}:8090:8090"
@@ -63,8 +59,6 @@ services:
       SILO_ENDPOINT: http://${CORE_HOST}:9000
       SILO_ACCESS_KEY: ${SILO_ACCESS_KEY:-seduc_silo_admin}
       SILO_SECRET_KEY: ${SILO_SECRET_KEY}
-      OPENMETADATA_API_URL: http://${CORE_HOST}:8585/api/v1
-      OPENMETADATA_JWT_TOKEN: ${OPENMETADATA_JWT_TOKEN:-}
     command:
       [
         "sh",

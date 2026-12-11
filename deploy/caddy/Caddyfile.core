@@ -1,7 +1,3 @@
-openmetadata.{$CORE_DOMAIN:104.197.23.145.sslip.io} {
-	reverse_proxy openmetadata-server:8585
-}
-
 silo.{$CORE_DOMAIN:104.197.23.145.sslip.io} {
 	reverse_proxy silo:9001
 }

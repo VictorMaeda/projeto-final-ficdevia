@@ -16,7 +16,7 @@ export GCP_VM_NAME="seduc-dados-vm"
 gcloud config set project "$GCP_PROJECT_ID"
 gcloud services enable compute.googleapis.com iap.googleapis.com
 
-# VM padrao (16 GB RAM recomendada para rodar Core + Spark + OpenMetadata + Hop Web juntos)
+# VM padrao (8-16 GB RAM recomendada para rodar Core + Spark + Hop Web juntos)
 # Para economizar ~65%, adicione: --provisioning-model=SPOT --instance-termination-action=STOP
 gcloud compute instances create "$GCP_VM_NAME" \
   --zone="$GCP_ZONE" \
@@ -28,7 +28,7 @@ gcloud compute instances create "$GCP_VM_NAME" \
   --tags=iap-ssh
 ```
 
-> **Dica de segurança:** O `deploy/docker-compose.dados.yml` vincula todas as portas em `127.0.0.1` (`BIND_HOST=127.0.0.1`). Não é necessário abrir portas `5432`, `8084`, `8585` ou `9200` no firewall público do GCP.
+> **Dica de segurança:** O `deploy/docker-compose.dados.yml` vincula todas as portas em `127.0.0.1` (`BIND_HOST=127.0.0.1`). Não é necessário abrir portas `5432`, `8084` ou `8082` no firewall público do GCP.
 
 ---
 
@@ -47,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/deploy/gc
 sudo bash setup-vm.sh https://github.com/SEU_USUARIO/SEU_REPO.git main
 ```
 
-Edite `/opt/seduc-dados/.env` com senhas fortes (`POSTGRES_PASSWORD`, `SILO_SECRET_KEY`, `OPENMETADATA_ADMIN_PASSWORD`) e faça a primeira subida:
+Edite `/opt/seduc-dados/.env` com senhas fortes (`POSTGRES_PASSWORD` e `SILO_SECRET_KEY`) e faça a primeira subida:
 
 ```bash
 cd /opt/seduc-dados
@@ -108,14 +108,12 @@ Abra um túnel seguro do seu computador para a VM (mantendo esse terminal aberto
 gcloud compute ssh "$GCP_VM_NAME" --zone="$GCP_ZONE" --tunnel-through-iap \
   -- -N \
   -L 8084:127.0.0.1:8084 \
-  -L 8585:127.0.0.1:8585 \
   -L 8082:127.0.0.1:8082 \
   -L 9001:127.0.0.1:9001
 ```
 
 Depois acesse no navegador:
 
-* **Apache Hop Web UI**: `http://localhost:8084` — abra o projeto `seduc-mt-dados` e execute o workflow `workflows/wf_ingestao_mestre.hwf` (ele orquestra preparação do ambiente, coletores, Spark Silver/Gold, OpenMetadata e validação Postgres).
-* **OpenMetadata**: `http://localhost:8585`
+* **Apache Hop Web UI**: `http://localhost:8084` — abra o projeto `seduc-mt-dados` e execute o workflow `workflows/wf_ingestao_mestre.hwf` (ele orquestra preparação do ambiente, coletores, Spark Silver/Gold e validação Postgres).
 * **Spark Master UI**: `http://localhost:8082`
 * **Silo S3 Console**: `http://localhost:9001`

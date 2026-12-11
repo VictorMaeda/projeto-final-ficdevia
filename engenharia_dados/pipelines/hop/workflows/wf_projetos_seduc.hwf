@@ -2,7 +2,7 @@
 <workflow>
   <name>wf_projetos_seduc</name>
   <name_sync_with_filename>Y</name_sync_with_filename>
-  <description>Workflow modular Apache Hop para ingerir os projetos e programas atuantes da SEDUC-MT (Bronze, Acervo Estruturado e Gold), sincronizar OpenMetadata e validar Postgres.</description>
+  <description>Workflow modular Apache Hop para ingerir os projetos e programas atuantes da SEDUC-MT (Bronze, Acervo Estruturado e Gold) e validar Postgres.</description>
   <workflow_version>1</workflow_version>
   <created_date>2026/12/11 17:15:00.000</created_date>
   <actions>
@@ -45,31 +45,17 @@ curl -fsS --max-time 900 -X POST http://worker-extracao:8090/executar/sincroniza
       <yloc>120</yloc>
     </action>
     <action>
-      <name>Sincronizar OpenMetadata</name>
-      <type>SHELL</type>
-      <filename/>
-      <work_directory>/tmp</work_directory>
-      <arg_from_previous>N</arg_from_previous>
-      <exec_per_row>N</exec_per_row>
-      <set_logfile>N</set_logfile>
-      <insertScript>Y</insertScript>
-      <script>#!/bin/sh
-curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincronizar-openmetadata</script>
-      <xloc>740</xloc>
-      <yloc>120</yloc>
-    </action>
-    <action>
       <name>Validacao Gold Postgres</name>
       <type>PIPELINE</type>
       <filename>${PROJECT_HOME}/pipelines/pl_validacao_gold_postgres.hpl</filename>
       <run_configuration>local</run_configuration>
       <xloc>740</xloc>
-      <yloc>260</yloc>
+      <yloc>120</yloc>
     </action>
     <action>
       <name>Success</name>
       <type>SUCCESS</type>
-      <xloc>500</xloc>
+      <xloc>740</xloc>
       <yloc>260</yloc>
     </action>
   </actions>
@@ -90,13 +76,6 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincroniza
     </hop>
     <hop>
       <from>Sincronizar Projetos SEDUC-MT (Bronze e Gold)</from>
-      <to>Sincronizar OpenMetadata</to>
-      <enabled>Y</enabled>
-      <evaluation>Y</evaluation>
-      <unconditional>N</unconditional>
-    </hop>
-    <hop>
-      <from>Sincronizar OpenMetadata</from>
       <to>Validacao Gold Postgres</to>
       <enabled>Y</enabled>
       <evaluation>Y</evaluation>

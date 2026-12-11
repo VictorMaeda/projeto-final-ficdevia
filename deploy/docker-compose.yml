@@ -68,109 +68,6 @@ services:
     networks:
       - seduc-net
 
-  opensearch:
-    image: opensearchproject/opensearch:2.11.1
-    container_name: seduc-opensearch
-    restart: unless-stopped
-    environment:
-      - cluster.name=seduc-openmetadata-cluster
-      - node.name=opensearch
-      - discovery.type=single-node
-      - bootstrap.memory_lock=false
-      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
-      - DISABLE_SECURITY_PLUGIN=true
-    ulimits:
-      nofile:
-        soft: 65536
-        hard: 65536
-    ports:
-      - "${OPENSEARCH_PORT:-9200}:9200"
-    volumes:
-      - opensearch_data:/usr/share/opensearch/data
-    healthcheck:
-      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-    networks:
-      - seduc-net
-
-  openmetadata-migrate:
-    image: openmetadata/server:1.6.0
-    container_name: seduc-openmetadata-migrate
-    depends_on:
-      postgres:
-        condition: service_healthy
-      opensearch:
-        condition: service_healthy
-    environment:
-      DB_DRIVER_CLASS: org.postgresql.Driver
-      DB_SCHEME: postgresql
-      DB_HOST: postgres
-      DB_PORT: 5432
-      OM_DATABASE: ${OPENMETADATA_DB:-openmetadata_db}
-      DB_PARAMS: ssl=false
-      DB_USER: ${POSTGRES_USER:-seduc_admin}
-      DB_USER_PASSWORD: ${POSTGRES_PASSWORD:-seduc_dev_password}
-      SEARCH_TYPE: opensearch
-      ELASTICSEARCH_HOST: opensearch
-      ELASTICSEARCH_PORT: 9200
-      ELASTICSEARCH_SCHEME: http
-    command: ["./bootstrap/openmetadata-ops.sh", "migrate"]
-    restart: "no"
-    networks:
-      - seduc-net
-
-  openmetadata-server:
-    image: openmetadata/server:1.6.0
-    container_name: seduc-openmetadata-server
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-      opensearch:
-        condition: service_healthy
-      openmetadata-migrate:
-        condition: service_completed_successfully
-    environment:
-      DB_DRIVER_CLASS: org.postgresql.Driver
-      DB_SCHEME: postgresql
-      DB_HOST: postgres
-      DB_PORT: 5432
-      OM_DATABASE: ${OPENMETADATA_DB:-openmetadata_db}
-      DB_PARAMS: ssl=false
-      DB_USER: ${POSTGRES_USER:-seduc_admin}
-      DB_USER_PASSWORD: ${POSTGRES_PASSWORD:-seduc_dev_password}
-      SEARCH_TYPE: opensearch
-      ELASTICSEARCH_HOST: opensearch
-      ELASTICSEARCH_PORT: 9200
-      ELASTICSEARCH_SCHEME: http
-      OPENMETADATA_HEAP_OPTS: -Xms512m -Xmx1024m
-    ports:
-      - "8585:8585"
-      - "8586:8586"
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8586/healthcheck || exit 1"]
-      interval: 20s
-      timeout: 10s
-      retries: 10
-    networks:
-      - seduc-net
-
-  openmetadata-ingestion:
-    image: openmetadata/ingestion:1.6.0
-    container_name: seduc-openmetadata-ingestion
-    profiles: ["governanca"]
-    depends_on:
-      openmetadata-server:
-        condition: service_healthy
-    volumes:
-      - ../engenharia_dados/openmetadata/configs:/opt/openmetadata/configs:ro
-    entrypoint: ["metadata"]
-    command: ["ingest", "-c", "/opt/openmetadata/configs/postgres_ingest.yaml"]
-    networks:
-      - seduc-net
-
   spark-master:
     build:
       context: ./spark
@@ -183,8 +80,6 @@ services:
       SILO_ENDPOINT: http://silo:9000
       SILO_ACCESS_KEY: ${SILO_ACCESS_KEY:-seduc_silo_admin}
       SILO_SECRET_KEY: ${SILO_SECRET_KEY:-seduc_silo_dev_secret}
-      OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
-      OPENMETADATA_JWT_TOKEN: ${OPENMETADATA_JWT_TOKEN:-}
     command:
       [
         "sh",
@@ -244,9 +139,6 @@ services:
       OPENAI_EXTRACTION_MODEL: ${OPENAI_EXTRACTION_MODEL:-gpt-4o-mini}
       EXTRACTION_AUDIO_PROVIDER: ${EXTRACTION_AUDIO_PROVIDER:-auto}
       EXTRACTION_OCR_PROVIDER: ${EXTRACTION_OCR_PROVIDER:-auto}
-      OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
-      OPENMETADATA_ADMIN_EMAIL: ${OPENMETADATA_ADMIN_EMAIL:-admin@open-metadata.org}
-      OPENMETADATA_ADMIN_PASSWORD: ${OPENMETADATA_ADMIN_PASSWORD:-admin}
     command: ["python", "-m", "engenharia_dados.servidor_worker"]
     ports:
       - "8090:8090"
@@ -333,7 +225,6 @@ services:
 volumes:
   postgres_data:
   silo_data:
-  opensearch_data:
   hop_config:
   hop_audit:
 

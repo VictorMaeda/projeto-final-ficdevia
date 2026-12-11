@@ -21,7 +21,6 @@ from engenharia_dados.catalogo.seed_demonstracao import executar_seed_ficticio_o
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
 from engenharia_dados.extracao.estruturador_solicitacao import ProcessadorSolicitacaoDados
-from engenharia_dados.openmetadata.governanca_openmetadata import ClienteOpenMetadata
 from engenharia_dados.pipelines.coleta.coletor_fnde import (
     coletar_fnde_seduc_mt,
     coletar_transfers_fnde_seduc,
@@ -185,10 +184,6 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
     if etapa == "consolidar-gold":
         with abrir_sessao_dados(fabrica) as sessao:
             res = consolidar_metricas_solicitacoes(sessao)
-        return {"etapa": etapa, **res}
-
-    if etapa == "sincronizar-openmetadata":
-        res = ClienteOpenMetadata(config).sincronizar_governanca(engine=engine)
         return {"etapa": etapa, **res}
 
     raise KeyError(f"Etapa desconhecida: '{etapa}'.")

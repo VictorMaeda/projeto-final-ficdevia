@@ -31,9 +31,6 @@ dados = [
     "pyspark>=3.5.1,<3.6.0",
     "delta-spark>=3.2.0,<3.3.0",
 ]
-governanca = [
-    "openmetadata-ingestion>=1.6.0,<1.7.0",
-]
 
 [dependency-groups]
 dev = [
@@ -53,7 +50,7 @@ testpaths = ["testes"]
 pythonpath = ["."]
 markers = [
     "live_openai: testes opcionais que consomem a API real da OpenAI via OPENAI_API_KEY",
-    "integracao_docker: testes que exigem containers Postgres/Silo/OpenMetadata ativos",
+    "integracao_docker: testes que exigem containers Postgres/Silo ativos",
 ]
 
 [tool.ruff]

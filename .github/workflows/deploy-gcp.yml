@@ -28,7 +28,7 @@ jobs:
         with:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
 
-      - name: Atualizar VM Core Standard (Postgres + Silo + OpenMetadata)
+      - name: Atualizar VM Core Standard (Postgres + Silo)
         env:
           GCP_ZONE: ${{ secrets.GCP_ZONE }}
           GCP_CORE_VM_NAME: ${{ vars.GCP_CORE_VM_NAME || 'seduc-core-vm' }}

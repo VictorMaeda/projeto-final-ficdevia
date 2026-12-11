@@ -47,14 +47,14 @@ de negocio (`servicos/`). Os imports Python usam o pacote `backend`.
 
 O `engenharia_dados/` implementa a camada de ingestao, extracao multiformato (`RF02`, `RF03`),
 persistencia isolada (`RF04`), estruturacao do `DicionarioResposta` (`RF10`),
-auditoria/DLQ (`RF12`), pipelines **Apache Hop** e **Apache Spark (Delta Lake)**,
-armazenamento **Silo (`pgsty/silo`)** e governanca **OpenMetadata**.
+auditoria/DLQ (`RF12`), pipelines **Apache Hop** e **Apache Spark (Delta Lake)** e
+armazenamento **Silo (`pgsty/silo`)**.
 
 ## Como subir a stack de dados local (Docker)
 
 ```bash
 cp .env.example .env
-docker compose --env-file .env -f deploy/docker-compose.yml --profile pipelines --profile governanca up -d
+docker compose --env-file .env -f deploy/docker-compose.yml --profile pipelines up -d
 ```
 
 ## Como rodar os testes
