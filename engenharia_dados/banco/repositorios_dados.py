@@ -1,7 +1,7 @@
 # Repositorios idempotentes para catalogo, acervo estruturado, auditoria/DLQ e camada Gold
-from datetime import UTC, date, datetime
 import hashlib
 import json
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -16,6 +16,9 @@ from engenharia_dados.banco.modelos_dados import (
     FatoAgendaSecretario,
     FatoCensoEscolarMt,
     FatoContratacaoPncp,
+    FatoFndeMatriculaFundebSeduc,
+    FatoFndeRepasseSeduc,
+    FatoFndeSiopeSeduc,
     FatoOrcamentoSeduc,
     FatoSolicitacaoMetrica,
     FonteAcervo,
@@ -170,6 +173,43 @@ class RepositorioAcervoEstruturado:
             gravados += 1
         self.sessao.flush()
         return gravados
+
+    def _upsert_por_chave_natural(
+        self,
+        modelo_cls: type[Any],
+        registros: list[dict[str, Any]],
+    ) -> tuple[int, int]:
+        """Executa UPSERT idempotente em lote comparando chave_natural e row_hash."""
+        dedup: dict[str, dict[str, Any]] = {}
+        for item in registros:
+            dedup[item["chave_natural"]] = item
+
+        gravados = 0
+        ignorados = 0
+        for item in dedup.values():
+            existente = self.sessao.scalar(
+                select(modelo_cls).where(modelo_cls.chave_natural == item["chave_natural"])
+            )
+            if existente is None:
+                self.sessao.add(modelo_cls(**item))
+                gravados += 1
+            elif existente.row_hash != item["row_hash"]:
+                for campo, valor in item.items():
+                    setattr(existente, campo, valor)
+                gravados += 1
+            else:
+                ignorados += 1
+        self.sessao.flush()
+        return gravados, ignorados
+
+    def upsert_fnde_repasses(self, registros: list[dict[str, Any]]) -> tuple[int, int]:
+        return self._upsert_por_chave_natural(FatoFndeRepasseSeduc, registros)
+
+    def upsert_fnde_siope(self, registros: list[dict[str, Any]]) -> tuple[int, int]:
+        return self._upsert_por_chave_natural(FatoFndeSiopeSeduc, registros)
+
+    def upsert_fnde_matriculas_fundeb(self, registros: list[dict[str, Any]]) -> tuple[int, int]:
+        return self._upsert_por_chave_natural(FatoFndeMatriculaFundebSeduc, registros)
 
 
 class RepositorioPipelineAuditoria:
@@ -457,3 +497,40 @@ class RepositorioGold:
             gravados += 1
         self.sessao.flush()
         return gravados
+
+    def _upsert_por_chave_natural(
+        self,
+        modelo_cls: type[Any],
+        registros: list[dict[str, Any]],
+    ) -> tuple[int, int]:
+        """Executa UPSERT idempotente em lote comparando chave_natural e row_hash."""
+        dedup: dict[str, dict[str, Any]] = {}
+        for item in registros:
+            dedup[item["chave_natural"]] = item
+
+        gravados = 0
+        ignorados = 0
+        for item in dedup.values():
+            existente = self.sessao.scalar(
+                select(modelo_cls).where(modelo_cls.chave_natural == item["chave_natural"])
+            )
+            if existente is None:
+                self.sessao.add(modelo_cls(**item))
+                gravados += 1
+            elif existente.row_hash != item["row_hash"]:
+                for campo, valor in item.items():
+                    setattr(existente, campo, valor)
+                gravados += 1
+            else:
+                ignorados += 1
+        self.sessao.flush()
+        return gravados, ignorados
+
+    def upsert_fnde_repasses(self, registros: list[dict[str, Any]]) -> tuple[int, int]:
+        return self._upsert_por_chave_natural(FatoFndeRepasseSeduc, registros)
+
+    def upsert_fnde_siope(self, registros: list[dict[str, Any]]) -> tuple[int, int]:
+        return self._upsert_por_chave_natural(FatoFndeSiopeSeduc, registros)
+
+    def upsert_fnde_matriculas_fundeb(self, registros: list[dict[str, Any]]) -> tuple[int, int]:
+        return self._upsert_por_chave_natural(FatoFndeMatriculaFundebSeduc, registros)
