@@ -60,6 +60,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Salva em Landing/Bronze e deixa carga Gold para o job Spark",
     )
+    p_fnde.add_argument(
+        "--grupo",
+        choices=("fundeb", "repasses", "siope"),
+        default=None,
+        help="Filtra a coleta para um grupo especifico do FNDE",
+    )
     sub.add_parser("coletar-inep-2025", help="Baixa Censo Escolar 2025 para Landing e Bronze Silo")
     sub.add_parser("preparar-convenios", help="Normaliza CSV de convenios CKAN na Bronze para o Spark")
     sub.add_parser("seed-demonstracao", help="Cria solicitacoes ficticias e consolida metricas Gold")
@@ -149,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
             res = coletar_fnde_seduc_mt(
                 sessao,
                 storage,
+                grupos=(args.grupo,) if args.grupo else None,
                 apenas_prioritarios=not args.completo,
                 persistir_gold=not args.apenas_bronze,
                 config=config,
