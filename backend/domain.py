@@ -117,9 +117,8 @@ SERVICES = [
 USERS = [
     {"id": "ana", "name": "Ana Oliveira", "email": "ana@demo.local", "role": "cidadao", "label": "Cidadão", "initials": "AO"},
     {"id": "bruno", "name": "Bruno Santos", "email": "bruno@demo.local", "role": "cidadao", "label": "Outro cidadão", "initials": "BS"},
-    {"id": "clara", "name": "Clara Mendes", "email": "revisor@demo.local", "role": "revisor", "label": "Revisor", "initials": "CM"},
-    {"id": "rafael", "name": "Rafael Costa", "email": "gestor@demo.local", "role": "gestor", "label": "Gestor", "initials": "RC"},
-    {"id": "admin", "name": "Equipe técnica", "email": "admin@demo.local", "role": "admin", "label": "Administrador técnico", "initials": "ET"},
+    {"id": "clara", "name": "Clara Mendes", "email": "servidor@demo.local", "role": "servidor", "label": "Servidor", "initials": "CM"},
+    {"id": "rafael", "name": "Rafael Costa", "email": "rafael@demo.local", "role": "servidor", "label": "Servidor", "initials": "RC"},
 ]
 
 SCHOOLS = [

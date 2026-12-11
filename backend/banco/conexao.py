@@ -21,6 +21,8 @@ def criar_engine_banco(url_banco: str | None = None, *, exibir_sql: bool | None 
     argumentos_conexao: dict[str, Any] = {}
     if url.startswith("sqlite"):
         argumentos_conexao["check_same_thread"] = False
+    elif url.startswith("postgresql"):
+        argumentos_conexao["connect_timeout"] = 5
 
     engine = create_engine(
         url,

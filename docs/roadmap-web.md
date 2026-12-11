@@ -25,11 +25,9 @@ As fichas de domínio estão em [Fichas dos serviços](fichas-servicos.md). Os e
 |---|---|
 | Visitante | Catálogo, orientações públicas e busca de escolas |
 | Cidadão | Seus pedidos, anexos, complementações, respostas aprovadas e chat com consulta autorizada |
-| Revisor | Fila da equipe, evidências, dados extraídos, minutas individuais, edição e decisões |
-| Gestor | Indicadores agregados e geração, revisão e aprovação de relatórios gerenciais |
-| Administrador técnico | Gestão técnica de usuários e acervo, se houver interface para isso; sem aprovação de atendimento por padrão |
+| Servidor | Fila da equipe, evidências, edição e decisões individuais; indicadores, geração e revisão de relatórios gerenciais |
 
-Uma pessoa pode acumular perfis explicitamente. A API deve autorizar cada operação e cada registro; o menu apenas representa essas permissões. O administrador pode configurar o acervo por procedimento reproduzível, sem exigir uma tela administrativa adicional para a primeira entrega.
+Os perfis humanos foram unificados em cidadão e servidor. Visitante indica navegação sem login. A API autoriza cada ação e cada registro; o menu representa essas permissões. As funções de revisão e gestão continuam distintas no fluxo, mas pertencem ao mesmo perfil de servidor.
 
 ## Etapas de desenvolvimento
 

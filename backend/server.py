@@ -24,7 +24,7 @@ from backend.servicos.estados import (
 )
 
 from .domain import REFERENCE_DATE, SERVICES, SOURCES, SCHOOLS, STATUS, USERS, TZ, make_analysis, normalize, now, service_for, sources_for
-from .repository import DemoRepository
+from .sql_repository import SQLRepository
 from .integracao_dados import resposta_publica_da_solicitacao, sincronizar_dicionario
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,7 +53,7 @@ def find_record(data, identifier):
 
 
 def authorize_record(user, record, write=False):
-    if user["role"] == "revisor":
+    if user["role"] == "servidor":
         return
     if user["role"] != "cidadao" or record["owner_id"] != user["id"]:
         raise APIError(403, "Você não tem acesso a esta solicitação.")
@@ -72,7 +72,7 @@ def public_record(record, user):
     for attachment in result["attachments"]:
         attachment.pop("storage_name", None)
         attachment["url"] = f"/api/solicitacoes/{record['id']}/anexos/{attachment['id']}"
-    if user["role"] != "revisor":
+    if user["role"] != "servidor":
         result.pop("analysis", None)
         result.pop("reviews", None)
         if result["status"] != "respondida":
@@ -157,10 +157,18 @@ def indicators(data, query):
 class DemoHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, data_dir):
-        self.repository = DemoRepository(data_dir)
+    def __init__(self, address, data_dir, *, database_url=None, seed_demo=True, import_json=True):
+        self.repository = SQLRepository(data_dir, database_url, seed_demo=seed_demo, import_json=import_json)
         self.sessions = {}
-        super().__init__(address, Handler)
+        try:
+            super().__init__(address, Handler)
+        except Exception:
+            self.repository.close()
+            raise
+
+    def server_close(self):
+        super().server_close()
+        self.repository.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -250,7 +258,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self, path, query):
         if path == "/api/health":
-            return self.respond({"status": "ok", "mode": "demonstracao"})
+            self.server.repository.check_connection()
+            return self.respond({"status": "ok", "mode": "demonstracao", "storage": "sql", "database": self.server.repository.engine.dialect.name})
         if path == "/api/meta":
             return self.respond({"mode": "demonstracao", "reference_date": REFERENCE_DATE, "users": USERS, "status": STATUS, "upload": {"max_file_mb": 10, "max_files": 10, "max_total_mb": 25, "extensions": sorted(EXTENSIONS)}})
         if path == "/api/servicos":
@@ -265,25 +274,25 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/auth/me":
             return self.respond({"user": self.user()})
         if path == "/api/solicitacoes":
-            user = self.user({"cidadao", "revisor"})
+            user = self.user({"cidadao", "servidor"})
             records = self.server.repository.snapshot()["requests"]
             if user["role"] == "cidadao":
                 records = [r for r in records if r["owner_id"] == user["id"]]
             return self.respond({"items": [public_record(r, user) for r in sorted(records, key=lambda r: r["updated_at"], reverse=True)]})
         if path == "/api/revisoes":
-            user = self.user({"revisor"})
+            user = self.user({"servidor"})
             records = self.server.repository.snapshot()["requests"]
             records = [r for r in records if r["status"] in {"aguardando_revisao", "em_correcao", "erro_processamento"}]
             return self.respond({"items": [public_record(r, user) for r in sorted(records, key=lambda r: r["created_at"])]})
         if path == "/api/indicadores":
-            self.user({"gestor"})
+            self.user({"servidor"})
             return self.respond(indicators(self.server.repository.snapshot(), query))
         if path == "/api/relatorios":
-            self.user({"gestor"})
+            self.user({"servidor"})
             return self.respond({"items": list(reversed(self.server.repository.snapshot()["reports"]))})
         match = re.fullmatch(r"/api/relatorios/([\w-]+)", path)
         if match:
-            self.user({"gestor"})
+            self.user({"servidor"})
             report = next((r for r in self.server.repository.snapshot()["reports"] if r["id"] == match[1]), None)
             if not report:
                 raise APIError(404, "Relatório não encontrado.")
@@ -331,7 +340,10 @@ class Handler(BaseHTTPRequestHandler):
     def post(self, path, query):
         if path == "/api/auth/login":
             payload = self.body()
-            user = next((u for u in USERS if u["email"] == text(payload.get("email"), 100).lower()), None)
+            email = text(payload.get("email"), 100).lower()
+            aliases = {"revisor@demo.local": "servidor@demo.local", "gestor@demo.local": "rafael@demo.local"}
+            email = aliases.get(email, email)
+            user = next((u for u in USERS if u["email"] == email), None)
             if not user or not secrets.compare_digest(text(payload.get("password"), 100), DEMO_PASSWORD):
                 raise APIError(401, "E-mail ou senha de demonstração incorretos.")
             token = secrets.token_urlsafe(32)
@@ -390,7 +402,7 @@ class Handler(BaseHTTPRequestHandler):
         if match:
             return self.change_request(match[1], match[2])
         if path == "/api/chat/mensagens":
-            self.user({"cidadao", "revisor", "gestor", "admin"})
+            self.user({"cidadao", "servidor"})
             payload = self.body()
             message = text(payload.get("message"), 2000)
             if not message:
@@ -400,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
             if protocol:
                 user = self.user()
                 record = next((r for r in self.server.repository.snapshot()["requests"] if r["protocol"] == protocol[0].upper()), None)
-                if not record or user["role"] not in {"cidadao", "revisor"} or (user["role"] == "cidadao" and record["owner_id"] != user["id"]):
+                if not record or user["role"] not in {"cidadao", "servidor"} or (user["role"] == "cidadao" and record["owner_id"] != user["id"]):
                     return self.respond({"text": "Não encontrei esse protocolo entre os atendimentos autorizados para seu perfil. Confira o número na área de solicitações.", "sources": [], "mode": "demonstracao"})
                 message = f"O atendimento {record['protocol']} está com a situação: {STATUS[record['status']]}."
                 if record["status"] == "respondida":
@@ -412,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({"text": service["guidance"], "sources": sources_for(service), "service_id": service["id"], "mode": "demonstracao"})
             return self.respond({"text": "Não encontrei uma orientação específica para essa pergunta nesta prévia. Posso ajudar com matrícula, transferência, documentos escolares, EJA e Educação Especial. Para análise do seu caso, abra uma solicitação para a equipe humana.", "sources": [], "escalated": True, "mode": "demonstracao"})
         if path == "/api/relatorios":
-            user = self.user({"gestor"})
+            user = self.user({"servidor"})
             payload = self.body()
             filters = payload.get("filters", {})
             if not isinstance(filters, dict):
@@ -427,7 +439,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(report, 201)
         match = re.fullmatch(r"/api/relatorios/([\w-]+)/revisoes", path)
         if match:
-            user = self.user({"gestor"})
+            user = self.user({"servidor"})
             payload = self.body()
             if payload.get("decision") not in {"aprovar", "corrigir", "reprovar"}:
                 raise APIError(422, "Selecione uma decisão válida.")
@@ -451,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
     def change_request(self, identifier, action):
         if action == "anexos":
             return self.upload(identifier)
-        user = self.user({"revisor"} if action in {"revisoes", "correcoes"} else {"cidadao"})
+        user = self.user({"servidor"} if action in {"revisoes", "correcoes"} else {"cidadao"})
         payload = self.body()
         with self.server.repository.transaction() as data:
             record = find_record(data, identifier)
@@ -594,9 +606,18 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--data-dir", type=Path, default=ROOT / ".local")
+    parser.add_argument("--banco-local", action="store_true", help="Usa SQLite dentro de --data-dir, independentemente do DATABASE_URL")
+    parser.add_argument("--sem-dados-demo", action="store_true", help="Não cria os 36 pedidos fictícios em um banco novo")
+    parser.add_argument("--nao-importar-json", action="store_true", help="Não importa demo.json ao inicializar um banco novo")
     args = parser.parse_args()
-    server = DemoHTTPServer((args.host, args.port), args.data_dir)
-    print(f"SEDUC Atende · demonstração local\nhttp://{args.host}:{server.server_address[1]}\nCtrl+C para encerrar.", flush=True)
+    local_url = f"sqlite:///{args.data_dir.resolve() / 'portal.sqlite3'}" if args.banco_local else None
+    from sqlalchemy.exc import SQLAlchemyError
+    try:
+        server = DemoHTTPServer((args.host, args.port), args.data_dir,
+            database_url=local_url, seed_demo=not args.sem_dados_demo, import_json=not args.nao_importar_json)
+    except SQLAlchemyError:
+        parser.exit(1, "Não foi possível inicializar o banco SQL. Confira DATABASE_URL no .env, a disponibilidade do serviço e as permissões do usuário. Para testar com SQLite, use --banco-local.\n")
+    print(f"SEDUC Atende · demonstração local · SQL ({server.repository.engine.dialect.name})\nhttp://{args.host}:{server.server_address[1]}\nCtrl+C para encerrar.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

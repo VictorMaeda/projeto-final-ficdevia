@@ -8,8 +8,7 @@ from backend.dominio.seduc.servicos import CodigoServico
 
 class PerfilUsuario(StrEnum):
     CIDADAO = "cidadao"
-    REVISOR = "revisor"
-    GESTOR = "gestor"
+    SERVIDOR = "servidor"
     SISTEMA = "sistema"
 
 

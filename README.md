@@ -4,7 +4,7 @@ Versão preliminar local do portal de atendimento educacional do projeto final, 
 
 ## Executar
 
-Use **Python 3.12.16**, a versão validada para o grupo e fixada em .python-version. O pyproject.toml declara o mínimo de Python 3.12; para reproduzir o ambiente do projeto, utilize a versão fixada. Esta versão não exige Node, chave de IA nem configuração de banco para executar a demonstração.
+Use **Python 3.12.16**, a versão validada para o grupo e fixada em .python-version. O pyproject.toml declara o mínimo de Python 3.12; para reproduzir o ambiente do projeto, utilize a versão fixada. Esta versão usa SQLAlchemy para persistência SQL e não exige Node nem chave de IA. Para testar sem um servidor PostgreSQL, use a opção --banco-local.
 
 Prepare o ambiente uma vez:
 
@@ -20,7 +20,7 @@ Se preferir trabalhar com o ambiente ativado, no Linux ou macOS:
 source .venv/bin/activate
 python --version
 python -m pip show sqlalchemy
-python run.py
+python run.py --banco-local
 ```
 
 No PowerShell do Windows, a ativação é .venv\\Scripts\\Activate.ps1. Para sair do ambiente ativado, execute deactivate.
@@ -28,7 +28,7 @@ No PowerShell do Windows, a ativação é .venv\\Scripts\\Activate.ps1. Para sai
 Na pasta do projeto, execute:
 
 ```bash
-uv run python run.py
+uv run python run.py --banco-local
 ```
 
 Abra [http://127.0.0.1:8000](http://127.0.0.1:8000). O servidor deve permanecer em execução enquanto o portal é usado. Use Ctrl+C no terminal para encerrar. Não abra o HTML diretamente por file://, pois as telas precisam da API.
@@ -36,8 +36,10 @@ Abra [http://127.0.0.1:8000](http://127.0.0.1:8000). O servidor deve permanecer 
 Para outra porta:
 
 ```bash
-uv run python run.py --port 8001
+uv run python run.py --banco-local --port 8001
 ```
+
+Para usar o PostgreSQL informado em DATABASE_URL no .env, execute uv run python run.py sem --banco-local. O banco precisa estar acessível. Veja [Conexão SQL](docs/conexao-sql.md).
 
 O acesso fica restrito ao computador local por padrão. Não use as contas de demonstração como autenticação de produção.
 
@@ -60,7 +62,7 @@ Como alternativa ao uv, com Python 3.12.16 instalado, crie o ambiente e instale 
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python run.py
+python run.py --banco-local
 ```
 
 O caminho via pip usa os intervalos de versão do pyproject.toml; a reprodução das versões exatas é feita com uv sync --locked. A instalação alternativa acima cobre a aplicação; o grupo de ferramentas de desenvolvimento é instalado pelo uv sync padrão.
@@ -80,17 +82,18 @@ Referências: [seleção de Python no uv](https://docs.astral.sh/uv/concepts/pyt
 
 ## Contas fictícias
 
-Todas as contas usam a senha **demo123**. O botão de entrada permite escolher cidadão, revisor e gestor sem digitar as credenciais. Para os outros perfis, preencha o formulário de acesso.
+Todas as contas usam a senha **demo123**. O login oferece dois perfis: **Cidadão** e **Servidor**. O servidor reúne a revisão de solicitações, os indicadores e a geração/revisão de relatórios.
 
 | Perfil | E-mail | Permissões na prévia |
 |---|---|---|
 | Ana Oliveira, cidadão | ana@demo.local | Seus pedidos, anexos, complementações, chat e avaliações |
-| Bruno Santos, outro cidadão | bruno@demo.local | Seus próprios pedidos; útil para conferir isolamento entre contas |
-| Clara Mendes, revisor | revisor@demo.local | Pedidos, fila, minutas e decisões individuais da equipe de demonstração |
-| Rafael Costa, gestor | gestor@demo.local | Indicadores agregados e revisão de relatórios; sem acesso a pedidos individuais |
-| Administrador técnico | admin@demo.local | Referências e navegação pública; sem decisão administrativa |
+| Bruno Santos, cidadão | bruno@demo.local | Seus próprios pedidos; útil para conferir isolamento entre contas |
+| Clara Mendes, servidor | servidor@demo.local | Pedidos da equipe, revisão, indicadores e relatórios |
+| Rafael Costa, servidor | rafael@demo.local | As mesmas funções de atendimento e gestão do servidor |
 
-Os usuários e papéis são fixos nesta versão. Não existe cadastro público nem gestão de usuários implementada.
+Os e-mails antigos revisor@demo.local e gestor@demo.local continuam como aliases para as respectivas contas, ambas com perfil servidor. O acesso técnico admin@demo.local foi retirado da demonstração. Histórico e autoria de decisões já registradas são preservados.
+
+Os usuários são fixos nesta versão. Cadastro e autenticação reais ainda precisam ser implementados. Cada pedido já possui solicitante_id com chave estrangeira para solicitantes; para outro estudante, nome e vínculo são guardados nos dados do pedido, sem um cadastro próprio do estudante.
 
 ## O que está funcional
 
@@ -111,6 +114,7 @@ Os usuários e papéis são fixos nesta versão. Não existe cadastro público n
 - Busca com seis escolas explicitamente fictícias, para demonstrar filtros.
 - Acesso aos documentos locais de referência; anexos pessoais são acessíveis apenas pela API com autorização.
 - Layout responsivo, rótulos de campos, foco visível, estados por texto, navegação por teclado e mensagens de carregamento/erro.
+- Caminho no topo com links para início e listas da seção; etapas do atendimento e cartões levam a páginas filtradas ou às seções do pedido. O formulário de nova solicitação é mantido na memória ao navegar e voltar, incluindo anexos, até o envio ou a troca de conta. Recarregar a página encerra esse rascunho temporário.
 
 ## Integração com a estrutura do grupo
 
@@ -118,29 +122,31 @@ A branch integra a versão 14aa57c de leonardo-ramos, que já incorpora a reorga
 
 A pasta engenharia_dados concentra ingestão, extração multiformato, armazenamento Silo, catálogo e pipelines Hop/Spark. As configurações e repositórios dessa camada são separados dos modelos operacionais. A pasta superset contém a estrutura inicial de visualização; deploy reúne as configurações de containers e GCP.
 
-O portal preserva as telas, os endpoints, os perfis e a paleta institucional. Seu armazenamento demonstrativo continua em JSON, enquanto a camada de dados disponibiliza os componentes SQL e os serviços de processamento. A ligação do portal a esses serviços será uma etapa própria; o merge não ativa containers, chamadas de IA nem recursos de nuvem.
+O portal preserva as telas, os endpoints, os perfis e a paleta institucional. A API grava nas tabelas SQL compartilhadas do grupo e em complementos web para os campos dos formulários e relatórios. Extratores, IA e demais serviços de processamento continuam como integrações próprias.
 
 A documentação de dados está em [Engenharia de dados](docs/engenharia-dados.md). O pacote completo mantém os extras extracao, dados e governanca no pyproject.toml. O ambiente básico do portal é preparado com uv sync --locked; os serviços e requisitos adicionais estão descritos no guia de dados.
 
-## Armazenamento provisório e integração futura
+## Armazenamento SQL e importação dos dados anteriores
 
-A stack de dados traz PostgreSQL nas configurações Docker. O portal ainda não está conectado a essa stack, e a recuperação vetorial permanece uma integração futura. Para reproduzir a prévia, o repositório de demonstração salva os registros em **.local/demo.json**, com gravação atômica e exclusão mútua dentro do processo. Os arquivos originais enviados ficam em **.local/uploads**. Esses caminhos são ignorados pelo Git. Sessões ficam na memória e exigem novo login após reiniciar o servidor.
+O portal lê DATABASE_URL no .env para usar PostgreSQL. Sem essa variável, utiliza SQLite em **.local/portal.sqlite3**. A opção --banco-local seleciona esse SQLite explicitamente, sem alterar o .env. Uma falha no PostgreSQL configurado é informada; não ocorre troca automática de destino.
 
-O JSON é uma solução provisória local de processo único, não o banco escolhido para o projeto. Não execute dois servidores apontando para a mesma pasta de dados. A substituição pelo repositório SQL deve preservar as regras de acesso, versões, transações e contrato HTTP. O banco vetorial entrará no fluxo de indexação e recuperação do acervo.
+Na primeira inicialização em um banco novo, o portal importa **.local/demo.json** e cria uma cópia em **.local/backups/**. O JSON original e os anexos em **.local/uploads/** são preservados. As novas gravações vão para o SQL e a importação não se repete nos reinícios. As tabelas ausentes são criadas sem modificar as colunas existentes do grupo.
 
-Para testar com outra pasta sem alterar a demonstração atual:
+Pedidos, revisões, histórico, avaliações, relatórios e auditoria são persistidos no SQL. Arquivos continuam no disco, com metadados e hash no banco. Sessões e conversas do chat continuam na memória. Bancos de destinos diferentes não são sincronizados automaticamente.
+
+Para testar com outra pasta sem alterar os dados atuais:
 
 ```bash
-uv run python run.py --port 8001 --data-dir /tmp/seduc-teste
+uv run python run.py --banco-local --port 8001 --data-dir /tmp/seduc-teste
 ```
 
-Uma pasta de dados nova recebe 36 pedidos fictícios. Para obter outra demonstração inicial, use uma pasta diferente. Encerrar e abrir usando a mesma pasta preserva pedidos, revisões, relatórios e anexos.
+Sem JSON e com as tabelas operacionais vazias, são criados 36 pedidos fictícios. Para iniciar vazio, acrescente --sem-dados-demo. Para ignorar o JSON legado em um destino novo, acrescente --nao-importar-json. Use sempre a mesma pasta para manter o acesso aos anexos. O guia [Conexão SQL](docs/conexao-sql.md) detalha configuração, tabelas, importação e transações.
 
 ## O que ainda depende da integração do grupo
 
 - Conexão do portal aos extratores, OCR e transcrição disponibilizados na camada de engenharia de dados.
 - Embeddings, índice vetorial, recuperação RAG, modelo de linguagem e agente coordenador.
-- Conexão do portal aos repositórios SQL, configuração de migrações e armazenamento definitivo de arquivos.
+- Migrações para futuras alterações de colunas e integração ao armazenamento definitivo de arquivos.
 - Autenticação de produção, gestão real de usuários/equipes e configuração de implantação.
 - Cadastro real de escolas e ofertas; consulta de vagas e integrações com sistemas da SEDUC.
 - Validação do acervo, atualidade das normas, contatos e procedimentos ainda incompletos, especialmente declarações escolares.
@@ -152,9 +158,10 @@ O chat usa seleção de orientações por palavras-chave. A minuta individual ut
 ```text
 run.py                       Entrada do servidor
 backend/domain.py            Serviços, campos, fontes e dados fictícios
-backend/repository.py        Repositório JSON provisório
+backend/sql_repository.py    Persistência SQL e importação do JSON legado
+backend/repository.py        Implementação JSON antiga, mantida para compatibilidade
 backend/integracao_dados.py  Adaptador dos contratos compartilhados
-backend/banco/               Modelos e repositórios operacionais SQL
+backend/banco/               Conexão, modelos operacionais e complementos web SQL
 backend/dominio/             Códigos de serviços
 backend/esquemas/            Contratos de dados e resposta pública
 backend/servicos/            Controle de estados

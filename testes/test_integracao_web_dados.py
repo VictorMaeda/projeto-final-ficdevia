@@ -67,7 +67,7 @@ def test_inconsistent_response_is_never_released(corruption):
 def test_reopening_uses_the_same_state_machine_as_sql():
     record = approved_record()
     previous_version = record["version"]
-    actor = next(user for user in USERS if user["role"] == "revisor")
+    actor = next(user for user in USERS if user["role"] == "servidor")
     with pytest.raises(APIError):
         transition(record, "aguardando_revisao", actor)
     start = len(record["history"])

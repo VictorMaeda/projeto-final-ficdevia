@@ -12,7 +12,7 @@ from urllib.request import build_opener, HTTPCookieProcessor, Request
 import uuid
 
 from backend.domain import SERVICES
-from backend.repository import DemoRepository
+from backend.sql_repository import SQLRepository
 from backend.server import DemoHTTPServer
 
 
@@ -46,7 +46,8 @@ class APITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.directory = tempfile.TemporaryDirectory(prefix='seduc-api-')
-        cls.server = DemoHTTPServer(('127.0.0.1', 0), cls.directory.name)
+        cls.database_url = f"sqlite:///{Path(cls.directory.name) / 'test.sqlite3'}"
+        cls.server = DemoHTTPServer(('127.0.0.1', 0), cls.directory.name, database_url=cls.database_url)
         cls.server.quiet = True
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -102,10 +103,31 @@ class APITests(unittest.TestCase):
         record = self.process(self.create()[0])
         payload = {"version": record['version'], "decision": 'aprovar', "text": 'Texto', "reason": 'Motivo'}
         self.assertEqual(self.citizen.call(f"/api/solicitacoes/{record['id']}/revisoes", payload)[0], 403)
-        self.assertEqual(self.manager.call(f"/api/solicitacoes/{record['id']}")[0], 403)
-        self.assertEqual(self.reviewer.call('/api/indicadores')[0], 403)
-        admin = Client(self.base).login('admin@demo.local')
-        self.assertEqual(admin.call(f"/api/solicitacoes/{record['id']}/revisoes", payload)[0], 403)
+        self.assertEqual(self.manager.call(f"/api/solicitacoes/{record['id']}")[0], 200)
+        self.assertEqual(self.reviewer.call('/api/indicadores')[0], 200)
+        self.assertEqual(self.citizen.call('/api/indicadores')[0], 403)
+        self.assertEqual(self.other.call('/api/relatorios')[0], 403)
+        guest = Client(self.base)
+        self.assertEqual(guest.call('/api/auth/login', {'email': 'admin@demo.local', 'password': 'demo123'})[0], 401)
+
+    def test_server_combines_review_and_management_permissions(self):
+        staff = Client(self.base).login('servidor@demo.local')
+        self.assertEqual(staff.call('/api/auth/me')[1]['user']['role'], 'servidor')
+        self.assertEqual(staff.call('/api/revisoes')[0], 200)
+        self.assertEqual(staff.call('/api/indicadores')[0], 200)
+        record = self.process(self.create()[0])
+        status, approved = staff.call(f"/api/solicitacoes/{record['id']}/revisoes", {
+            'version': record['version'], 'decision': 'aprovar', 'text': 'Orientação revisada pelo servidor.', 'reason': 'Conferência concluída.',
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(approved['status'], 'respondida')
+        status, report = staff.call('/api/relatorios', {'filters': {}})
+        self.assertEqual(status, 201)
+        self.assertEqual(staff.call(f"/api/relatorios/{report['id']}/revisoes", {
+            'version': report['version'], 'decision': 'aprovar', 'text': report['text'], 'reason': 'Indicadores conferidos.',
+        })[0], 200)
+        profiles = {user['role'] for user in staff.call('/api/meta')[1]['users']}
+        self.assertEqual(profiles, {'cidadao', 'servidor'})
 
     def test_unapproved_draft_is_not_returned_to_citizen(self):
         record = self.process(self.create()[0])
@@ -168,6 +190,18 @@ class APITests(unittest.TestCase):
         self.assertEqual(record['id'], repeated['id'])
         self.assertEqual(record['protocol'], repeated['protocol'])
 
+    def test_same_token_can_be_used_by_different_citizens(self):
+        record, payload = self.create(token=uuid.uuid4().hex)
+        status, other = self.other.call('/api/solicitacoes', payload)
+        self.assertEqual(status, 201)
+        self.assertNotEqual(record['id'], other['id'])
+
+    def test_health_reports_real_sql_storage(self):
+        status, health = self.citizen.call('/api/health')
+        self.assertEqual(status, 200)
+        self.assertEqual(health['storage'], 'sql')
+        self.assertEqual(health['database'], 'sqlite')
+
     def test_birth_date_is_optional_and_invalid_dates_are_rejected(self):
         _, payload = self.create()
         payload['client_token'] = uuid.uuid4().hex
@@ -190,7 +224,7 @@ class APITests(unittest.TestCase):
         self.assertNotIn('storage_name', attachment)
         self.assertEqual(self.citizen.call(attachment['url'])[0], 200)
         self.assertEqual(self.other.call(attachment['url'])[0], 403)
-        self.assertEqual(self.manager.call(attachment['url'])[0], 403)
+        self.assertEqual(self.manager.call(attachment['url'])[0], 200)
 
     def test_invalid_json_file_does_not_persist(self):
         record, _ = self.create()
@@ -225,9 +259,12 @@ class APITests(unittest.TestCase):
 
     def test_persistence_reloads_created_requests(self):
         record, _ = self.create()
-        restored = DemoRepository(self.directory.name)
-        saved = next(r for r in restored.snapshot()['requests'] if r['id'] == record['id'])
-        self.assertEqual(saved['protocol'], record['protocol'])
+        restored = SQLRepository(self.directory.name, self.database_url)
+        try:
+            saved = next(r for r in restored.snapshot()['requests'] if r['id'] == record['id'])
+            self.assertEqual(saved['protocol'], record['protocol'])
+        finally:
+            restored.close()
 
     def test_logout_invalidates_session(self):
         self.assertEqual(self.citizen.call('/api/auth/logout', {})[0], 200)
