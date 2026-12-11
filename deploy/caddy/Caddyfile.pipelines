@@ -1,0 +1,27 @@
+hop.{$PIPELINES_DOMAIN:35.255.62.107.sslip.io} {
+	basic_auth {
+		{$UI_AUTH_USER:seduc} {$UI_AUTH_HASH}
+	}
+	reverse_proxy hop-web:8080
+}
+
+spark.{$PIPELINES_DOMAIN:35.255.62.107.sslip.io} {
+	basic_auth {
+		{$UI_AUTH_USER:seduc} {$UI_AUTH_HASH}
+	}
+	reverse_proxy spark-master:8080
+}
+
+:8084 {
+	basic_auth {
+		{$UI_AUTH_USER:seduc} {$UI_AUTH_HASH}
+	}
+	reverse_proxy hop-web:8080
+}
+
+:8082 {
+	basic_auth {
+		{$UI_AUTH_USER:seduc} {$UI_AUTH_HASH}
+	}
+	reverse_proxy spark-master:8080
+}
