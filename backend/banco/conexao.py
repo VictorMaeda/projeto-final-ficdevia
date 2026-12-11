@@ -47,7 +47,13 @@ def criar_fabrica_sessao(engine: Engine) -> sessionmaker[Session]:
 
 
 def criar_tabelas(engine: Engine) -> None:
-    Base.metadata.create_all(engine)
+    """Cria as tabelas do atendimento, mesmo com modelos analíticos importados.
+
+    A engenharia de dados compartilha Base e inicializa seus próprios schemas
+    em criar_tabelas_dados. Aqui entram apenas as tabelas do schema padrão.
+    """
+    tabelas_operacionais = [table for table in Base.metadata.sorted_tables if table.schema is None]
+    Base.metadata.create_all(engine, tables=tabelas_operacionais)
 
 
 @contextmanager

@@ -3,7 +3,7 @@
   <info>
     <name>pl_validacao_gold_postgres</name>
     <name_sync_with_filename>Y</name_sync_with_filename>
-    <description>Leitura e auditoria basica das tabelas Gold no PostgreSQL via Apache Hop.</description>
+    <description>Leitura e auditoria completa das tabelas Gold, catalogo e DLQ no PostgreSQL via Apache Hop.</description>
     <pipeline_type>Normal</pipeline_type>
   </info>
   <transform>
@@ -14,6 +14,16 @@
   (SELECT COUNT(*) FROM catalogo_local.fontes_acervo) AS total_fontes_acervo,
   (SELECT COUNT(*) FROM acervo_estruturado.documentos_versoes WHERE vigente = true) AS total_versoes_vigentes,
   (SELECT COUNT(*) FROM analytics_gold.dim_servico_seduc) AS total_servicos_seduc,
+  (SELECT COUNT(*) FROM analytics_gold.dim_dre) AS total_dres,
+  (SELECT COUNT(*) FROM analytics_gold.dim_escola_mt) AS total_escolas_mt,
+  (SELECT COUNT(*) FROM analytics_gold.fato_censo_escolar_mt) AS total_censo_mt,
+  (SELECT COUNT(*) FROM analytics_gold.fato_orcamento_seduc) AS total_orcamento_seduc,
+  (SELECT COUNT(*) FROM analytics_gold.fato_fnde_repasses_seduc) AS total_fnde_repasses,
+  (SELECT COUNT(*) FROM analytics_gold.fato_fnde_siope_seduc) AS total_fnde_siope,
+  (SELECT COUNT(*) FROM analytics_gold.fato_fnde_matriculas_fundeb_seduc) AS total_fnde_fundeb,
+  (SELECT COUNT(*) FROM analytics_gold.fato_agenda_secretario) AS total_agenda_secretario,
+  (SELECT COUNT(*) FROM analytics_gold.fato_contratacoes_pncp) AS total_contratacoes_pncp,
+  (SELECT COUNT(*) FROM analytics_gold.fato_solicitacoes_metricas) AS total_metricas_solicitacoes,
   (SELECT COUNT(*) FROM auditoria.dlq_registros WHERE resolvido = false) AS total_dlq_abertos;</sql>
     <limit>1</limit>
     <GUI>
@@ -31,10 +41,20 @@
       <field><name>total_fontes_acervo</name></field>
       <field><name>total_versoes_vigentes</name></field>
       <field><name>total_servicos_seduc</name></field>
+      <field><name>total_dres</name></field>
+      <field><name>total_escolas_mt</name></field>
+      <field><name>total_censo_mt</name></field>
+      <field><name>total_orcamento_seduc</name></field>
+      <field><name>total_fnde_repasses</name></field>
+      <field><name>total_fnde_siope</name></field>
+      <field><name>total_fnde_fundeb</name></field>
+      <field><name>total_agenda_secretario</name></field>
+      <field><name>total_contratacoes_pncp</name></field>
+      <field><name>total_metricas_solicitacoes</name></field>
       <field><name>total_dlq_abertos</name></field>
     </fields>
     <GUI>
-      <xloc>420</xloc>
+      <xloc>440</xloc>
       <yloc>120</yloc>
     </GUI>
   </transform>

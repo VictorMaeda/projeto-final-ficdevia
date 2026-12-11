@@ -15,15 +15,16 @@ from engenharia_dados.catalogo.seed_demonstracao import executar_seed_ficticio_o
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
 from engenharia_dados.openmetadata.governanca_openmetadata import ClienteOpenMetadata
+from engenharia_dados.pipelines.coleta.coletor_fnde import coletar_fnde_seduc_mt
+from engenharia_dados.pipelines.coleta.coletor_inep_e_orcamento import (
+    baixar_e_extrair_inep_2025,
+    preparar_convenios_ckan_para_spark,
+)
 from engenharia_dados.pipelines.coleta.coletores import (
     coletar_agenda_secretario,
     coletar_ckan_mt,
     coletar_pncp_seduc,
     semear_dim_servico_seduc,
-)
-from engenharia_dados.pipelines.coleta.coletor_inep_e_orcamento import (
-    baixar_e_extrair_inep_2025,
-    preparar_convenios_ckan_para_spark,
 )
 from engenharia_dados.pipelines.spark.job_metricas_solicitacoes import (
     consolidar_metricas_solicitacoes,
@@ -45,6 +46,26 @@ def main(argv: list[str] | None = None) -> int:
     p_dres.add_argument("--acervo", default="../../acervo", help="Diretorio do acervo")
 
     sub.add_parser("coletar-fontes-abertas", help="Executa coletores CKAN, iCal e PNCP")
+    p_fnde = sub.add_parser(
+        "coletar-fnde-seduc",
+        help="Extrai dados de MT/SEDUC-MT dos paineis FNDE (Antonieta de Barros e OData)",
+    )
+    p_fnde.add_argument(
+        "--completo",
+        action="store_true",
+        help="Inclui bases historicas e arquivos maiores (PNAE demonstrativo, SIOPE receita)",
+    )
+    p_fnde.add_argument(
+        "--apenas-bronze",
+        action="store_true",
+        help="Salva em Landing/Bronze e deixa carga Gold para o job Spark",
+    )
+    p_fnde.add_argument(
+        "--grupo",
+        choices=("fundeb", "repasses", "siope"),
+        default=None,
+        help="Filtra a coleta para um grupo especifico do FNDE",
+    )
     sub.add_parser("coletar-inep-2025", help="Baixa Censo Escolar 2025 para Landing e Bronze Silo")
     sub.add_parser("preparar-convenios", help="Normaliza CSV de convenios CKAN na Bronze para o Spark")
     sub.add_parser("seed-demonstracao", help="Cria solicitacoes ficticias e consolida metricas Gold")
@@ -120,6 +141,24 @@ def main(argv: list[str] | None = None) -> int:
         with abrir_sessao_dados(fabrica) as sessao:
             res = baixar_e_extrair_inep_2025(
                 sessao, storage, Path("/tmp/inep_2025"), config=config
+            )
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+
+    if args.comando == "coletar-fnde-seduc":
+        engine = criar_engine_dados()
+        criar_tabelas_dados(engine)
+        fabrica = criar_fabrica_sessao_dados(engine)
+        storage = ClienteSilo(config)
+        storage.garantir_buckets()
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = coletar_fnde_seduc_mt(
+                sessao,
+                storage,
+                grupos=(args.grupo,) if args.grupo else None,
+                apenas_prioritarios=not args.completo,
+                persistir_gold=not args.apenas_bronze,
+                config=config,
             )
         print(json.dumps(res, ensure_ascii=False))
         return 0

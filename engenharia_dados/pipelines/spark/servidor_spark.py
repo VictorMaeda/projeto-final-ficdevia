@@ -1,6 +1,6 @@
 # Servidor HTTP interno no container spark-master para acionamento sincrono pelo Worker/Apache Hop
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from engenharia_dados.banco.conexao_dados import (
@@ -11,6 +11,7 @@ from engenharia_dados.banco.conexao_dados import (
 )
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
 from engenharia_dados.pipelines.spark.job_censo_escolar_mt import executar_job_censo_spark
+from engenharia_dados.pipelines.spark.job_fnde_seduc import executar_job_fnde_spark
 from engenharia_dados.pipelines.spark.job_orcamento_seduc import executar_job_orcamento_spark
 from engenharia_dados.storage.silo_cliente import ClienteSilo
 
@@ -62,6 +63,10 @@ def _executar_job_spark(nome_job: str, payload: dict[str, Any]) -> dict[str, Any
         with abrir_sessao_dados(fabrica) as sessao:
             return executar_job_censo_spark(entrada, delta_silver, sessao)
 
+    if nome_job == "fnde":
+        with abrir_sessao_dados(fabrica) as sessao:
+            return executar_job_fnde_spark(sessao, config=config)
+
     raise KeyError(f"Job Spark desconhecido: '{nome_job}'.")
 
 
@@ -74,13 +79,13 @@ class HandlerSparkRunner(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(corpo)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         if self.path == "/health":
             self._responder(200, {"status": "ok"})
             return
         self._executar_requisicao({})
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         tamanho = int(self.headers.get("Content-Length", "0") or 0)
         payload: dict[str, Any] = {}
         if tamanho > 0:

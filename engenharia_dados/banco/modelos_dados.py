@@ -338,3 +338,97 @@ class FatoSolicitacaoMetrica(Base):
     atualizado_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_agora_utc, onupdate=_agora_utc
     )
+
+
+class FatoFndeRepasseSeduc(Base):
+    """Repasses, execucao financeira e saldos FNDE da SEDUC-MT e escolas estaduais (Antonieta de Barros)."""
+
+    __tablename__ = "fato_fnde_repasses_seduc"
+    __table_args__ = (
+        UniqueConstraint("chave_natural", name="uq_fato_fnde_repasse_chave"),
+        {"schema": "analytics_gold"},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chave_natural: Mapped[str] = mapped_column(String(128), nullable=False)
+    programa: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    dataset_origem: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    produto_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    exercicio: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    mes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    uf: Mapped[str] = mapped_column(String(2), nullable=False, default="MT")
+    esfera: Mapped[str] = mapped_column(String(60), nullable=False, default="Estadual")
+    cnpj_entidade: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    co_entidade: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    no_entidade: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    municipio: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    valor_previsto: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False, default=0)
+    valor_pago: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False, default=0)
+    valor_saldo: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False, default=0)
+    qtd_alunos: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    qtd_escolas: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dados_extras: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    row_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_agora_utc, onupdate=_agora_utc
+    )
+
+
+class FatoFndeSiopeSeduc(Base):
+    """Receitas, despesas e indicadores SIOPE da rede estadual de Mato Grosso."""
+
+    __tablename__ = "fato_fnde_siope_seduc"
+    __table_args__ = (
+        UniqueConstraint("chave_natural", name="uq_fato_fnde_siope_chave"),
+        {"schema": "analytics_gold"},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chave_natural: Mapped[str] = mapped_column(String(128), nullable=False)
+    dataset_origem: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    produto_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    exercicio: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    periodo: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    uf: Mapped[str] = mapped_column(String(2), nullable=False, default="MT")
+    esfera: Mapped[str] = mapped_column(String(40), nullable=False, default="Estadual")
+    tipo_registro: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    codigo_item: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    nome_item: Mapped[str] = mapped_column(String(400), nullable=False)
+    classificacao: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    valor: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False, default=0)
+    valor_empenhado: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    valor_liquidado: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    valor_pago: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    row_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_agora_utc, onupdate=_agora_utc
+    )
+
+
+class FatoFndeMatriculaFundebSeduc(Base):
+    """Matriculas da rede estadual de MT consideradas no calculo do FUNDEB."""
+
+    __tablename__ = "fato_fnde_matriculas_fundeb_seduc"
+    __table_args__ = (
+        UniqueConstraint("chave_natural", name="uq_fato_fnde_fundeb_chave"),
+        {"schema": "analytics_gold"},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chave_natural: Mapped[str] = mapped_column(String(128), nullable=False)
+    produto_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ano_censo: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    uf: Mapped[str] = mapped_column(String(2), nullable=False, default="MT")
+    municipio: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
+    esfera_administrativa: Mapped[str] = mapped_column(String(80), nullable=False)
+    tipo_rede: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    tipo_educacao: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    tipo_ensino: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    tipo_turma: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    carga_horaria: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    localizacao: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    qtd_matricula: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    row_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_agora_utc, onupdate=_agora_utc
+    )

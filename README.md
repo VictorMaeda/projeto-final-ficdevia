@@ -118,9 +118,9 @@ Os usuários são fixos nesta versão. Cadastro e autenticação reais ainda pre
 
 ## Integração com a estrutura do grupo
 
-A branch integra a versão 14aa57c de leonardo-ramos, que já incorpora a reorganização de pastas proposta por Victor. O código operacional compartilhado fica em backend/banco, backend/dominio, backend/esquemas e backend/servicos. O portal usa esses contratos diretamente, inclusive validação da resposta pública e controle de estados.
+A branch integra a versão 7e50a35 de leonardo-ramos, que já incorpora a reorganização de pastas proposta por Victor. O código operacional compartilhado fica em backend/banco, backend/dominio, backend/esquemas e backend/servicos. O portal usa esses contratos diretamente, inclusive validação da resposta pública e controle de estados.
 
-A pasta engenharia_dados concentra ingestão, extração multiformato, armazenamento Silo, catálogo e pipelines Hop/Spark. As configurações e repositórios dessa camada são separados dos modelos operacionais. A pasta superset contém a estrutura inicial de visualização; deploy reúne as configurações de containers e GCP.
+A pasta engenharia_dados concentra ingestão, extração multiformato, armazenamento Silo, catálogo e pipelines Hop/Spark. A atualização inclui coleta do FNDE, tabelas Gold de repasses, SIOPE e FUNDEB, cache por manifesto, rotas do worker e testes de orquestração. Os arquivos deploy/docker-compose.core.yml e deploy/docker-compose.pipelines.yml permitem executar a infraestrutura principal e os pipelines separadamente. As configurações e repositórios dessa camada são separados dos modelos operacionais. A pasta superset contém a estrutura inicial de visualização; deploy reúne as configurações de containers e GCP.
 
 O portal preserva as telas, os endpoints, os perfis e a paleta institucional. A API grava nas tabelas SQL compartilhadas do grupo e em complementos web para os campos dos formulários e relatórios. Extratores, IA e demais serviços de processamento continuam como integrações próprias.
 

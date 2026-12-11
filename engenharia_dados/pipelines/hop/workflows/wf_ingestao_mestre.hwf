@@ -2,7 +2,7 @@
 <workflow>
   <name>wf_ingestao_mestre</name>
   <name_sync_with_filename>Y</name_sync_with_filename>
-  <description>Workflow mestre Apache Hop para preparar ambiente, sincronizar acervo, coletar fontes abertas, DREs, INEP/Convenios, executar jobs Spark Silver/Gold, sincronizar OpenMetadata e validar Postgres.</description>
+  <description>Workflow mestre Apache Hop para preparar ambiente, sincronizar acervo, coletar fontes abertas, DREs, INEP/Convenios, FNDE SEDUC-MT, executar jobs Spark Silver/Gold, processar solicitacoes, consolidar metricas, sincronizar OpenMetadata e validar Postgres.</description>
   <workflow_version>1</workflow_version>
   <created_date>2026/12/09 18:30:00.000</created_date>
   <actions>
@@ -14,7 +14,7 @@
       <repeat>N</repeat>
       <schedulerType>0</schedulerType>
       <xloc>60</xloc>
-      <yloc>120</yloc>
+      <yloc>100</yloc>
     </action>
     <action>
       <name>Preparar Schemas e Buckets Silo</name>
@@ -28,10 +28,10 @@
       <script>#!/bin/sh
 curl -fsS --max-time 120 -X POST http://worker-extracao:8090/executar/preparar-ambiente</script>
       <xloc>240</xloc>
-      <yloc>120</yloc>
+      <yloc>100</yloc>
     </action>
     <action>
-      <name>Sincronizar Acervo Local (Bronze)</name>
+      <name>Sincronizar Acervo Local e Web (Bronze)</name>
       <type>SHELL</type>
       <filename/>
       <work_directory>/tmp</work_directory>
@@ -41,8 +41,8 @@ curl -fsS --max-time 120 -X POST http://worker-extracao:8090/executar/preparar-a
       <insertScript>Y</insertScript>
       <script>#!/bin/sh
 curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/sincronizar-acervo</script>
-      <xloc>440</xloc>
-      <yloc>120</yloc>
+      <xloc>460</xloc>
+      <yloc>100</yloc>
     </action>
     <action>
       <name>Coletar Fontes Abertas Acessiveis</name>
@@ -55,8 +55,8 @@ curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/sincroniza
       <insertScript>Y</insertScript>
       <script>#!/bin/sh
 curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/coletar-fontes-abertas</script>
-      <xloc>660</xloc>
-      <yloc>120</yloc>
+      <xloc>680</xloc>
+      <yloc>100</yloc>
     </action>
     <action>
       <name>Popular DREs (Portaria 902)</name>
@@ -69,8 +69,8 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/coletar-fo
       <insertScript>Y</insertScript>
       <script>#!/bin/sh
 curl -fsS --max-time 120 -X POST http://worker-extracao:8090/executar/popular-dres</script>
-      <xloc>880</xloc>
-      <yloc>120</yloc>
+      <xloc>900</xloc>
+      <yloc>100</yloc>
     </action>
     <action>
       <name>Coletar INEP 2025 e Convenios (Bronze)</name>
@@ -83,8 +83,64 @@ curl -fsS --max-time 120 -X POST http://worker-extracao:8090/executar/popular-dr
       <insertScript>Y</insertScript>
       <script>#!/bin/sh
 curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/coletar-inep-e-convenios</script>
-      <xloc>880</xloc>
-      <yloc>260</yloc>
+      <xloc>900</xloc>
+      <yloc>210</yloc>
+    </action>
+    <action>
+      <name>Coletar FNDE FUNDEB (Landing e Bronze)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/coletar-fnde-fundeb</script>
+      <xloc>680</xloc>
+      <yloc>210</yloc>
+    </action>
+    <action>
+      <name>Coletar FNDE Repasses (Landing e Bronze)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/coletar-fnde-repasses</script>
+      <xloc>460</xloc>
+      <yloc>210</yloc>
+    </action>
+    <action>
+      <name>Coletar FNDE SIOPE (Landing e Bronze)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/coletar-fnde-siope</script>
+      <xloc>240</xloc>
+      <yloc>210</yloc>
+    </action>
+    <action>
+      <name>Coletar FNDE APIs REST e OData</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/coletar-fnde-apis</script>
+      <xloc>240</xloc>
+      <yloc>320</yloc>
     </action>
     <action>
       <name>Executar Spark Orcamento (Silver e Gold)</name>
@@ -97,8 +153,8 @@ curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/coletar-in
       <insertScript>Y</insertScript>
       <script>#!/bin/sh
 curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/spark-orcamento</script>
-      <xloc>660</xloc>
-      <yloc>260</yloc>
+      <xloc>460</xloc>
+      <yloc>320</yloc>
     </action>
     <action>
       <name>Executar Spark Censo INEP (Silver e Gold)</name>
@@ -111,8 +167,36 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/spark-orca
       <insertScript>Y</insertScript>
       <script>#!/bin/sh
 curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/spark-censo-inep</script>
-      <xloc>440</xloc>
-      <yloc>260</yloc>
+      <xloc>680</xloc>
+      <yloc>320</yloc>
+    </action>
+    <action>
+      <name>Executar Spark FNDE SEDUC-MT (Silver e Gold)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/spark-fnde</script>
+      <xloc>900</xloc>
+      <yloc>320</yloc>
+    </action>
+    <action>
+      <name>Processar Solicitacoes Pendentes</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/processar-solicitacoes</script>
+      <xloc>900</xloc>
+      <yloc>430</yloc>
     </action>
     <action>
       <name>Consolidar Camada Gold</name>
@@ -125,8 +209,8 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/spark-cens
       <insertScript>Y</insertScript>
       <script>#!/bin/sh
 curl -fsS --max-time 180 -X POST http://worker-extracao:8090/executar/consolidar-gold</script>
-      <xloc>240</xloc>
-      <yloc>260</yloc>
+      <xloc>680</xloc>
+      <yloc>430</yloc>
     </action>
     <action>
       <name>Sincronizar OpenMetadata</name>
@@ -139,22 +223,22 @@ curl -fsS --max-time 180 -X POST http://worker-extracao:8090/executar/consolidar
       <insertScript>Y</insertScript>
       <script>#!/bin/sh
 curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincronizar-openmetadata</script>
-      <xloc>240</xloc>
-      <yloc>400</yloc>
+      <xloc>460</xloc>
+      <yloc>430</yloc>
     </action>
     <action>
       <name>Validacao Gold Postgres</name>
       <type>PIPELINE</type>
       <filename>${PROJECT_HOME}/pipelines/pl_validacao_gold_postgres.hpl</filename>
       <run_configuration>local</run_configuration>
-      <xloc>480</xloc>
-      <yloc>400</yloc>
+      <xloc>240</xloc>
+      <yloc>430</yloc>
     </action>
     <action>
       <name>Success</name>
       <type>SUCCESS</type>
-      <xloc>700</xloc>
-      <yloc>400</yloc>
+      <xloc>60</xloc>
+      <yloc>430</yloc>
     </action>
   </actions>
   <hops>
@@ -167,13 +251,13 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincroniza
     </hop>
     <hop>
       <from>Preparar Schemas e Buckets Silo</from>
-      <to>Sincronizar Acervo Local (Bronze)</to>
+      <to>Sincronizar Acervo Local e Web (Bronze)</to>
       <enabled>Y</enabled>
       <evaluation>Y</evaluation>
       <unconditional>N</unconditional>
     </hop>
     <hop>
-      <from>Sincronizar Acervo Local (Bronze)</from>
+      <from>Sincronizar Acervo Local e Web (Bronze)</from>
       <to>Coletar Fontes Abertas Acessiveis</to>
       <enabled>Y</enabled>
       <evaluation>Y</evaluation>
@@ -195,6 +279,34 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincroniza
     </hop>
     <hop>
       <from>Coletar INEP 2025 e Convenios (Bronze)</from>
+      <to>Coletar FNDE FUNDEB (Landing e Bronze)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Coletar FNDE FUNDEB (Landing e Bronze)</from>
+      <to>Coletar FNDE Repasses (Landing e Bronze)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Coletar FNDE Repasses (Landing e Bronze)</from>
+      <to>Coletar FNDE SIOPE (Landing e Bronze)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Coletar FNDE SIOPE (Landing e Bronze)</from>
+      <to>Coletar FNDE APIs REST e OData</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Coletar FNDE APIs REST e OData</from>
       <to>Executar Spark Orcamento (Silver e Gold)</to>
       <enabled>Y</enabled>
       <evaluation>Y</evaluation>
@@ -209,6 +321,20 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincroniza
     </hop>
     <hop>
       <from>Executar Spark Censo INEP (Silver e Gold)</from>
+      <to>Executar Spark FNDE SEDUC-MT (Silver e Gold)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Executar Spark FNDE SEDUC-MT (Silver e Gold)</from>
+      <to>Processar Solicitacoes Pendentes</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Processar Solicitacoes Pendentes</from>
       <to>Consolidar Camada Gold</to>
       <enabled>Y</enabled>
       <evaluation>Y</evaluation>

@@ -1,6 +1,6 @@
 # Engenharia de dados e estrutura compartilhada
 
-Guia da camada trazida de leonardo-ramos, versão 14aa57c. Os comandos abaixo são executados na raiz do repositório. Os exemplos de ambiente são locais; a subida de containers e o uso de chaves de API dependem da configuração correspondente.
+Guia da camada trazida de leonardo-ramos, versão 7e50a35. Os comandos abaixo são executados na raiz do repositório. Os exemplos de ambiente são locais; a subida de containers e o uso de chaves de API dependem da configuração correspondente.
 
 ## Conexão com o portal
 
@@ -9,6 +9,12 @@ Os modelos operacionais, códigos de serviço, contratos e estados ficam em back
 O adaptador web está em backend/integracao_dados.py. A API preserva o formato HTTP publicado em docs/api-preliminar.md. O portal usa as tabelas operacionais SQL e complementos em backend/banco/modelos_portal.py. O JSON anterior em .local/demo.json é importado uma única vez para o banco, preservando o original e os anexos. Os extratores e os demais serviços da stack continuam sem acionamento automático pelo atendimento demonstrativo. Veja [Conexão SQL](conexao-sql.md).
 
 Para executar o portal, use uv sync --locked e uv run python run.py. Para testar os contratos e os fluxos web, use uv run pytest. A configuração de descoberta contempla testes/ e tests/.
+
+## Atualização integrada
+
+A versão 7e50a35 acrescenta coleta e processamento FNDE, três tabelas Gold (repasses, SIOPE e matrículas FUNDEB), cache por manifesto, rotas do worker e workflows Apache Hop. A infraestrutura também pode ser dividida pelos arquivos deploy/docker-compose.core.yml e deploy/docker-compose.pipelines.yml.
+
+As tabelas de atendimento do backend são inicializadas separadamente dos schemas analíticos. O portal mantém os perfis cidadão e servidor, as tabelas sem prefixo web_ e sua própria API. Importar os novos modelos não ativa pipelines nem modifica o banco em execução.
 
 ## Guia da camada de dados
 
