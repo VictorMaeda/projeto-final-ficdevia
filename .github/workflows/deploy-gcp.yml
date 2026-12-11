@@ -47,7 +47,10 @@ jobs:
               sudo git checkout -f -B $BRANCH origin/$BRANCH
               sudo git reset --hard origin/$BRANCH
               test -f .env || { echo \"Arquivo .env nao encontrado em $APP_DIR\"; exit 1; }
-              sudo docker compose --env-file .env -f deploy/docker-compose.core.yml up -d --remove-orphans
+              sudo docker compose --env-file .env -f deploy/docker-compose.core.yml up -d --build --remove-orphans
+              sudo docker compose --env-file .env -f deploy/docker-compose.core.yml up -d --wait postgres
+              set -a && . ./.env && set +a
+              sudo docker exec -i seduc-postgres psql -U \"\${POSTGRES_USER:-seduc_admin}\" -d \"\${POSTGRES_DB:-seduc_dados}\" < deploy/postgres/02-pgvector.sql
               sudo docker image prune -f
             '"
 
