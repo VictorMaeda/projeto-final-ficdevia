@@ -157,15 +157,17 @@ class RepositorioAcervoEstruturado:
 
         gravados = 0
         for idx, item in enumerate(elementos, start=1):
+            secao = item.get("secao_hierarquia")
+            texto_el = (item["conteudo_texto"] or "").replace("\x00", "")
             registro = DocumentoElemento(
                 versao_documento_id=versao.id,
                 ordem=item.get("ordem", idx),
                 tipo_elemento=item["tipo_elemento"],
-                secao_hierarquia=item.get("secao_hierarquia"),
+                secao_hierarquia=secao.replace("\x00", "")[:500] if secao else None,
                 pagina=item.get("pagina"),
                 linha_inicio=item.get("linha_inicio"),
                 linha_fim=item.get("linha_fim"),
-                conteudo_texto=item["conteudo_texto"],
+                conteudo_texto=texto_el,
                 dados_tabela_json=item.get("dados_tabela_json"),
                 elemento_hash=item["elemento_hash"],
                 metadados_origem=dict(item.get("metadados_origem") or {}),
@@ -291,13 +293,13 @@ class RepositorioPipelineAuditoria:
         registro = RegistroDLQ(
             batch_id=batch_id,
             protocolo=protocolo,
-            fonte=fonte,
-            caminho_bruto=caminho_bruto,
+            fonte=fonte[:120],
+            caminho_bruto=(caminho_bruto or "").replace("\x00", "")[:600],
             sha256=sha256,
             formato=formato,
-            etapa_falha=etapa_falha,
-            tipo_erro=tipo_erro,
-            mensagem_erro=mensagem_erro,
+            etapa_falha=etapa_falha[:80],
+            tipo_erro=tipo_erro[:120],
+            mensagem_erro=(mensagem_erro or "").replace("\x00", ""),
         )
         self.sessao.add(registro)
         self.sessao.flush()

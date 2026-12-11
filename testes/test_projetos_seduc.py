@@ -323,3 +323,69 @@ def test_cli_e_worker_sincronizam_projetos(tmp_path: Path) -> None:
         assert codigo == 0
 
     engine.dispose()
+
+
+def test_extracao_remove_nul_e_dlq_faz_rollback_em_erro_de_banco(tmp_path: Path) -> None:
+    from engenharia_dados.banco.modelos_dados import RegistroDLQ
+    from engenharia_dados.catalogo.acervo_seduc_web import sincronizar_catalogo_web_fontes
+
+    res = extrair_conteudo_multiformato(
+        "com_nul.txt",
+        b"Texto valido\x00 com byte nulo\x00 no meio",
+        "texto",
+    )
+    assert "\x00" not in res.texto_consolidado
+    assert all("\x00" not in el.conteudo_texto for el in res.elementos)
+
+    engine = _criar_engine_memoria()
+    fabrica = criar_fabrica_sessao_dados(engine)
+    cfg = ConfiguracaoDados(url_banco="sqlite:///:memory:")
+    storage = _StorageTeste(tmp_path / "silo", cfg)
+    storage.garantir_buckets()
+
+    mini_catalogo = [
+        {
+            "codigo": "WEB_TEST_FAIL",
+            "titulo": "Fonte com erro de banco",
+            "orgao": "SEDUC-MT",
+            "tipo": "Portal",
+            "servicos": ["OUTROS"],
+            "url": "https://exemplo.invalid/falha",
+            "finalidade": "Teste DLQ",
+        },
+        {
+            "codigo": "WEB_TEST_OK",
+            "titulo": "Fonte valida apos falha",
+            "orgao": "SEDUC-MT",
+            "tipo": "Portal",
+            "servicos": ["OUTROS"],
+            "url": "https://exemplo.invalid/ok",
+            "finalidade": "Teste continuidade",
+        },
+    ]
+
+    with (
+        patch(
+            "engenharia_dados.catalogo.acervo_seduc_web._baixar_fonte_web",
+            return_value=(b"<html><body><h1>Teste</h1><p>Conteudo</p></body></html>", "text/html", "html"),
+        ),
+        patch(
+            "engenharia_dados.banco.repositorios_dados.RepositorioAcervoEstruturado.salvar_elementos_idempotente",
+            side_effect=[RuntimeError("Erro simulado de persistencia apos flush"), 2],
+        ),
+    ):
+        with fabrica() as sessao:
+            resumo = sincronizar_catalogo_web_fontes(
+                sessao,
+                storage,
+                mini_catalogo,
+                pipeline_nome="teste_dlq_rollback",
+                config=cfg,
+            )
+            assert resumo.erros_dlq == 1
+            assert resumo.novas_versoes == 1
+            dlqs = list(sessao.scalars(select(RegistroDLQ)).all())
+            assert len(dlqs) == 1
+            assert dlqs[0].fonte == "WEB_TEST_FAIL"
+
+    engine.dispose()

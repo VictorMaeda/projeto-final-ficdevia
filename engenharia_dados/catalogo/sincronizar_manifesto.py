@@ -343,6 +343,7 @@ def sincronizar_acervo_local(
                 flush=True,
             )
         except Exception as exc:
+            sessao.rollback()
             erros_dlq += 1
             repo_aud.enviar_para_dlq(
                 batch_id=batch_id,

@@ -465,7 +465,6 @@ def sincronizar_catalogo_web_fontes(
                 sessao.commit()
                 continue
 
-            novas_versoes += 1
             if extrair_elementos:
                 resultado = extrair_conteudo_multiformato(
                     nome_arquivo,
@@ -493,8 +492,10 @@ def sincronizar_catalogo_web_fontes(
                 ]
                 repo_estrut.salvar_elementos_idempotente(versao_doc, elementos_dict)
             sessao.commit()
+            novas_versoes += 1
             print(f"[{pipeline_nome}] ({idx}/{len(catalogo)}) {codigo} ({ext}) ok", flush=True)
         except Exception as exc:
+            sessao.rollback()
             erros_dlq += 1
             repo_aud.enviar_para_dlq(
                 batch_id=batch_id,

@@ -63,6 +63,20 @@ def _decodificar_texto(conteudo: bytes) -> str:
     return conteudo.decode("utf-8", errors="replace")
 
 
+def _limpar_nul(texto: str) -> str:
+    return texto.replace("\x00", "") if "\x00" in texto else texto
+
+
+def _limpar_nul_json(valor: Any) -> Any:
+    if isinstance(valor, str):
+        return _limpar_nul(valor)
+    if isinstance(valor, list):
+        return [_limpar_nul_json(v) for v in valor]
+    if isinstance(valor, dict):
+        return {_limpar_nul(str(k)) if isinstance(k, str) else k: _limpar_nul_json(v) for k, v in valor.items()}
+    return valor
+
+
 def _finalizar_resultado(
     *,
     formato: str,
@@ -75,11 +89,26 @@ def _finalizar_resultado(
     versao_prompt: str | None = None,
     duracao_ms: int | None = None,
 ) -> ResultadoExtracao:
-    texto_bruto = "\n\n".join(el.conteudo_texto for el in elementos if el.conteudo_texto.strip())
+    elementos_limpos = [
+        ElementoExtraido(
+            ordem=el.ordem,
+            tipo_elemento=_limpar_nul(el.tipo_elemento),
+            conteudo_texto=_limpar_nul(el.conteudo_texto),
+            elemento_hash=el.elemento_hash,
+            secao_hierarquia=_limpar_nul(el.secao_hierarquia) if el.secao_hierarquia else None,
+            pagina=el.pagina,
+            linha_inicio=el.linha_inicio,
+            linha_fim=el.linha_fim,
+            dados_tabela_json=_limpar_nul_json(el.dados_tabela_json) if el.dados_tabela_json is not None else None,
+            metadados_origem=_limpar_nul_json(el.metadados_origem),
+        )
+        for el in elementos
+    ]
+    texto_bruto = "\n\n".join(el.conteudo_texto for el in elementos_limpos if el.conteudo_texto.strip())
     info_pii = mascarar_pii(texto_bruto)
     if aplicar_mascara_pii and info_pii.pii_detectado:
         elementos_finais = []
-        for el in elementos:
+        for el in elementos_limpos:
             texto_seguro = mascarar_pii(el.conteudo_texto).texto_mascarado
             elementos_finais.append(
                 ElementoExtraido(
@@ -100,7 +129,7 @@ def _finalizar_resultado(
             )
         texto_final = info_pii.texto_mascarado
     else:
-        elementos_finais = elementos
+        elementos_finais = elementos_limpos
         texto_final = texto_bruto
 
     return ResultadoExtracao(
@@ -108,7 +137,7 @@ def _finalizar_resultado(
         metodo_extracao=metodo,
         elementos=elementos_finais,
         texto_consolidado=texto_final,
-        tabelas=list(tabelas or []),
+        tabelas=list(_limpar_nul_json(tabelas) if tabelas else []),
         pii_detectado=info_pii.pii_detectado,
         tipos_pii=list(info_pii.tipos_detectados),
         avisos=list(avisos or []),
