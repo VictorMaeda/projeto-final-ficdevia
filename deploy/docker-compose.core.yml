@@ -1,0 +1,194 @@
+# Stack Core 24/7 (VM Standard GCP: Postgres + Silo S3 + OpenMetadata + OpenSearch + Caddy HTTPS)
+# Execucao: docker compose --env-file .env -f deploy/docker-compose.core.yml up -d
+
+name: seduc-core
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: seduc-postgres
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-seduc_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:-seduc_dados}
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init-schemas.sql:/docker-entrypoint-initdb.d/01-init-schemas.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-seduc_admin} -d ${POSTGRES_DB:-seduc_dados}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - seduc-core-net
+
+  silo:
+    image: pgsty/silo:latest
+    container_name: seduc-silo
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      MINIO_ROOT_USER: ${SILO_ACCESS_KEY:-seduc_silo_admin}
+      MINIO_ROOT_PASSWORD: ${SILO_SECRET_KEY:?Defina SILO_SECRET_KEY no .env}
+    command: server /data --console-address ":9001"
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:9000:9000"
+      - "${BIND_HOST:-0.0.0.0}:9001:9001"
+    volumes:
+      - silo_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - seduc-core-net
+
+  opensearch:
+    image: opensearchproject/opensearch:2.11.1
+    container_name: seduc-opensearch
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      - cluster.name=seduc-openmetadata-cluster
+      - node.name=opensearch
+      - discovery.type=single-node
+      - bootstrap.memory_lock=false
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+      - DISABLE_SECURITY_PLUGIN=true
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "127.0.0.1:${OPENSEARCH_PORT:-9200}:9200"
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    networks:
+      - seduc-core-net
+
+  openmetadata-migrate:
+    image: openmetadata/server:1.6.0
+    container_name: seduc-openmetadata-migrate
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+    environment:
+      DB_DRIVER_CLASS: org.postgresql.Driver
+      DB_SCHEME: postgresql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      OM_DATABASE: ${OPENMETADATA_DB:-openmetadata_db}
+      DB_PARAMS: ssl=false
+      DB_USER: ${POSTGRES_USER:-seduc_admin}
+      DB_USER_PASSWORD: ${POSTGRES_PASSWORD}
+      SEARCH_TYPE: opensearch
+      ELASTICSEARCH_HOST: opensearch
+      ELASTICSEARCH_PORT: 9200
+      ELASTICSEARCH_SCHEME: http
+    command: ["./bootstrap/openmetadata-ops.sh", "migrate"]
+    restart: "no"
+    networks:
+      - seduc-core-net
+
+  openmetadata-server:
+    image: openmetadata/server:1.6.0
+    container_name: seduc-openmetadata-server
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      openmetadata-migrate:
+        condition: service_completed_successfully
+    environment:
+      DB_DRIVER_CLASS: org.postgresql.Driver
+      DB_SCHEME: postgresql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      OM_DATABASE: ${OPENMETADATA_DB:-openmetadata_db}
+      DB_PARAMS: ssl=false
+      DB_USER: ${POSTGRES_USER:-seduc_admin}
+      DB_USER_PASSWORD: ${POSTGRES_PASSWORD}
+      SEARCH_TYPE: opensearch
+      ELASTICSEARCH_HOST: opensearch
+      ELASTICSEARCH_PORT: 9200
+      ELASTICSEARCH_SCHEME: http
+      OPENMETADATA_HEAP_OPTS: -Xms512m -Xmx1024m
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:8585:8585"
+      - "127.0.0.1:8586:8586"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8586/healthcheck || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+    networks:
+      - seduc-core-net
+
+  openmetadata-ingestion:
+    image: openmetadata/ingestion:1.6.0
+    container_name: seduc-openmetadata-ingestion
+    profiles: ["governanca"]
+    logging: *default-logging
+    depends_on:
+      openmetadata-server:
+        condition: service_healthy
+    volumes:
+      - ../engenharia_dados/openmetadata/configs:/opt/openmetadata/configs:ro
+    entrypoint: ["metadata"]
+    command: ["ingest", "-c", "/opt/openmetadata/configs/postgres_ingest.yaml"]
+    networks:
+      - seduc-core-net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: seduc-core-caddy
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      - openmetadata-server
+      - silo
+    environment:
+      CORE_DOMAIN: ${CORE_DOMAIN:-104.197.23.145.sslip.io}
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:80:80"
+      - "${BIND_HOST:-0.0.0.0}:443:443"
+      - "${BIND_HOST:-0.0.0.0}:443:443/udp"
+    volumes:
+      - ./caddy/Caddyfile.core:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - seduc-core-net
+
+volumes:
+  postgres_data:
+  silo_data:
+  opensearch_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  seduc-core-net:
+    driver: bridge

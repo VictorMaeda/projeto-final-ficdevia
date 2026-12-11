@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Atualizar stack Docker na VM GCP
+    name: Atualizar stacks Core (Standard) e Pipelines (Spot) na GCP
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -28,13 +28,42 @@ jobs:
         with:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
 
-      - name: Atualizar repositorio e reiniciar stack na VM
+      - name: Atualizar VM Core Standard (Postgres + Silo + OpenMetadata)
+        env:
+          GCP_ZONE: ${{ secrets.GCP_ZONE }}
+          GCP_CORE_VM_NAME: ${{ vars.GCP_CORE_VM_NAME || 'seduc-core-vm' }}
+          APP_DIR: ${{ vars.GCP_APP_DIR || '/opt/seduc-dados' }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          gcloud compute ssh "$GCP_CORE_VM_NAME" \
+            --zone="$GCP_ZONE" \
+            --tunnel-through-iap \
+            --quiet \
+            --command="bash -lc '
+              set -euo pipefail
+              cd $APP_DIR
+              sudo git config --system --add safe.directory \"$APP_DIR\"
+              sudo git fetch origin $BRANCH
+              sudo git checkout -B $BRANCH origin/$BRANCH
+              sudo git reset --hard origin/$BRANCH
+              test -f .env || { echo \"Arquivo .env nao encontrado em $APP_DIR\"; exit 1; }
+              sudo docker compose --env-file .env -f deploy/docker-compose.core.yml up -d --remove-orphans
+              sudo docker image prune -f
+            '"
+
+      - name: Atualizar VM Pipelines Spot (Hop + Spark + Worker) se estiver ativa
         env:
           GCP_ZONE: ${{ secrets.GCP_ZONE }}
           GCP_VM_NAME: ${{ secrets.GCP_VM_NAME }}
           APP_DIR: ${{ vars.GCP_APP_DIR || '/opt/seduc-dados' }}
           BRANCH: ${{ github.ref_name }}
         run: |
+          STATUS=$(gcloud compute instances describe "$GCP_VM_NAME" --zone="$GCP_ZONE" --format="value(status)")
+          echo "Status da VM Spot ($GCP_VM_NAME): $STATUS"
+          if [ "$STATUS" != "RUNNING" ]; then
+            echo "VM Spot nao esta ativa ($STATUS). Pulando deploy de pipelines sem erro."
+            exit 0
+          fi
           gcloud compute ssh "$GCP_VM_NAME" \
             --zone="$GCP_ZONE" \
             --tunnel-through-iap \
@@ -42,12 +71,12 @@ jobs:
             --command="bash -lc '
               set -euo pipefail
               cd $APP_DIR
-              sudo git config --system --add safe.directory "$APP_DIR"
+              sudo git config --system --add safe.directory \"$APP_DIR\"
               sudo git fetch origin $BRANCH
               sudo git checkout -B $BRANCH origin/$BRANCH
               sudo git reset --hard origin/$BRANCH
-              sudo chmod -R a+rwX "$APP_DIR/engenharia_dados/pipelines/hop"
+              sudo chmod -R a+rwX \"$APP_DIR/engenharia_dados/pipelines/hop\"
               test -f .env || { echo \"Arquivo .env nao encontrado em $APP_DIR\"; exit 1; }
-              sudo docker compose --env-file .env -f deploy/docker-compose.dados.yml up -d --build --remove-orphans
+              sudo docker compose --env-file .env -f deploy/docker-compose.pipelines.yml up -d --build --remove-orphans
               sudo docker image prune -f
             '"
