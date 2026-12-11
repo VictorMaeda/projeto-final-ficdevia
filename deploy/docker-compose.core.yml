@@ -11,7 +11,10 @@ x-logging: &default-logging
 
 services:
   postgres:
-    image: postgres:16-alpine
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile
+    image: seduc-postgres:16-pgvector
     container_name: seduc-postgres
     restart: unless-stopped
     logging: *default-logging
@@ -24,6 +27,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres/init-schemas.sql:/docker-entrypoint-initdb.d/01-init-schemas.sql:ro
+      - ./postgres/02-pgvector.sql:/docker-entrypoint-initdb.d/02-pgvector.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-seduc_admin} -d ${POSTGRES_DB:-seduc_dados}"]
       interval: 10s
