@@ -43,6 +43,26 @@ TERMOS_DOMINIO: list[dict[str, str]] = [
             "distinto do dicionario de metadados do OpenMetadata."
         ),
     },
+    {
+        "name": "FNDE",
+        "displayName": "Fundo Nacional de Desenvolvimento da Educacao",
+        "description": "Dados abertos da Plataforma Antonieta de Barros e OData do FNDE filtrados para SEDUC-MT.",
+    },
+    {
+        "name": "FUNDEB",
+        "displayName": "FUNDEB (Matriculas e Repasses)",
+        "description": "Matriculas da rede estadual de MT consideradas no calculo e repasses do FUNDEB.",
+    },
+    {
+        "name": "SIOPE",
+        "displayName": "SIOPE (Orcamento Educacional)",
+        "description": "Sistema de Informacoes sobre Orcamentos Publicos em Educacao (receitas, despesas e indicadores estaduais).",
+    },
+    {
+        "name": "CNPJ_SEDUC_MT",
+        "displayName": "CNPJ SEDUC-MT (03.507.415/0008-10)",
+        "description": "Identificador fiscal da Secretaria de Estado de Educacao de Mato Grosso.",
+    },
 ]
 
 CLASSIFICACOES_E_TAGS: dict[str, list[tuple[str, str]]] = {
@@ -95,6 +115,9 @@ _TAGS_TABELAS: dict[str, tuple[str, ...]] = {
     "analytics_gold.fato_agenda_secretario": ("Vigencia.Vigente",),
     "analytics_gold.fato_contratacoes_pncp": ("Vigencia.Vigente",),
     "analytics_gold.fato_solicitacoes_metricas": ("Vigencia.Vigente",),
+    "analytics_gold.fato_fnde_repasses_seduc": ("Vigencia.Vigente", "SEDUC_MT_Glossario.FNDE", "SEDUC_MT_Glossario.CNPJ_SEDUC_MT", "LGPD.PII_Mascarado"),
+    "analytics_gold.fato_fnde_siope_seduc": ("Vigencia.Vigente", "SEDUC_MT_Glossario.FNDE", "SEDUC_MT_Glossario.SIOPE"),
+    "analytics_gold.fato_fnde_matriculas_fundeb_seduc": ("Vigencia.Vigente", "SEDUC_MT_Glossario.FNDE", "SEDUC_MT_Glossario.FUNDEB"),
     "public.solicitantes": ("LGPD.PII_Mascarado",),
     "public.solicitacoes": ("LGPD.PII_Mascarado", "LGPD.Conteudo_Nao_Confiavel"),
     "public.anexos": ("LGPD.Conteudo_Nao_Confiavel",),
@@ -112,6 +135,10 @@ _TAGS_COLUNAS: dict[str, tuple[str, ...]] = {
     "analytics_gold.dim_escola_mt.co_entidade": ("SEDUC_MT_Glossario.CO_ENTIDADE",),
     "analytics_gold.fato_censo_escolar_mt.co_entidade": ("SEDUC_MT_Glossario.CO_ENTIDADE",),
     "analytics_gold.fato_orcamento_seduc.uo": ("SEDUC_MT_Glossario.UO_14101",),
+    "analytics_gold.fato_fnde_repasses_seduc.cnpj_entidade": ("SEDUC_MT_Glossario.CNPJ_SEDUC_MT",),
+    "analytics_gold.fato_fnde_repasses_seduc.dados_extras": ("LGPD.PII_Mascarado",),
+    "analytics_gold.fato_fnde_siope_seduc.codigo_item": ("SEDUC_MT_Glossario.SIOPE",),
+    "analytics_gold.fato_fnde_matriculas_fundeb_seduc.qtd_matricula": ("SEDUC_MT_Glossario.FUNDEB",),
     "public.solicitantes.nome": ("LGPD.PII_Mascarado",),
     "public.solicitantes.identificador_externo": ("LGPD.PII_Mascarado",),
     "public.solicitantes.email": ("LGPD.PII_Mascarado",),
@@ -186,8 +213,10 @@ def construir_payloads_governanca() -> PayloadGovernancaOM:
             {"name": "coletar_fontes_abertas", "displayName": "Coletar Fontes Abertas Acessiveis"},
             {"name": "popular_dres", "displayName": "Popular DREs Portaria 902"},
             {"name": "coletar_inep_e_convenios", "displayName": "Coletar INEP 2025 e Convenios"},
+            {"name": "coletar_fnde_seduc", "displayName": "Coletar FNDE SEDUC-MT (Antonieta de Barros e OData)"},
             {"name": "spark_orcamento", "displayName": "Acionar Spark Orcamento"},
             {"name": "spark_censo_inep", "displayName": "Acionar Spark Censo INEP MT"},
+            {"name": "spark_fnde", "displayName": "Acionar Spark FNDE SEDUC-MT"},
             {"name": "consolidar_gold", "displayName": "Consolidar Camada Gold"},
             {"name": "sincronizar_openmetadata", "displayName": "Sincronizar Governanca OpenMetadata"},
             {"name": "pl_validacao_gold_postgres", "displayName": "Validacao Gold Postgres"},
@@ -214,6 +243,17 @@ def construir_payloads_governanca() -> PayloadGovernancaOM:
                 {"name": "ler_bronze_censo", "displayName": "Ler CSV Bronze INEP MT"},
                 {"name": "merge_silver_censo", "displayName": "MERGE INTO Silver Delta"},
                 {"name": "upsert_gold_censo", "displayName": "UPSERT Gold dim_escola_mt e fato_censo_escolar_mt"},
+            ],
+        },
+        {
+            "name": "spark_fnde_seduc",
+            "displayName": "Spark Delta FNDE SEDUC-MT",
+            "description": "Processa bases FNDE (FUNDEB, Salario-Educacao, PNAE, PNATE, PDDE, Caminho da Escola, SIOPE) para Silver Delta e Gold Postgres.",
+            "service": "seduc_apache_spark",
+            "tasks": [
+                {"name": "ler_bronze_fnde", "displayName": "Ler CSVs Bronze FNDE SEDUC-MT"},
+                {"name": "merge_silver_fnde", "displayName": "MERGE INTO Silver Delta FNDE"},
+                {"name": "upsert_gold_fnde", "displayName": "UPSERT Gold fato_fnde_*_seduc"},
             ],
         },
     ]
@@ -376,6 +416,7 @@ class ClienteOpenMetadata:
         hop_id = pipelines_id["wf_ingestao_mestre"]
         orc_id = pipelines_id.get("spark_orcamento_seduc", hop_id)
         censo_id = pipelines_id.get("spark_censo_escolar_mt", hop_id)
+        fnde_id = pipelines_id.get("spark_fnde_seduc", hop_id)
 
         arestas = [
             ("container", containers_id.get("landing"), "container", containers_id.get("bronze"), hop_id, "Extracao da Landing para Bronze (INEP 2025 e pacotes brutos)"),
@@ -390,6 +431,9 @@ class ClienteOpenMetadata:
             ("container", containers_id.get("silver"), "table", tabelas_fqn.get("analytics_gold.dim_escola_mt"), censo_id, "Dimensao de escolas estaduais MT via Spark Delta"),
             ("container", containers_id.get("silver"), "table", tabelas_fqn.get("analytics_gold.fato_censo_escolar_mt"), censo_id, "Indicadores reais de matriculas e docentes via Spark Delta"),
             ("container", containers_id.get("silver"), "table", tabelas_fqn.get("analytics_gold.fato_orcamento_seduc"), orc_id, "Convenios/Orcamento UO 14101 via Spark Delta"),
+            ("container", containers_id.get("silver"), "table", tabelas_fqn.get("analytics_gold.fato_fnde_repasses_seduc"), fnde_id, "Repasses e execucao financeira FNDE SEDUC-MT via Spark Delta"),
+            ("container", containers_id.get("silver"), "table", tabelas_fqn.get("analytics_gold.fato_fnde_siope_seduc"), fnde_id, "Indicadores, receitas e despesas SIOPE MT Estadual via Spark Delta"),
+            ("container", containers_id.get("silver"), "table", tabelas_fqn.get("analytics_gold.fato_fnde_matriculas_fundeb_seduc"), fnde_id, "Matriculas FUNDEB da rede estadual de MT via Spark Delta"),
             ("container", containers_id.get("anexos"), "table", tabelas_fqn.get("public.anexos"), hop_id, "Persistencia SHA-256 de anexos RF02"),
             ("container", containers_id.get("anexos"), "container", containers_id.get("quarentena"), hop_id, "Rota de quarentena RF02 para arquivos rejeitados/invalidos"),
             ("table", tabelas_fqn.get("public.anexos"), "table", tabelas_fqn.get("public.dicionarios_resposta"), hop_id, "Extracao e estruturacao de contrato RF10"),
