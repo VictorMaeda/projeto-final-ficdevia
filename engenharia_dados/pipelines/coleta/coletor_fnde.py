@@ -590,6 +590,7 @@ def coletar_produto_antonieta_seduc(
     config: ConfiguracaoDados | None = None,
     caminho_arquivo_local: Path | None = None,
     persistir_gold: bool = True,
+    forcar_recoleta: bool = False,
 ) -> dict[str, Any]:
     """Coleta um produto FNDE Antonieta de Barros: bruto -> Landing, filtro MT/SEDUC-MT -> Bronze e Gold."""
     cfg = config or carregar_configuracao_dados()
@@ -598,6 +599,7 @@ def coletar_produto_antonieta_seduc(
     repo_aud = RepositorioPipelineAuditoria(sessao)
 
     try:
+        meta_hash: str | None = None
         with tempfile.TemporaryDirectory() as tmpdir:
             if caminho_arquivo_local is not None:
                 caminho_bruto = caminho_arquivo_local
@@ -606,6 +608,39 @@ def coletar_produto_antonieta_seduc(
                 meta_url = f"{BASE_ANTONIETA_API}/products/data-products/{produto.produto_id}/artifact-metadata"
                 meta = _http_get_json(meta_url, timeout_s=float(cfg.pipeline_http_timeout_seconds))
                 nome_bruto = str(meta.get("name") or f"produto_{produto.produto_id}.bin")
+                assinatura_meta = f"{nome_bruto}|{meta.get('size')}|{meta.get('lastUpdated')}"
+                meta_hash = calcular_sha256_bytes(assinatura_meta.encode("utf-8"))
+
+                if not forcar_recoleta and not persistir_gold:
+                    try:
+                        manifesto_raw = storage.ler_bytes(
+                            cfg.bucket_landing,
+                            f"fnde/produtos/{produto.produto_id}/manifesto_{meta_hash}.json",
+                        )
+                        manifesto = json.loads(manifesto_raw.decode("utf-8"))
+                        duracao_ms = int((time.monotonic() - inicio) * 1000)
+                        repo_aud.registrar_execucao(
+                            batch_id=batch_id,
+                            pipeline_nome=f"fnde_{produto.nome_dataset}",
+                            ferramenta="python",
+                            etapa="landing_e_bronze",
+                            status="concluida",
+                            registros_lidos=0,
+                            registros_gravados=0,
+                            registros_duplicados_ignorados=1,
+                            duracao_ms=duracao_ms,
+                            detalhes={**manifesto, "cache_silo": True},
+                        )
+                        return {
+                            "produto_id": produto.produto_id,
+                            "dataset": produto.nome_dataset,
+                            "programa": produto.programa,
+                            "status": "cache_silo",
+                            **manifesto,
+                        }
+                    except (OSError, ValueError, KeyError, RuntimeError):
+                        pass
+
                 caminho_bruto = Path(tmpdir) / nome_bruto
                 art_url = f"{BASE_ANTONIETA_API}/products/data-products/{produto.produto_id}/artifact"
                 _baixar_para_temporario(
@@ -646,6 +681,22 @@ def coletar_produto_antonieta_seduc(
             sha256_esperado=sha_bronze,
             content_type="text/csv",
         )
+        if meta_hash is not None:
+            manifesto_bytes = json.dumps(
+                {
+                    "produto_id": produto.produto_id,
+                    "landing_uri": res_landing.uri_s3,
+                    "bronze_uri": res_bronze.uri_s3,
+                    "seduc_mt": len(linhas_filtradas),
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            storage.enviar_se_ausente(
+                cfg.bucket_landing,
+                f"fnde/produtos/{produto.produto_id}/manifesto_{meta_hash}.json",
+                manifesto_bytes,
+                content_type="application/json",
+            )
 
         gravados = 0
         ignorados = 0
@@ -886,14 +937,20 @@ def coletar_fnde_seduc_mt(
     sessao: Session,
     storage: ProtocoloStorage,
     *,
+    grupos: tuple[str, ...] | None = None,
+    incluir_apis: bool = True,
     apenas_prioritarios: bool = True,
     persistir_gold: bool = True,
+    forcar_recoleta: bool = False,
     config: ConfiguracaoDados | None = None,
 ) -> dict[str, Any]:
     """Executa a coleta completa de todos os paineis/bases FNDE para Mato Grosso (SEDUC-MT)."""
     cfg = config or carregar_configuracao_dados()
     alvos = [
-        p for p in PRODUTOS_FNDE_SEDUC_MT if (p.padrao_prioritario or not apenas_prioritarios)
+        p
+        for p in PRODUTOS_FNDE_SEDUC_MT
+        if (p.padrao_prioritario or not apenas_prioritarios)
+        and (grupos is None or p.grupo_destino in grupos)
     ]
     resultados = [
         coletar_produto_antonieta_seduc(
@@ -902,16 +959,20 @@ def coletar_fnde_seduc_mt(
             produto,
             config=cfg,
             persistir_gold=persistir_gold,
+            forcar_recoleta=forcar_recoleta,
         )
         for produto in alvos
     ]
-    apis = coletar_transfers_fnde_seduc(
-        sessao,
-        storage,
-        config=cfg,
-        persistir_gold=persistir_gold,
-    )
+    apis: dict[str, Any] | None = None
+    if incluir_apis:
+        apis = coletar_transfers_fnde_seduc(
+            sessao,
+            storage,
+            config=cfg,
+            persistir_gold=persistir_gold,
+        )
     return {
+        "grupos": list(grupos) if grupos is not None else ["todos"],
         "produtos": resultados,
         "apis": apis,
         "total_produtos": len(resultados),
