@@ -84,6 +84,7 @@ def test_workflows_hop_xml_valido_e_rotas_worker_existentes() -> None:
     esperadas = {
         "preparar-ambiente",
         "sincronizar-acervo",
+        "sincronizar-projetos",
         "coletar-fontes-abertas",
         "popular-dres",
         "coletar-inep-e-convenios",
@@ -283,6 +284,7 @@ def test_openmetadata_reflete_tasks_granulares_do_hop() -> None:
     payload = construir_payloads_governanca()
     nomes_tasks = {t["name"] for t in payload.pipeline_hop["tasks"]}
     assert {
+        "sincronizar_projetos",
         "coletar_fnde_fundeb",
         "coletar_fnde_repasses",
         "coletar_fnde_siope",

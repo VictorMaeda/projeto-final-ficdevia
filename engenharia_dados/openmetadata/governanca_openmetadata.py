@@ -63,6 +63,14 @@ TERMOS_DOMINIO: list[dict[str, str]] = [
         "displayName": "CNPJ SEDUC-MT (03.507.415/0008-10)",
         "description": "Identificador fiscal da Secretaria de Estado de Educacao de Mato Grosso.",
     },
+    {
+        "name": "PROJETO_SEDUC",
+        "displayName": "Projetos e Programas Atuantes SEDUC-MT",
+        "description": (
+            "Catalogo estruturado de projetos e programas educacionais ativos da SEDUC-MT "
+            "(Pre-Enem Digit@l, Transporte Escolar/Transcolar, Tempo Integral, Alfabetiza MT, PADIS, etc.)."
+        ),
+    },
 ]
 
 CLASSIFICACOES_E_TAGS: dict[str, list[tuple[str, str]]] = {
@@ -109,6 +117,7 @@ _TAGS_TABELAS: dict[str, tuple[str, ...]] = {
     "acervo_estruturado.documentos_elementos": ("Vigencia.Vigente", "LGPD.PII_Mascarado", "LGPD.Conteudo_Nao_Confiavel"),
     "analytics_gold.dim_dre": ("Vigencia.Vigente", "SEDUC_MT_Glossario.DRE"),
     "analytics_gold.dim_escola_mt": ("Vigencia.Vigente", "SEDUC_MT_Glossario.CO_ENTIDADE"),
+    "analytics_gold.dim_projeto_seduc": ("Vigencia.Vigente", "SEDUC_MT_Glossario.PROJETO_SEDUC"),
     "analytics_gold.dim_servico_seduc": ("Vigencia.Vigente",),
     "analytics_gold.fato_censo_escolar_mt": ("Vigencia.Vigente", "SEDUC_MT_Glossario.CO_ENTIDADE"),
     "analytics_gold.fato_orcamento_seduc": ("Vigencia.Vigente", "SEDUC_MT_Glossario.UO_14101"),
@@ -132,6 +141,8 @@ _TAGS_COLUNAS: dict[str, tuple[str, ...]] = {
     "acervo_estruturado.documentos_elementos.conteudo_texto": ("LGPD.PII_Mascarado", "LGPD.Conteudo_Nao_Confiavel"),
     "analytics_gold.dim_dre.codigo_dre": ("SEDUC_MT_Glossario.DRE",),
     "analytics_gold.dim_dre.vigente": ("Vigencia.Vigente",),
+    "analytics_gold.dim_projeto_seduc.codigo_projeto": ("SEDUC_MT_Glossario.PROJETO_SEDUC",),
+    "analytics_gold.dim_projeto_seduc.status_vigencia": ("Vigencia.Vigente",),
     "analytics_gold.dim_escola_mt.co_entidade": ("SEDUC_MT_Glossario.CO_ENTIDADE",),
     "analytics_gold.fato_censo_escolar_mt.co_entidade": ("SEDUC_MT_Glossario.CO_ENTIDADE",),
     "analytics_gold.fato_orcamento_seduc.uo": ("SEDUC_MT_Glossario.UO_14101",),
@@ -210,6 +221,7 @@ def construir_payloads_governanca() -> PayloadGovernancaOM:
         "tasks": [
             {"name": "preparar_ambiente", "displayName": "Preparar Schemas e Buckets Silo"},
             {"name": "sincronizar_acervo", "displayName": "Sincronizar Acervo Local e Web (Bronze)"},
+            {"name": "sincronizar_projetos", "displayName": "Sincronizar Projetos SEDUC-MT (Bronze e Gold)"},
             {"name": "coletar_fontes_abertas", "displayName": "Coletar Fontes Abertas Acessiveis"},
             {"name": "popular_dres", "displayName": "Popular DREs Portaria 902"},
             {"name": "coletar_inep_e_convenios", "displayName": "Coletar INEP 2025 e Convenios (Bronze)"},
@@ -432,6 +444,7 @@ class ClienteOpenMetadata:
             ("container", containers_id.get("bronze"), "table", tabelas_fqn.get("analytics_gold.fato_agenda_secretario"), hop_id, "Coleta iCal da agenda institucional"),
             ("container", containers_id.get("bronze"), "table", tabelas_fqn.get("analytics_gold.fato_contratacoes_pncp"), hop_id, "Coleta API PNCP para camada Gold"),
             ("table", tabelas_fqn.get("catalogo_local.fontes_acervo"), "table", tabelas_fqn.get("analytics_gold.dim_servico_seduc"), hop_id, "Catalogo oficial de servicos SED01-SED10"),
+            ("container", containers_id.get("bronze"), "table", tabelas_fqn.get("analytics_gold.dim_projeto_seduc"), hop_id, "Catalogacao de projetos e programas atuantes SEDUC-MT"),
             ("container", containers_id.get("silver"), "table", tabelas_fqn.get("analytics_gold.dim_escola_mt"), censo_id, "Dimensao de escolas estaduais MT via Spark Delta"),
             ("container", containers_id.get("silver"), "table", tabelas_fqn.get("analytics_gold.fato_censo_escolar_mt"), censo_id, "Indicadores reais de matriculas e docentes via Spark Delta"),
             ("container", containers_id.get("silver"), "table", tabelas_fqn.get("analytics_gold.fato_orcamento_seduc"), orc_id, "Convenios/Orcamento UO 14101 via Spark Delta"),

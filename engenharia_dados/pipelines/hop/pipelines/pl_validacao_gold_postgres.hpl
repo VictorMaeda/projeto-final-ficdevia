@@ -14,6 +14,7 @@
   (SELECT COUNT(*) FROM catalogo_local.fontes_acervo) AS total_fontes_acervo,
   (SELECT COUNT(*) FROM acervo_estruturado.documentos_versoes WHERE vigente = true) AS total_versoes_vigentes,
   (SELECT COUNT(*) FROM analytics_gold.dim_servico_seduc) AS total_servicos_seduc,
+  (SELECT COUNT(*) FROM analytics_gold.dim_projeto_seduc) AS total_projetos_seduc,
   (SELECT COUNT(*) FROM analytics_gold.dim_dre) AS total_dres,
   (SELECT COUNT(*) FROM analytics_gold.dim_escola_mt) AS total_escolas_mt,
   (SELECT COUNT(*) FROM analytics_gold.fato_censo_escolar_mt) AS total_censo_mt,
@@ -41,6 +42,7 @@
       <field><name>total_fontes_acervo</name></field>
       <field><name>total_versoes_vigentes</name></field>
       <field><name>total_servicos_seduc</name></field>
+      <field><name>total_projetos_seduc</name></field>
       <field><name>total_dres</name></field>
       <field><name>total_escolas_mt</name></field>
       <field><name>total_censo_mt</name></field>

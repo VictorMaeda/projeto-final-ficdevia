@@ -16,6 +16,7 @@ from engenharia_dados.banco.conexao_dados import (
 )
 from engenharia_dados.catalogo.acervo_seduc_web import sincronizar_acervo_web_seduc
 from engenharia_dados.catalogo.extrator_dres import popular_dim_dre
+from engenharia_dados.catalogo.projetos_seduc import sincronizar_projetos_seduc
 from engenharia_dados.catalogo.seed_demonstracao import executar_seed_ficticio_operacional
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
@@ -85,6 +86,12 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
                 res_local = sincronizar_acervo_local(sessao, storage, acervo_dir, config=config)
                 saida_acervo["acervo_local"] = res_local.__dict__
         return saida_acervo
+
+    if etapa == "sincronizar-projetos":
+        storage.garantir_buckets()
+        with abrir_sessao_dados(fabrica) as sessao:
+            res_proj = sincronizar_projetos_seduc(sessao, storage, config=config)
+        return {"etapa": etapa, **res_proj}
 
     if etapa == "coletar-fontes-abertas":
         storage.garantir_buckets()

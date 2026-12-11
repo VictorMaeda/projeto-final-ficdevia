@@ -187,6 +187,34 @@ class DimServicoSeduc(Base):
     publico_alvo: Mapped[str] = mapped_column(String(200), nullable=False)
 
 
+class DimProjetoSeduc(Base):
+    """Catalogo estruturado de projetos e programas atuantes da SEDUC-MT na camada Gold."""
+
+    __tablename__ = "dim_projeto_seduc"
+    __table_args__ = ({"schema": "analytics_gold"},)
+
+    codigo_projeto: Mapped[str] = mapped_column(String(48), primary_key=True)
+    nome: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    eixo_tematico: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    resumo: Mapped[str] = mapped_column(Text, nullable=False)
+    publico_alvo: Mapped[str] = mapped_column(String(300), nullable=False)
+    modalidade_atendimento: Mapped[str] = mapped_column(String(120), nullable=False)
+    abrangencia_territorial: Mapped[str] = mapped_column(String(250), nullable=False)
+    como_acessar: Mapped[str] = mapped_column(Text, nullable=False)
+    canais_contato: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    servicos_relacionados: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    palavras_chave: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    fontes_codigo: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    url_oficial: Mapped[str] = mapped_column(String(1000), nullable=False)
+    status_vigencia: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="vigente", index=True
+    )
+    row_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_agora_utc, onupdate=_agora_utc
+    )
+
+
 class DimDre(Base):
     """Diretorias Regionais de Educacao (Portaria 902/2026 + lista DREs)."""
 

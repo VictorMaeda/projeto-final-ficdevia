@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from engenharia_dados.banco.modelos_dados import (
     DimDre,
     DimEscolaMt,
+    DimProjetoSeduc,
     DimServicoSeduc,
     DocumentoElemento,
     DocumentoVersao,
@@ -322,6 +323,24 @@ class RepositorioGold:
             alterados += 1
         self.sessao.flush()
         return alterados
+
+    def upsert_projetos_seduc(self, projetos: list[dict[str, Any]]) -> tuple[int, int]:
+        """Executa UPSERT idempotente de projetos atuantes da SEDUC-MT em analytics_gold.dim_projeto_seduc."""
+        gravados = 0
+        ignorados = 0
+        for item in projetos:
+            existente = self.sessao.get(DimProjetoSeduc, item["codigo_projeto"])
+            if existente is None:
+                self.sessao.add(DimProjetoSeduc(**item))
+                gravados += 1
+            elif existente.row_hash != item["row_hash"]:
+                for campo, valor in item.items():
+                    setattr(existente, campo, valor)
+                gravados += 1
+            else:
+                ignorados += 1
+        self.sessao.flush()
+        return gravados, ignorados
 
     @staticmethod
     def _iso_utc(dt: datetime | None) -> str | None:

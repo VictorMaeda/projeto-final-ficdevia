@@ -45,6 +45,20 @@ curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/sincroniza
       <yloc>100</yloc>
     </action>
     <action>
+      <name>Sincronizar Projetos SEDUC-MT (Bronze e Gold)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 900 -X POST http://worker-extracao:8090/executar/sincronizar-projetos</script>
+      <xloc>570</xloc>
+      <yloc>100</yloc>
+    </action>
+    <action>
       <name>Coletar Fontes Abertas Acessiveis</name>
       <type>SHELL</type>
       <filename/>
@@ -258,6 +272,13 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincroniza
     </hop>
     <hop>
       <from>Sincronizar Acervo Local e Web (Bronze)</from>
+      <to>Sincronizar Projetos SEDUC-MT (Bronze e Gold)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Sincronizar Projetos SEDUC-MT (Bronze e Gold)</from>
       <to>Coletar Fontes Abertas Acessiveis</to>
       <enabled>Y</enabled>
       <evaluation>Y</evaluation>

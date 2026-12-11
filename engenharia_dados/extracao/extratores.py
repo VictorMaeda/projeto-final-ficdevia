@@ -242,8 +242,163 @@ def _extrair_xlsx(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
     return elementos, tabelas, avisos
 
 
+def _limpar_html_simples(valor: str | None) -> str:
+    if not valor:
+        return ""
+    if "<" not in valor:
+        return " ".join(valor.split())
+    try:
+        from bs4 import BeautifulSoup
+
+        sopa = BeautifulSoup(valor, "html.parser")
+        for tag in sopa(["script", "style", "noscript", "svg"]):
+            tag.decompose()
+        return " ".join(sopa.get_text(" ", strip=True).split())
+    except Exception:
+        return " ".join(re.sub(r"<[^>]+>", " ", valor).split())
+
+
+def _extrair_json_portal_mt(
+    dados: dict[str, Any],
+    nome_arquivo: str,
+) -> tuple[list[ElementoExtraido], list[dict[str, Any]]]:
+    """Desmembra JSON do catalogo Portal MT (/v1/catalog/<slug>/load) em blocos limpos por secao e municipio."""
+    elementos: list[ElementoExtraido] = []
+    tabelas: list[dict[str, Any]] = []
+    slug = str(dados.get("slug") or "")
+    nome = str(dados.get("name") or slug)
+    orgao = (dados.get("department") or {}).get("name") or "SEDUC-MT"
+    descricao = _limpar_html_simples(str(dados.get("description") or ""))
+    resumo_linhas = [
+        f"Servico/Projeto: {nome}",
+        f"Orgao: {orgao}",
+        f"Gratuito: {'Sim' if dados.get('isFree') else 'Nao'} | "
+        f"Online: {'Sim' if dados.get('isOnline') else 'Nao'} | "
+        f"Digital: {'Sim' if dados.get('isDigital') else 'Nao'}",
+        f"Publico: {', '.join(str(t) for t in (dados.get('targets') or [])) or 'Cidadao'}",
+        f"Link oficial: {str(dados.get('link') or '').strip()}",
+        f"Descricao: {descricao}",
+    ]
+    resumo_texto = "\n".join(resumo_linhas)
+    elementos.append(
+        ElementoExtraido(
+            ordem=1,
+            tipo_elemento="portal_mt_resumo",
+            secao_hierarquia="Resumo do Servico/Projeto",
+            conteudo_texto=resumo_texto,
+            dados_tabela_json={
+                "slug": slug,
+                "nome": nome,
+                "orgao": orgao,
+                "gratuito": bool(dados.get("isFree")),
+                "online": bool(dados.get("isOnline")),
+                "link": str(dados.get("link") or "").strip(),
+            },
+            elemento_hash=_hash_elemento(resumo_texto, f"{nome_arquivo}:portal_mt:resumo"),
+            metadados_origem={"arquivo": nome_arquivo, "slug": slug, "bloco": "resumo"},
+        )
+    )
+
+    for idx_info, info in enumerate(dados.get("info") or [], start=1):
+        titulo = str(info.get("title") or f"Informacao {idx_info}").strip()
+        texto = _limpar_html_simples(str(info.get("text") or ""))
+        if not texto:
+            continue
+        conteudo_el = f"{titulo}: {texto}"
+        elementos.append(
+            ElementoExtraido(
+                ordem=len(elementos) + 1,
+                tipo_elemento="portal_mt_info",
+                secao_hierarquia=f"Informacoes / {titulo}"[:250],
+                conteudo_texto=conteudo_el,
+                elemento_hash=_hash_elemento(conteudo_el, f"{nome_arquivo}:info:{idx_info}"),
+                metadados_origem={"arquivo": nome_arquivo, "slug": slug, "bloco": "info", "titulo": titulo},
+            )
+        )
+
+    for idx_step, step in enumerate(dados.get("steps") or [], start=1):
+        step_nome = str(step.get("name") or f"Etapa {idx_step}").strip()
+        canal = str(step.get("channel") or "").strip()
+        texto = _limpar_html_simples(str(step.get("htmlContent") or step.get("description") or ""))
+        if not texto:
+            continue
+        conteudo_el = f"{step_nome} ({canal or 'geral'}): {texto}"
+        elementos.append(
+            ElementoExtraido(
+                ordem=len(elementos) + 1,
+                tipo_elemento="portal_mt_etapa",
+                secao_hierarquia=f"Como Acessar / {step_nome}"[:250],
+                conteudo_texto=conteudo_el,
+                elemento_hash=_hash_elemento(conteudo_el, f"{nome_arquivo}:step:{idx_step}"),
+                metadados_origem={"arquivo": nome_arquivo, "slug": slug, "bloco": "steps", "canal": canal},
+            )
+        )
+
+    secoes_por_cidade: dict[str, list[dict[str, Any]]] = {}
+    for sec in dados.get("departmentSections") or []:
+        if sec.get("active") is False:
+            continue
+        cidade = str(sec.get("city") or "Mato Grosso").strip()
+        secoes_por_cidade.setdefault(cidade, []).append(
+            {
+                "nome": str(sec.get("name") or "").strip(),
+                "endereco": str(sec.get("address") or "").strip(),
+                "bairro": str(sec.get("district") or "").strip(),
+                "municipio": cidade,
+                "horario": str(sec.get("openingTime") or "").strip() or None,
+                "telefone": sec.get("telephone") or sec.get("whatsapp"),
+                "email": sec.get("email"),
+            }
+        )
+
+    unidades_todas: list[dict[str, Any]] = []
+    for cidade in sorted(secoes_por_cidade):
+        lista = secoes_por_cidade[cidade]
+        unidades_todas.extend(lista)
+        for offset in range(0, len(lista), 15):
+            lote = lista[offset : offset + 15]
+            linhas_lote = [
+                f"- {u['nome']} | {u['endereco']} ({u['bairro']}) - {u['municipio']}"
+                + (f" | Horario: {u['horario']}" if u["horario"] else "")
+                for u in lote
+            ]
+            texto_lote = f"Unidades de atendimento em {cidade} ({len(lote)}):\n" + "\n".join(linhas_lote)
+            elementos.append(
+                ElementoExtraido(
+                    ordem=len(elementos) + 1,
+                    tipo_elemento="portal_mt_unidades",
+                    secao_hierarquia=f"Unidades de Atendimento / {cidade}"[:250],
+                    conteudo_texto=texto_lote,
+                    dados_tabela_json=lote,
+                    elemento_hash=_hash_elemento(
+                        texto_lote,
+                        f"{nome_arquivo}:unidades:{cidade}:{offset}",
+                    ),
+                    metadados_origem={
+                        "arquivo": nome_arquivo,
+                        "slug": slug,
+                        "bloco": "departmentSections",
+                        "municipio": cidade,
+                    },
+                )
+            )
+
+    if unidades_todas:
+        tabelas.append({"aba": "unidades_portal_mt", "registros": unidades_todas})
+
+    return elementos, tabelas
+
+
 def _extrair_json(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]]]:
     dados = json.loads(_decodificar_texto(conteudo))
+    if (
+        isinstance(dados, dict)
+        and "slug" in dados
+        and "name" in dados
+        and any(k in dados for k in ("info", "steps", "departmentSections"))
+    ):
+        return _extrair_json_portal_mt(dados, nome_arquivo)
+
     itens = dados if isinstance(dados, list) else [dados]
     elementos: list[ElementoExtraido] = []
     for idx, item in enumerate(itens, start=1):
@@ -486,14 +641,31 @@ def _extrair_html(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
     if _RE_PLACEHOLDER_JS.search(soup.get_text(" ")):
         avisos.append("HTML contem placeholders de data [DD/MM/AAAA] preenchidos dinamicamente por JS.")
 
+    alvo = soup
+    conteiner_principal = (
+        soup.find("main")
+        or soup.find("section", id="content")
+        or soup.find(id="main-content")
+    )
+    if conteiner_principal is not None:
+        texto_principal = " ".join(conteiner_principal.get_text(" ", strip=True).split())
+        if len(texto_principal) >= 80:
+            for tag_ruido in conteiner_principal(["footer"]):
+                tag_ruido.decompose()
+            alvo = conteiner_principal
+
     elementos: list[ElementoExtraido] = []
     tabelas: list[dict[str, Any]] = []
     secao_atual: str | None = None
+    textos_vistos: set[str] = set()
 
-    for tag in soup.find_all(["h1", "h2", "h3", "h4", "p", "li", "article"]):
-        texto = " ".join(tag.get_text(" ", strip=True).split())
-        if not texto or len(texto) < 3:
+    for tag in alvo.find_all(["h1", "h2", "h3", "h4", "p", "li", "article"]):
+        if tag.name == "article" and tag.find(["h1", "h2", "h3", "h4", "p", "li"]):
             continue
+        texto = " ".join(tag.get_text(" ", strip=True).split())
+        if not texto or len(texto) < 3 or texto in textos_vistos:
+            continue
+        textos_vistos.add(texto)
         if tag.name in ("h1", "h2", "h3", "h4"):
             secao_atual = texto[:250]
         elementos.append(
@@ -507,7 +679,28 @@ def _extrair_html(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
             )
         )
 
-    for t_idx, tab in enumerate(soup.find_all("table"), start=1):
+    for bloco_jca in alvo.select(".journal-content-article"):
+        texto_jca = " ".join(bloco_jca.get_text(" ", strip=True).split())
+        if not texto_jca or len(texto_jca) < 30:
+            continue
+        # Evita duplicar se o conteudo integral ja foi coberto por <p>/<li>/<h*>
+        coberto = sum(len(t) for t in textos_vistos if t in texto_jca)
+        if coberto >= int(len(texto_jca) * 0.7):
+            continue
+        if texto_jca not in textos_vistos:
+            textos_vistos.add(texto_jca)
+            elementos.append(
+                ElementoExtraido(
+                    ordem=len(elementos) + 1,
+                    tipo_elemento="html_bloco",
+                    secao_hierarquia=secao_atual,
+                    conteudo_texto=texto_jca,
+                    elemento_hash=_hash_elemento(texto_jca, f"{nome_arquivo}:jca:{len(elementos)+1}"),
+                    metadados_origem={"arquivo": nome_arquivo, "tag": "journal-content-article"},
+                )
+            )
+
+    for t_idx, tab in enumerate(alvo.find_all("table"), start=1):
         linhas_tab = [
             [c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
             for tr in tab.find_all("tr")
