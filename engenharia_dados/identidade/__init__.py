@@ -1,6 +1,12 @@
 """Primitivas determinísticas para identidade e rastreabilidade."""
 
-from .chunking import chunk_documento, gerar_chunks
+from .chunking import (
+    CHUNK_FINGERPRINT_CONTRACT_VERSION,
+    CHUNK_ID_CONTRACT_VERSION,
+    chunk_documento,
+    gerar_chunks,
+    representar_span_para_identidade,
+)
 from .contratos_chunking import (
     ChunkDraft,
     ChunkingConfig,
@@ -33,6 +39,8 @@ from .serializacao_canonica import (
 
 __all__ = [
     "CANONICAL_SERIALIZATION_VERSION",
+    "CHUNK_FINGERPRINT_CONTRACT_VERSION",
+    "CHUNK_ID_CONTRACT_VERSION",
     "ELEMENT_ANCHOR_VERSION",
     "ELEMENT_FINGERPRINT_VERSION",
     "ChunkDraft",
@@ -55,6 +63,7 @@ __all__ = [
     "chunk_documento",
     "gerar_chunks",
     "identificar_elemento",
+    "representar_span_para_identidade",
     "sha256_bytes",
     "sha256_canonical",
 ]

@@ -2,13 +2,20 @@ import re
 
 import pytest
 
-from engenharia_dados.identidade.chunking import chunk_documento
+from engenharia_dados.identidade.chunking import (
+    CHUNK_FINGERPRINT_CONTRACT_VERSION,
+    CHUNK_ID_CONTRACT_VERSION,
+    chunk_documento,
+    representar_span_para_identidade,
+)
 from engenharia_dados.identidade.contratos_chunking import (
     ChunkingConfig,
     ChunkingInput,
+    ChunkSourceSpan,
     ElementoChunkInput,
     PapelSpan,
     UnidadeChunk,
+    UnidadeOffset,
 )
 from engenharia_dados.identidade.elementos import DescritorElemento, identificar_elemento
 
@@ -307,3 +314,65 @@ def test_ids_de_chunks_distintos_sao_distintos_e_deterministicos() -> None:
     assert ids_primeiro == [draft.chunk_id for draft in segundo.drafts]
     assert len(ids_primeiro) == len(set(ids_primeiro))
     assert all(draft.generation_id == primeiro.generation_id for draft in primeiro.drafts)
+
+
+def test_contratos_de_identidade_dos_chunks_sao_versionados() -> None:
+    assert CHUNK_ID_CONTRACT_VERSION == "chunk-id-v2"
+    assert CHUNK_FINGERPRINT_CONTRACT_VERSION == "chunk-fingerprint-v1"
+
+
+def test_representacao_de_span_preserva_proveniencia_e_nulos() -> None:
+    span = ChunkSourceSpan(
+        elemento_id=7,
+        element_anchor="a" * 64,
+        papel=PapelSpan.CONTEUDO,
+        localizacao=(("pagina", 3), ("secao", "A")),
+        offset_normalizado_inicio=2,
+        offset_normalizado_fim=8,
+        unidade_offset=UnidadeOffset.CARACTERES,
+        hash_conteudo_normalizado="b" * 64,
+        parcial=True,
+    )
+    representacao = representar_span_para_identidade(span)
+    assert representacao == {
+        "elemento_id": 7,
+        "element_anchor": "a" * 64,
+        "papel": "conteudo",
+        "localizacao": [["pagina", 3], ["secao", "A"]],
+        "offset_original_inicio": None,
+        "offset_original_fim": None,
+        "offset_normalizado_inicio": 2,
+        "offset_normalizado_fim": 8,
+        "unidade_offset": "caracteres",
+        "hash_segmento_origem": None,
+        "hash_conteudo_normalizado": "b" * 64,
+        "parcial": True,
+        "offsets_mapeados": False,
+    }
+    assert representar_span_para_identidade(span) == representacao
+
+
+def test_representacao_distingue_papel_e_localizacao() -> None:
+    base = ChunkSourceSpan(elemento_id=1, element_anchor="a" * 64, papel=PapelSpan.CONTEUDO)
+    variante = ChunkSourceSpan(
+        elemento_id=1,
+        element_anchor="a" * 64,
+        papel=PapelSpan.CONTEXTO,
+        localizacao=(("secao", "B"),),
+    )
+    assert representar_span_para_identidade(base) != representar_span_para_identidade(variante)
+
+
+def test_chunks_de_hard_split_e_overlap_tem_ids_distintos() -> None:
+    texto = " ".join(f"palavra{i}" for i in range(8))
+    resultado = chunk_documento(
+        _entrada(
+            [_elemento(1, texto)],
+            tamanho_minimo=1,
+            tamanho_alvo=3,
+            tamanho_maximo=3,
+            sobreposicao=1,
+            allow_hard_split=True,
+        )
+    )
+    assert len({draft.chunk_id for draft in resultado.drafts}) == len(resultado.drafts)
