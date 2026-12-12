@@ -30,6 +30,7 @@ from engenharia_dados.banco.modelos_dados import (
     PipelineExecucao,
     RegistroDLQ,
 )
+from engenharia_dados.banco.repositorio_chunking import LeaseError, LeaseRepository
 from engenharia_dados.banco.repositorios_dados import (
     RepositorioAcervoEstruturado,
     RepositorioCatalogo,
@@ -57,6 +58,8 @@ __all__ = [
     "FatoOrcamentoSeduc",
     "FatoSolicitacaoMetrica",
     "FonteAcervo",
+    "LeaseError",
+    "LeaseRepository",
     "PipelineExecucao",
     "RegistroDLQ",
     "RepositorioAcervoEstruturado",

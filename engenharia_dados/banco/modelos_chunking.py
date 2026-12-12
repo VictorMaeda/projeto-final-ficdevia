@@ -40,7 +40,7 @@ _TECHNICAL_ID = BigInteger().with_variant(Integer, "sqlite")
 ESTADOS_GERACAO = frozenset({"pendente", "processando", "concluida", "falha", "cancelada"})
 _TRANSICOES: dict[str, frozenset[str]] = {
     "pendente": frozenset({"processando", "cancelada"}),
-    "processando": frozenset({"concluida", "falha", "cancelada"}),
+    "processando": frozenset({"concluida", "falha", "cancelada", "pendente"}),
     "falha": frozenset({"processando"}),
     "concluida": frozenset(),
     "cancelada": frozenset(),
@@ -68,6 +68,11 @@ def _validar_intervalo(inicio: int | None, fim: int | None, nome: str) -> None:
         _nao_negativo(valor, campo)
     if inicio is not None and fim is not None and fim < inicio:
         raise ValueError(f"{nome}_fim não pode anteceder {nome}_inicio")
+
+
+def _utc_para_comparacao(valor: datetime) -> datetime:
+    """Normaliza timestamps ingênuos do SQLite para comparação segura."""
+    return valor if valor.tzinfo is not None else valor.replace(tzinfo=UTC)
 
 
 class DocumentoGeracaoChunking(Base):
@@ -218,7 +223,8 @@ def _validar_tentativa(mapper: Any, connection: Any, target: DocumentoGeracaoChu
     if (
         target.finalizada_em is not None
         and target.iniciada_em is not None
-        and target.finalizada_em < target.iniciada_em
+        and _utc_para_comparacao(target.finalizada_em)
+        < _utc_para_comparacao(target.iniciada_em)
     ):
         raise ValueError("finalizada_em nao pode anteceder iniciada_em")
     if target.erro is not None and not isinstance(target.erro, dict):
