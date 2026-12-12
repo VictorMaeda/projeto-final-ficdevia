@@ -65,16 +65,25 @@ def _eh_lista(elemento: ElementoChunkInput) -> bool:
 
 def _chave_tabela(elemento: ElementoChunkInput) -> tuple[Any, ...]:
     metadados = _metadados(elemento)
-    return (metadados.get("arquivo"), metadados.get("aba"), metadados.get("tabela_idx"))
+    return (
+        metadados.get("arquivo"),
+        metadados.get("aba"),
+        metadados.get("tabela_idx"),
+        metadados.get("id_estrutural"),
+    )
 
 
 def _chave_artigo(elemento: ElementoChunkInput) -> Any:
-    return _metadados(elemento).get("artigo")
+    metadados = _metadados(elemento)
+    return metadados.get("artigo") if metadados.get("artigo") is not None else metadados.get("id_estrutural")
 
 
 def _chave_lista(elemento: ElementoChunkInput) -> Any:
     metadados = _metadados(elemento)
-    return metadados.get("lista") or metadados.get("lista_id")
+    identificador = metadados.get("lista")
+    if identificador is None:
+        identificador = metadados.get("lista_id")
+    return identificador if identificador is not None else metadados.get("id_estrutural")
 
 
 def _tem_id_estrutural(elemento: ElementoChunkInput, *nomes: str) -> bool:

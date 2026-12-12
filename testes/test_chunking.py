@@ -174,3 +174,34 @@ def test_agrupamento_nao_insere_separador_sem_proveniencia() -> None:
         _elemento(2, "dois"),
     ], tamanho_minimo=1, tamanho_alvo=100, tamanho_maximo=100, sobreposicao=0))
     assert resultado.drafts[0].conteudo_indexavel == "umdois"
+
+
+@pytest.mark.parametrize(
+    "tipo",
+    ["artigo", "item_lista", "linha_tabela"],
+)
+def test_ids_estruturais_diferentes_criam_fronteiras(tipo) -> None:
+    primeiro = _elemento(1, "primeiro", tipo, id_estrutural="estrutura-1")
+    segundo = _elemento(2, "segundo", tipo, id_estrutural="estrutura-2")
+    resultado = chunk_documento(
+        _entrada([primeiro, segundo], tamanho_minimo=1, tamanho_alvo=100, tamanho_maximo=100)
+    )
+    assert len(resultado.drafts) == 2
+    assert [draft.conteudo_indexavel for draft in resultado.drafts] == ["primeiro", "segundo"]
+
+
+@pytest.mark.parametrize(
+    ("tipo", "metadados"),
+    [
+        ("artigo", {"id_estrutural": "estrutura-1"}),
+        ("item_lista", {"id_estrutural": "estrutura-1"}),
+        ("linha_tabela", {"id_estrutural": "estrutura-1"}),
+    ],
+)
+def test_ids_estruturais_iguais_permitam_agrupamento(tipo, metadados) -> None:
+    elementos = [_elemento(1, "primeiro", tipo, **metadados), _elemento(2, "segundo", tipo, **metadados)]
+    resultado = chunk_documento(
+        _entrada(elementos, tamanho_minimo=1, tamanho_alvo=100, tamanho_maximo=100)
+    )
+    assert len(resultado.drafts) == 1
+    assert resultado.drafts[0].conteudo_indexavel == "primeirosegundo"
