@@ -268,3 +268,42 @@ def test_overlap_fica_restrito_a_segmentos_do_mesmo_elemento() -> None:
         - resultado.drafts[1].spans[0].offset_normalizado_inicio
         == 1
     )
+
+
+def test_chunk_independente_mantem_id_quando_outro_elemento_muda() -> None:
+    base = _entrada([_elemento(1, "original", secao="A"), _elemento(2, "estável", secao="B")], tamanho_minimo=1, tamanho_alvo=100, tamanho_maximo=100, sobreposicao=0)
+    alterada = _entrada([_elemento(1, "modificado", secao="A"), _elemento(2, "estável", secao="B")], tamanho_minimo=1, tamanho_alvo=100, tamanho_maximo=100, sobreposicao=0)
+    primeiro = chunk_documento(base)
+    segundo = chunk_documento(alterada)
+    base_b = next(draft for draft in primeiro.drafts if draft.spans[0].elemento_id == 2)
+    alterada_b = next(draft for draft in segundo.drafts if draft.spans[0].elemento_id == 2)
+    assert primeiro.generation_id != segundo.generation_id
+    assert base_b.chunk_id == alterada_b.chunk_id
+    assert base_b.generation_id == primeiro.generation_id
+    assert alterada_b.generation_id == segundo.generation_id
+
+
+def test_mudanca_no_proprio_chunk_altera_id() -> None:
+    primeiro = chunk_documento(_entrada([_elemento(1, "original")], tamanho_minimo=1, tamanho_alvo=100, tamanho_maximo=100, sobreposicao=0))
+    segundo = chunk_documento(_entrada([_elemento(1, "modificado")], tamanho_minimo=1, tamanho_alvo=100, tamanho_maximo=100, sobreposicao=0))
+    assert primeiro.drafts[0].chunk_id != segundo.drafts[0].chunk_id
+    assert primeiro.drafts[0].chunk_fingerprint != segundo.drafts[0].chunk_fingerprint
+
+
+def test_configuracao_e_composicao_participam_da_identidade() -> None:
+    entrada = [_elemento(1, "um")]
+    primeira = chunk_documento(_entrada(entrada, tamanho_minimo=1, tamanho_alvo=2, tamanho_maximo=10, sobreposicao=0))
+    configuracao_diferente = chunk_documento(_entrada(entrada, tamanho_minimo=1, tamanho_alvo=3, tamanho_maximo=10, sobreposicao=0))
+    composicao_diferente = chunk_documento(_entrada([_elemento(1, "um"), _elemento(2, "dois")], tamanho_minimo=1, tamanho_alvo=10, tamanho_maximo=10, sobreposicao=0))
+    assert primeira.drafts[0].chunk_id != configuracao_diferente.drafts[0].chunk_id
+    assert primeira.drafts[0].chunk_id != composicao_diferente.drafts[0].chunk_id
+
+
+def test_ids_de_chunks_distintos_sao_distintos_e_deterministicos() -> None:
+    entrada = _entrada([_elemento(1, "um", secao="A"), _elemento(2, "dois", secao="B")], tamanho_minimo=1, tamanho_alvo=10, tamanho_maximo=10, sobreposicao=0)
+    primeiro = chunk_documento(entrada)
+    segundo = chunk_documento(entrada)
+    ids_primeiro = [draft.chunk_id for draft in primeiro.drafts]
+    assert ids_primeiro == [draft.chunk_id for draft in segundo.drafts]
+    assert len(ids_primeiro) == len(set(ids_primeiro))
+    assert all(draft.generation_id == primeiro.generation_id for draft in primeiro.drafts)

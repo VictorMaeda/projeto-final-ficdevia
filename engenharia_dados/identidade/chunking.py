@@ -231,7 +231,7 @@ def _span(segmento: _Segmento, unidade: UnidadeOffset | None) -> ChunkSourceSpan
 
 
 def _criar_draft(
-    segmentos: list[_Segmento], entrada: ChunkingInput, generation_id: str, ordinal: int
+    segmentos: list[_Segmento], entrada: ChunkingInput, generation_id: str
 ) -> ChunkDraft:
     # Não inserir separadores sintéticos sem proveniência documental.
     conteudo = "".join(segmento.texto for segmento in segmentos)
@@ -258,10 +258,8 @@ def _criar_draft(
     )
     chunk_id = sha256_canonical(
         {
-            "contrato": "chunk-id-v1",
-            "documento_sha256": entrada.documento_sha256,
-            "generation_id": generation_id,
-            "ordinal": ordinal,
+            "contrato": "chunk-id-v2",
+            "versao_documento_id": entrada.versao_documento_id,
             "chunk_fingerprint": chunk_fingerprint,
         }
     )
@@ -315,13 +313,11 @@ def chunk_documento(entrada: ChunkingInput) -> ChunkingResult:
     drafts: list[ChunkDraft] = []
     atual: list[_Segmento] = []
     tamanho_atual = 0
-    ordinal = 0
 
     def fechar_atual() -> None:
-        nonlocal atual, tamanho_atual, ordinal
+        nonlocal atual, tamanho_atual
         if atual:
-            ordinal += 1
-            drafts.append(_criar_draft(atual, entrada, generation_id, ordinal))
+            drafts.append(_criar_draft(atual, entrada, generation_id))
             atual = []
             tamanho_atual = 0
 
