@@ -8,6 +8,12 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .contratos_repositorio_chunking import (
+    EstadoGeracaoChunkingInvalido,
+    GeracaoChunkingNaoEncontrada,
+    PosseChunking,
+    PosseChunkingInvalida,
+)
 from .modelos_chunking import (
     DocumentoGeracaoChunking,
     DocumentoGeracaoChunkingTentativa,
@@ -16,6 +22,13 @@ from .modelos_chunking import (
 
 class LeaseError(RuntimeError):
     """Erro de estado, posse ou autorização de uma operação de lease."""
+
+
+def _utc_para_comparacao(valor: datetime) -> datetime:
+    """Normaliza timestamps retornados por dialetos com ou sem timezone."""
+    if valor.tzinfo is None:
+        return valor.replace(tzinfo=UTC)
+    return valor.astimezone(UTC)
 
 
 class LeaseRepository:
@@ -53,9 +66,53 @@ class LeaseRepository:
             select(DocumentoGeracaoChunking)
             .where(DocumentoGeracaoChunking.id == geracao_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if geracao is None:
             raise LeaseError("geração não encontrada")
+        return geracao
+
+    def validar_posse(self, posse: PosseChunking) -> DocumentoGeracaoChunking:
+        """Valida uma posse sob lock, sem confirmar a transação."""
+        try:
+            geracao = self._geracao_bloqueada(posse.geracao_id)
+        except LeaseError as exc:
+            raise GeracaoChunkingNaoEncontrada(str(exc)) from exc
+
+        agora = self._agora()
+        if geracao.generation_id != posse.generation_id:
+            raise PosseChunkingInvalida("generation_id nao corresponde a geracao")
+        if geracao.estado != "processando":
+            raise EstadoGeracaoChunkingInvalido("geracao nao esta processando")
+        if geracao.worker_id != posse.worker_id:
+            raise PosseChunkingInvalida("worker sem posse atual")
+        if geracao.fencing_token != posse.fencing_token:
+            raise PosseChunkingInvalida("fencing token sem posse atual")
+        if geracao.tentativa_atual != posse.numero_tentativa:
+            raise PosseChunkingInvalida("numero da tentativa sem posse atual")
+        if geracao.lease_expires_at is None or _utc_para_comparacao(
+            geracao.lease_expires_at
+        ) <= _utc_para_comparacao(agora):
+            raise PosseChunkingInvalida("lease expirado")
+
+        tentativa = self.session.scalar(
+            select(DocumentoGeracaoChunkingTentativa)
+            .where(
+                DocumentoGeracaoChunkingTentativa.geracao_id == geracao.id,
+                DocumentoGeracaoChunkingTentativa.numero == posse.numero_tentativa,
+                DocumentoGeracaoChunkingTentativa.fencing_token
+                == posse.fencing_token,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if tentativa is None or tentativa.worker_id != posse.worker_id:
+            raise PosseChunkingInvalida("tentativa sem posse atual")
+        if tentativa.estado != "processando":
+            raise PosseChunkingInvalida("tentativa nao esta processando")
+        if tentativa.lease_expires_at is None or _utc_para_comparacao(
+            tentativa.lease_expires_at
+        ) <= _utc_para_comparacao(agora):
+            raise PosseChunkingInvalida("lease da tentativa expirado")
         return geracao
 
     @staticmethod
@@ -70,7 +127,9 @@ class LeaseRepository:
             raise LeaseError("geração não está processando")
         if geracao.worker_id != worker_id or geracao.fencing_token != fencing_token:
             raise LeaseError("worker ou fencing token sem posse atual")
-        if geracao.lease_expires_at is None or geracao.lease_expires_at <= agora:
+        if geracao.lease_expires_at is None or _utc_para_comparacao(
+            geracao.lease_expires_at
+        ) <= _utc_para_comparacao(agora):
             raise LeaseError("lease expirado")
 
     def adquirir(
@@ -91,7 +150,9 @@ class LeaseRepository:
             if not justificativa_retomada or not justificativa_retomada.strip():
                 raise LeaseError("retomada exige justificativa explícita")
         elif geracao.estado == "processando":
-            if geracao.lease_expires_at is None or geracao.lease_expires_at > agora:
+            if geracao.lease_expires_at is None or _utc_para_comparacao(
+                geracao.lease_expires_at
+            ) > _utc_para_comparacao(agora):
                 raise LeaseError("geração já possui lease válido")
             tentativa_anterior = self._tentativa_atual(geracao)
             tentativa_anterior.estado = "expirada"
@@ -130,10 +191,12 @@ class LeaseRepository:
         self, geracao: DocumentoGeracaoChunking
     ) -> DocumentoGeracaoChunkingTentativa:
         tentativa = self.session.scalar(
-            select(DocumentoGeracaoChunkingTentativa).where(
+            select(DocumentoGeracaoChunkingTentativa)
+            .where(
                 DocumentoGeracaoChunkingTentativa.geracao_id == geracao.id,
                 DocumentoGeracaoChunkingTentativa.fencing_token == geracao.fencing_token,
             )
+            .execution_options(populate_existing=True)
         )
         if tentativa is None:
             raise LeaseError("tentativa atual não encontrada")

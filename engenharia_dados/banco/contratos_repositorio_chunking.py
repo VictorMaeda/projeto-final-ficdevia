@@ -65,12 +65,14 @@ class PosseChunking:
     """
 
     geracao_id: int
+    generation_id: str
     worker_id: str
     fencing_token: int
     numero_tentativa: int
 
     def __post_init__(self) -> None:
         _id_positivo(self.geracao_id, "geracao_id")
+        _exigir_hash(self.generation_id, "generation_id")
         _id_positivo(self.fencing_token, "fencing_token")
         _id_positivo(self.numero_tentativa, "numero_tentativa")
         if not isinstance(self.worker_id, str) or not self.worker_id.strip():

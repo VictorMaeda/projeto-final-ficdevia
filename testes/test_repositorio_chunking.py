@@ -3,10 +3,16 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from backend.banco.conexao import Base
 from engenharia_dados.banco.conexao_dados import criar_engine_dados, criar_fabrica_sessao_dados
+from engenharia_dados.banco.contratos_repositorio_chunking import (
+    EstadoGeracaoChunkingInvalido,
+    GeracaoChunkingNaoEncontrada,
+    PosseChunking,
+    PosseChunkingInvalida,
+)
 from engenharia_dados.banco.modelos_chunking import (
     DocumentoGeracaoChunking,
     DocumentoGeracaoChunkingTentativa,
@@ -86,6 +92,134 @@ def test_aquisicao_incrementa_tentativa_token_e_registra_posse(ambiente):
     assert geracao.lease_expires_at == clock.valor + timedelta(minutes=5)
     assert tentativa.estado == "processando"
     assert tentativa.numero == 1
+
+
+def test_validar_posse_atualiza_identity_map_e_retorna_geracao(ambiente):
+    session, geracao_id, clock = ambiente
+    repo = LeaseRepository(session, clock=clock, lease_duration=timedelta(minutes=5))
+    repo.adquirir(geracao_id, worker_id="worker-a")
+    session.commit()
+    posse = PosseChunking(
+        geracao_id=geracao_id,
+        generation_id=HASH_C,
+        worker_id="worker-a",
+        fencing_token=1,
+        numero_tentativa=1,
+    )
+
+    geracao = repo.validar_posse(posse)
+
+    assert geracao.id == geracao_id
+    assert geracao.worker_id == "worker-a"
+    tentativa = repo._tentativa_atual(geracao)
+    assert tentativa.numero == 1
+    assert tentativa.worker_id == "worker-a"
+
+
+def test_validar_posse_recarrega_geracao_e_tentativa_previamente_carregadas(ambiente):
+    session, geracao_id, clock = ambiente
+    repo = LeaseRepository(session, clock=clock, lease_duration=timedelta(minutes=5))
+    repo.adquirir(geracao_id, worker_id="worker-a")
+    session.commit()
+    geracao_carregada = session.get(DocumentoGeracaoChunking, geracao_id)
+    tentativa_carregada = session.scalar(select(DocumentoGeracaoChunkingTentativa))
+    assert geracao_carregada is not None
+    assert tentativa_carregada is not None
+
+    session.execute(
+        update(DocumentoGeracaoChunking)
+        .where(DocumentoGeracaoChunking.id == geracao_id)
+        .values(worker_id="worker-b"),
+        execution_options={"synchronize_session": False},
+    )
+    session.execute(
+        update(DocumentoGeracaoChunkingTentativa)
+        .where(DocumentoGeracaoChunkingTentativa.geracao_id == geracao_id)
+        .values(worker_id="worker-b"),
+        execution_options={"synchronize_session": False},
+    )
+    session.commit()
+
+    posse = PosseChunking(
+        geracao_id=geracao_id,
+        generation_id=HASH_C,
+        worker_id="worker-b",
+        fencing_token=1,
+        numero_tentativa=1,
+    )
+    assert repo.validar_posse(posse) is geracao_carregada
+    assert geracao_carregada.worker_id == "worker-b"
+    assert tentativa_carregada.worker_id == "worker-b"
+
+
+@pytest.mark.parametrize(
+    ("alteracao", "esperado"),
+    [
+        ({"worker_id": "worker-b"}, PosseChunkingInvalida),
+        ({"fencing_token": 99}, PosseChunkingInvalida),
+        ({"numero_tentativa": 99}, PosseChunkingInvalida),
+        ({"generation_id": HASH_A}, PosseChunkingInvalida),
+    ],
+)
+def test_validar_posse_rejeita_identidade_operacional_incorreta(
+    ambiente, alteracao, esperado
+):
+    session, geracao_id, clock = ambiente
+    repo = LeaseRepository(session, clock=clock)
+    repo.adquirir(geracao_id, worker_id="worker-a")
+    session.commit()
+    valores = {
+        "geracao_id": geracao_id,
+        "generation_id": HASH_C,
+        "worker_id": "worker-a",
+        "fencing_token": 1,
+        "numero_tentativa": 1,
+    }
+    valores.update(alteracao)
+
+    with pytest.raises(esperado):
+        repo.validar_posse(PosseChunking(**valores))
+
+
+def test_validar_posse_rejeita_geracao_inexistente(ambiente):
+    session, _, clock = ambiente
+    repo = LeaseRepository(session, clock=clock)
+    posse = PosseChunking(
+        geracao_id=999,
+        generation_id=HASH_C,
+        worker_id="worker-a",
+        fencing_token=1,
+        numero_tentativa=1,
+    )
+
+    with pytest.raises(GeracaoChunkingNaoEncontrada):
+        repo.validar_posse(posse)
+
+
+def test_validar_posse_rejeita_estado_e_lease_expirado(ambiente):
+    session, geracao_id, clock = ambiente
+    repo = LeaseRepository(session, clock=clock, lease_duration=timedelta(minutes=1))
+    repo.adquirir(geracao_id, worker_id="worker-a")
+    session.commit()
+    posse = PosseChunking(
+        geracao_id=geracao_id,
+        generation_id=HASH_C,
+        worker_id="worker-a",
+        fencing_token=1,
+        numero_tentativa=1,
+    )
+    clock.avancar(minutes=1)
+
+    with pytest.raises(PosseChunkingInvalida, match="expirado"):
+        repo.validar_posse(posse)
+
+    session.rollback()
+    geracao = session.get(DocumentoGeracaoChunking, geracao_id)
+    assert geracao is not None
+    geracao.estado = "pendente"
+    session.commit()
+    with pytest.raises(EstadoGeracaoChunkingInvalido):
+        repo.validar_posse(posse)
 
 
 def test_renovacao_mantem_token_e_atualiza_heartbeat(ambiente):
