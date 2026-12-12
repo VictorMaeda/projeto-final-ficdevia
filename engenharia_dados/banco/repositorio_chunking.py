@@ -62,12 +62,13 @@ class LeaseRepository:
         return datetime.now(UTC)
 
     def _geracao_bloqueada(self, geracao_id: int) -> DocumentoGeracaoChunking:
-        geracao = self.session.scalar(
-            select(DocumentoGeracaoChunking)
-            .where(DocumentoGeracaoChunking.id == geracao_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
+        with self.session.no_autoflush:
+            geracao = self.session.scalar(
+                select(DocumentoGeracaoChunking)
+                .where(DocumentoGeracaoChunking.id == geracao_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         if geracao is None:
             raise LeaseError("geração não encontrada")
         return geracao
@@ -79,7 +80,6 @@ class LeaseRepository:
         except LeaseError as exc:
             raise GeracaoChunkingNaoEncontrada(str(exc)) from exc
 
-        agora = self._agora()
         if geracao.generation_id != posse.generation_id:
             raise PosseChunkingInvalida("generation_id nao corresponde a geracao")
         if geracao.estado != "processando":
@@ -90,25 +90,19 @@ class LeaseRepository:
             raise PosseChunkingInvalida("fencing token sem posse atual")
         if geracao.tentativa_atual != posse.numero_tentativa:
             raise PosseChunkingInvalida("numero da tentativa sem posse atual")
+        tentativa = self._tentativa_atual(geracao)
+        agora = self._agora()
         if geracao.lease_expires_at is None or _utc_para_comparacao(
             geracao.lease_expires_at
         ) <= _utc_para_comparacao(agora):
             raise PosseChunkingInvalida("lease expirado")
 
-        tentativa = self.session.scalar(
-            select(DocumentoGeracaoChunkingTentativa)
-            .where(
-                DocumentoGeracaoChunkingTentativa.geracao_id == geracao.id,
-                DocumentoGeracaoChunkingTentativa.numero == posse.numero_tentativa,
-                DocumentoGeracaoChunkingTentativa.fencing_token
-                == posse.fencing_token,
-            )
-            .execution_options(populate_existing=True)
-        )
-        if tentativa is None or tentativa.worker_id != posse.worker_id:
+        if tentativa.worker_id != posse.worker_id:
             raise PosseChunkingInvalida("tentativa sem posse atual")
         if tentativa.estado != "processando":
             raise PosseChunkingInvalida("tentativa nao esta processando")
+        if tentativa.numero != posse.numero_tentativa:
+            raise PosseChunkingInvalida("numero da tentativa sem posse atual")
         if tentativa.lease_expires_at is None or _utc_para_comparacao(
             tentativa.lease_expires_at
         ) <= _utc_para_comparacao(agora):
@@ -190,14 +184,17 @@ class LeaseRepository:
     def _tentativa_atual(
         self, geracao: DocumentoGeracaoChunking
     ) -> DocumentoGeracaoChunkingTentativa:
-        tentativa = self.session.scalar(
-            select(DocumentoGeracaoChunkingTentativa)
-            .where(
-                DocumentoGeracaoChunkingTentativa.geracao_id == geracao.id,
-                DocumentoGeracaoChunkingTentativa.fencing_token == geracao.fencing_token,
+        with self.session.no_autoflush:
+            tentativa = self.session.scalar(
+                select(DocumentoGeracaoChunkingTentativa)
+                .where(
+                    DocumentoGeracaoChunkingTentativa.geracao_id == geracao.id,
+                    DocumentoGeracaoChunkingTentativa.fencing_token
+                    == geracao.fencing_token,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-            .execution_options(populate_existing=True)
-        )
         if tentativa is None:
             raise LeaseError("tentativa atual não encontrada")
         return tentativa

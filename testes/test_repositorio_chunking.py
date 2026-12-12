@@ -152,6 +152,30 @@ def test_validar_posse_recarrega_geracao_e_tentativa_previamente_carregadas(ambi
     assert tentativa_carregada.worker_id == "worker-b"
 
 
+def test_validar_posse_nao_faz_autoflush_de_alteracoes_locais(ambiente):
+    session, geracao_id, clock = ambiente
+    repo = LeaseRepository(session, clock=clock, lease_duration=timedelta(minutes=5))
+    repo.adquirir(geracao_id, worker_id="worker-a")
+    session.commit()
+    geracao = session.get(DocumentoGeracaoChunking, geracao_id)
+    tentativa = session.scalar(select(DocumentoGeracaoChunkingTentativa))
+    assert geracao is not None
+    assert tentativa is not None
+    geracao.worker_id = "worker-stale"
+    tentativa.worker_id = "worker-stale"
+
+    posse = PosseChunking(
+        geracao_id=geracao_id,
+        generation_id=HASH_C,
+        worker_id="worker-a",
+        fencing_token=1,
+        numero_tentativa=1,
+    )
+    assert repo.validar_posse(posse) is geracao
+    assert geracao.worker_id == "worker-a"
+    assert tentativa.worker_id == "worker-a"
+
+
 @pytest.mark.parametrize(
     ("alteracao", "esperado"),
     [
