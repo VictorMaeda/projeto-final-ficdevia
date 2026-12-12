@@ -19,6 +19,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     String,
     Text,
@@ -86,6 +87,9 @@ class DocumentoGeracaoChunking(Base):
         CheckConstraint("quantidade_elementos >= 0", name="ck_geracao_elementos_nao_negativos"),
         CheckConstraint("quantidade_chunks >= 0", name="ck_geracao_chunks_nao_negativos"),
         CheckConstraint("quantidade_spans >= 0", name="ck_geracao_spans_nao_negativos"),
+        CheckConstraint("tentativa_atual >= 0", name="ck_geracao_tentativa_atual_nao_negativa"),
+        CheckConstraint("fencing_token >= 0", name="ck_geracao_fencing_token_nao_negativo"),
+        Index("ix_geracao_estado_lease", "estado", "lease_expires_at"),
         {"schema": "acervo_estruturado"},
     )
 
@@ -104,6 +108,13 @@ class DocumentoGeracaoChunking(Base):
     versao_serializacao: Mapped[str] = mapped_column(String(80), nullable=False)
     contrato_identidade: Mapped[str] = mapped_column(String(80), nullable=False)
     estado: Mapped[str] = mapped_column(String(20), nullable=False, default="pendente", index=True)
+    tentativa_atual: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    worker_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    fencing_token: Mapped[int] = mapped_column(_TECHNICAL_ID, nullable=False, default=0)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_agora_utc, onupdate=_agora_utc
+    )
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_agora_utc)
     iniciado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     concluido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -126,6 +137,98 @@ class DocumentoGeracaoChunking(Base):
         cascade="all, delete-orphan",
         foreign_keys=lambda: [DocumentoChunk.geracao_id],
     )
+    tentativas: Mapped[list[DocumentoGeracaoChunkingTentativa]] = relationship(
+        back_populates="geracao",
+        cascade="all, delete-orphan",
+        order_by="DocumentoGeracaoChunkingTentativa.numero",
+    )
+
+
+ESTADOS_TENTATIVA = frozenset(
+    {"reservada", "processando", "concluida", "falha", "cancelada", "expirada", "liberada", "perdeu_posse"}
+)
+
+
+class DocumentoGeracaoChunkingTentativa(Base):
+    """Registro histórico de uma execução concreta de uma geração.
+
+    ``lease_expires_at`` nesta entidade é apenas uma fotografia histórica. A
+    posse operacional vigente permanece exclusivamente na geração.
+    """
+
+    __tablename__ = "documentos_geracoes_chunking_tentativas"
+    __table_args__ = (
+        UniqueConstraint("geracao_id", "numero", name="uq_tentativa_geracao_numero"),
+        UniqueConstraint("geracao_id", "fencing_token", name="uq_tentativa_geracao_fencing"),
+        CheckConstraint("numero > 0", name="ck_tentativa_numero_positivo"),
+        CheckConstraint("fencing_token > 0", name="ck_tentativa_fencing_positivo"),
+        CheckConstraint(
+            "finalizada_em IS NULL OR finalizada_em >= iniciada_em",
+            name="ck_tentativa_finalizacao_apos_inicio",
+        ),
+        CheckConstraint(
+            "estado IN ('reservada', 'processando', 'concluida', 'falha', 'cancelada', 'expirada', 'liberada', 'perdeu_posse')",
+            name="ck_tentativa_estado",
+        ),
+        Index("ix_tentativa_geracao_estado", "geracao_id", "estado"),
+        Index("ix_tentativa_estado_lease", "estado", "lease_expires_at"),
+        {"schema": "acervo_estruturado"},
+    )
+
+    id: Mapped[int] = mapped_column(_TECHNICAL_ID, primary_key=True, autoincrement=True)
+    geracao_id: Mapped[int] = mapped_column(
+        _TECHNICAL_ID,
+        ForeignKey("acervo_estruturado.documentos_geracoes_chunking.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    numero: Mapped[int] = mapped_column(Integer, nullable=False)
+    worker_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    fencing_token: Mapped[int] = mapped_column(_TECHNICAL_ID, nullable=False)
+    estado: Mapped[str] = mapped_column(String(20), nullable=False, default="reservada")
+    iniciada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_agora_utc)
+    heartbeat_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_agora_utc)
+    finalizada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tipo_falha: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    erro: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    metadados_diagnostico: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+
+    def __init__(self, **kwargs: Any) -> None:
+        self._campos_fornecidos = frozenset(kwargs)
+        super().__init__(**kwargs)
+
+    geracao: Mapped[DocumentoGeracaoChunking] = relationship(back_populates="tentativas")
+
+
+def _validar_tentativa(mapper: Any, connection: Any, target: DocumentoGeracaoChunkingTentativa) -> None:
+    del mapper, connection
+    fornecidos = getattr(target, "_campos_fornecidos", frozenset())
+    if target.estado is None and "estado" not in fornecidos:
+        target.estado = "reservada"
+    if target.iniciada_em is None and "iniciada_em" not in fornecidos:
+        target.iniciada_em = _agora_utc()
+    if target.heartbeat_em is None and "heartbeat_em" not in fornecidos:
+        target.heartbeat_em = target.iniciada_em
+    if isinstance(target.numero, bool) or not isinstance(target.numero, int) or target.numero <= 0:
+        raise ValueError("numero da tentativa deve ser inteiro positivo")
+    if isinstance(target.fencing_token, bool) or not isinstance(target.fencing_token, int) or target.fencing_token <= 0:
+        raise ValueError("fencing_token deve ser inteiro positivo")
+    if target.estado not in ESTADOS_TENTATIVA:
+        raise ValueError("estado de tentativa invalido")
+    if (
+        target.finalizada_em is not None
+        and target.iniciada_em is not None
+        and target.finalizada_em < target.iniciada_em
+    ):
+        raise ValueError("finalizada_em nao pode anteceder iniciada_em")
+    if target.erro is not None and not isinstance(target.erro, dict):
+        raise TypeError("erro deve ser um objeto JSON (dict) ou None")
+    if target.metadados_diagnostico is not None and not isinstance(target.metadados_diagnostico, dict):
+        raise TypeError("metadados_diagnostico deve ser um objeto JSON (dict) ou None")
+
+
+event.listen(DocumentoGeracaoChunkingTentativa, "before_insert", _validar_tentativa)
+event.listen(DocumentoGeracaoChunkingTentativa, "before_update", _validar_tentativa)
 
 
 def _validar_geracao(
@@ -148,7 +251,13 @@ def _validar_geracao(
     _hash_valido(target.generation_id, "generation_id")
     _hash_valido(target.config_hash, "config_hash")
     _hash_valido(target.input_hash, "input_hash")
-    for nome in ("quantidade_elementos", "quantidade_chunks", "quantidade_spans"):
+    for nome in (
+        "quantidade_elementos",
+        "quantidade_chunks",
+        "quantidade_spans",
+        "tentativa_atual",
+        "fencing_token",
+    ):
         _nao_negativo(getattr(target, nome), nome)
     if target.estado not in ESTADOS_GERACAO:
         raise ValueError("estado de geração inválido")

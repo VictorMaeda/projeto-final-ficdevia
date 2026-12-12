@@ -12,6 +12,7 @@ from engenharia_dados.banco.modelos_chunking import (
     DocumentoChunk,
     DocumentoChunkSpan,
     DocumentoGeracaoChunking,
+    DocumentoGeracaoChunkingTentativa,
 )
 from engenharia_dados.banco.modelos_dados import DocumentoElemento, DocumentoVersao, FonteAcervo
 
@@ -562,6 +563,131 @@ def test_cancelamento_exige_motivo_e_nulls_sao_preservados(sessao):
     session.commit()
     assert geracao.cancelado_em is not None
     assert geracao.avisos == []
+
+
+def test_campos_operacionais_da_geracao_têm_defaults_e_nulabilidade(sessao):
+    session, versao, _ = sessao
+    geracao = _geracao(versao.id)
+    session.add(geracao)
+    session.commit()
+    assert geracao.tentativa_atual == 0
+    assert geracao.fencing_token == 0
+    assert geracao.worker_id is None
+    assert geracao.lease_expires_at is None
+    assert geracao.atualizado_em is not None
+
+
+def test_tentativa_persiste_e_se_relaciona_com_a_geracao(sessao):
+    session, versao, _ = sessao
+    geracao = _geracao(versao.id)
+    tentativa = DocumentoGeracaoChunkingTentativa(
+        numero=1,
+        worker_id="worker-1",
+        fencing_token=1,
+        erro={"codigo": "temporario"},
+        metadados_diagnostico={"origem": "teste"},
+    )
+    geracao.tentativas.append(tentativa)
+    session.add(geracao)
+    session.commit()
+    carregada = session.get(DocumentoGeracaoChunkingTentativa, tentativa.id)
+    assert carregada is not None
+    assert carregada.geracao_id == geracao.id
+    assert carregada.estado == "reservada"
+    assert carregada.heartbeat_em == carregada.iniciada_em
+    assert carregada.erro == {"codigo": "temporario"}
+
+
+@pytest.mark.parametrize("campo, valor", [("numero", 0), ("numero", -1), ("fencing_token", 0), ("fencing_token", -1)])
+def test_tentativa_rejeita_numero_e_token_invalidos(sessao, campo, valor):
+    session, versao, _ = sessao
+    geracao = _geracao(versao.id)
+    tentativa = DocumentoGeracaoChunkingTentativa(
+        numero=1,
+        worker_id="worker-1",
+        fencing_token=1,
+    )
+    setattr(tentativa, campo, valor)
+    geracao.tentativas.append(tentativa)
+    session.add(geracao)
+    with pytest.raises(ValueError):
+        session.flush()
+
+
+def test_tentativa_rejeita_finalizacao_antes_do_inicio(sessao):
+    session, versao, _ = sessao
+    geracao = _geracao(versao.id)
+    inicio = datetime.now(UTC)
+    tentativa = DocumentoGeracaoChunkingTentativa(
+        numero=1,
+        worker_id="worker-1",
+        fencing_token=1,
+        iniciada_em=inicio,
+        heartbeat_em=inicio,
+        finalizada_em=inicio.replace(year=inicio.year - 1),
+    )
+    geracao.tentativas.append(tentativa)
+    session.add(geracao)
+    with pytest.raises(ValueError, match="finalizada_em"):
+        session.flush()
+
+
+def test_tentativa_exige_numero_e_token_unicos_por_geracao(sessao):
+    session, versao, _ = sessao
+    geracao = _geracao(versao.id)
+    geracao.tentativas.extend(
+        [
+            DocumentoGeracaoChunkingTentativa(numero=1, worker_id="w1", fencing_token=1),
+            DocumentoGeracaoChunkingTentativa(numero=1, worker_id="w2", fencing_token=2),
+        ]
+    )
+    session.add(geracao)
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_tentativa_exige_fencing_token_unico_por_geracao(sessao):
+    session, versao, _ = sessao
+    geracao = _geracao(versao.id)
+    geracao.tentativas.extend(
+        [
+            DocumentoGeracaoChunkingTentativa(numero=1, worker_id="w1", fencing_token=1),
+            DocumentoGeracaoChunkingTentativa(numero=2, worker_id="w2", fencing_token=1),
+        ]
+    )
+    session.add(geracao)
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_tentativa_rejeita_geracao_inexistente(sessao):
+    session, _versao, _ = sessao
+    session.add(
+        DocumentoGeracaoChunkingTentativa(
+            geracao_id=999,
+            numero=1,
+            worker_id="worker-1",
+            fencing_token=1,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_tentativa_rejeita_worker_ou_estado_invalidos(sessao):
+    session, versao, _ = sessao
+    geracao = _geracao(versao.id)
+    geracao.tentativas.append(
+        DocumentoGeracaoChunkingTentativa(
+            numero=1,
+            worker_id="worker-1",
+            fencing_token=1,
+            estado="inexistente",
+        )
+    )
+    session.add(geracao)
+    with pytest.raises(ValueError, match="estado de tentativa"):
+        session.flush()
 
 
 @pytest.mark.parametrize("campo", ["motivo_cancelamento", "cancelado_em"])

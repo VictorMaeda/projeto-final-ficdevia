@@ -10,6 +10,7 @@ from engenharia_dados.banco.modelos_chunking import (
     DocumentoChunk,
     DocumentoChunkSpan,
     DocumentoGeracaoChunking,
+    DocumentoGeracaoChunkingTentativa,
 )
 from engenharia_dados.banco.modelos_dados import (
     DimDre,
@@ -45,6 +46,7 @@ __all__ = [
     "DocumentoChunkSpan",
     "DocumentoElemento",
     "DocumentoGeracaoChunking",
+    "DocumentoGeracaoChunkingTentativa",
     "DocumentoVersao",
     "FatoAgendaSecretario",
     "FatoCensoEscolarMt",
