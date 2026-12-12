@@ -1,5 +1,16 @@
 """Primitivas determinísticas para identidade e rastreabilidade."""
 
+from .elementos import (
+    ELEMENT_ANCHOR_VERSION,
+    ELEMENT_FINGERPRINT_VERSION,
+    DescritorElemento,
+    IdentidadeElemento,
+    NivelConfianca,
+    calcular_element_anchor,
+    calcular_element_content_hash,
+    calcular_element_fingerprint,
+    identificar_elemento,
+)
 from .serializacao_canonica import (
     CANONICAL_SERIALIZATION_VERSION,
     canonical_json_bytes,
@@ -9,7 +20,16 @@ from .serializacao_canonica import (
 
 __all__ = [
     "CANONICAL_SERIALIZATION_VERSION",
+    "ELEMENT_ANCHOR_VERSION",
+    "ELEMENT_FINGERPRINT_VERSION",
+    "DescritorElemento",
+    "IdentidadeElemento",
+    "NivelConfianca",
+    "calcular_element_anchor",
+    "calcular_element_content_hash",
+    "calcular_element_fingerprint",
     "canonical_json_bytes",
+    "identificar_elemento",
     "sha256_bytes",
     "sha256_canonical",
 ]
