@@ -5,8 +5,12 @@ import pytest
 from engenharia_dados.identidade.chunking import (
     CHUNK_FINGERPRINT_CONTRACT_VERSION,
     CHUNK_ID_CONTRACT_VERSION,
+    LEGACY_CHUNK_FINGERPRINT_CONTRACT_VERSION,
+    LEGACY_CHUNK_ID_CONTRACT_VERSION,
     chunk_documento,
+    representar_span_para_fingerprint,
     representar_span_para_identidade,
+    representar_span_para_proveniencia,
 )
 from engenharia_dados.identidade.contratos_chunking import (
     ChunkingConfig,
@@ -317,8 +321,10 @@ def test_ids_de_chunks_distintos_sao_distintos_e_deterministicos() -> None:
 
 
 def test_contratos_de_identidade_dos_chunks_sao_versionados() -> None:
-    assert CHUNK_ID_CONTRACT_VERSION == "chunk-id-v2"
-    assert CHUNK_FINGERPRINT_CONTRACT_VERSION == "chunk-fingerprint-v1"
+    assert CHUNK_ID_CONTRACT_VERSION == "chunk-id-v3"
+    assert CHUNK_FINGERPRINT_CONTRACT_VERSION == "chunk-fingerprint-v2"
+    assert LEGACY_CHUNK_ID_CONTRACT_VERSION == "chunk-id-v2"
+    assert LEGACY_CHUNK_FINGERPRINT_CONTRACT_VERSION == "chunk-fingerprint-v1"
 
 
 def test_representacao_de_span_preserva_proveniencia_e_nulos() -> None:
@@ -334,6 +340,7 @@ def test_representacao_de_span_preserva_proveniencia_e_nulos() -> None:
         parcial=True,
     )
     representacao = representar_span_para_identidade(span)
+    assert representar_span_para_proveniencia(span) == representacao
     assert representacao == {
         "elemento_id": 7,
         "element_anchor": "a" * 64,
@@ -350,6 +357,74 @@ def test_representacao_de_span_preserva_proveniencia_e_nulos() -> None:
         "offsets_mapeados": False,
     }
     assert representar_span_para_identidade(span) == representacao
+
+
+def test_fingerprint_logico_exclui_persistencia_e_proveniencia_auxiliar() -> None:
+    base = ChunkSourceSpan(
+        elemento_id=1,
+        element_anchor="a" * 64,
+        papel=PapelSpan.CONTEUDO,
+        localizacao=(("pagina", 1),),
+        offset_normalizado_inicio=0,
+        offset_normalizado_fim=4,
+        unidade_offset=UnidadeOffset.CARACTERES,
+        hash_conteudo_normalizado="b" * 64,
+    )
+    variante = ChunkSourceSpan(
+        elemento_id=99,
+        element_anchor="a" * 64,
+        papel=PapelSpan.CONTEUDO,
+        localizacao=(("pagina", 9),),
+        offset_original_inicio=10,
+        offset_original_fim=14,
+        offset_normalizado_inicio=0,
+        offset_normalizado_fim=4,
+        unidade_offset=UnidadeOffset.CARACTERES,
+        hash_segmento_origem="c" * 64,
+        hash_conteudo_normalizado="b" * 64,
+        offsets_mapeados=True,
+    )
+    assert representar_span_para_fingerprint(base) == representar_span_para_fingerprint(variante)
+    assert representar_span_para_proveniencia(base) != representar_span_para_proveniencia(variante)
+
+
+def test_mudanca_de_elemento_id_nao_altera_id_logico_do_chunk() -> None:
+    descritor = DescritorElemento(tipo_elemento="paragrafo", secao_hierarquia="A", pagina=1)
+    texto = "conteúdo estável"
+    primeiro = chunk_documento(
+        _entrada([ElementoChunkInput(1, identificar_elemento(descritor, texto), texto, descritor)])
+    )
+    segundo = chunk_documento(
+        _entrada([ElementoChunkInput(99, identificar_elemento(descritor, texto), texto, descritor)])
+    )
+    assert primeiro.drafts[0].chunk_fingerprint == segundo.drafts[0].chunk_fingerprint
+    assert primeiro.drafts[0].chunk_id == segundo.drafts[0].chunk_id
+
+
+def test_offsets_originais_e_mapeamento_nao_definem_fingerprint_logico() -> None:
+    span = ChunkSourceSpan(
+        elemento_id=1,
+        element_anchor="a" * 64,
+        papel=PapelSpan.CONTEUDO,
+        offset_normalizado_inicio=0,
+        offset_normalizado_fim=3,
+        unidade_offset=UnidadeOffset.CARACTERES,
+        hash_conteudo_normalizado="b" * 64,
+    )
+    com_origem = ChunkSourceSpan(
+        elemento_id=1,
+        element_anchor="a" * 64,
+        papel=PapelSpan.CONTEUDO,
+        offset_original_inicio=4,
+        offset_original_fim=7,
+        offset_normalizado_inicio=0,
+        offset_normalizado_fim=3,
+        unidade_offset=UnidadeOffset.CARACTERES,
+        hash_segmento_origem="c" * 64,
+        hash_conteudo_normalizado="b" * 64,
+        offsets_mapeados=True,
+    )
+    assert representar_span_para_fingerprint(span) == representar_span_para_fingerprint(com_origem)
 
 
 def test_representacao_distingue_papel_e_localizacao() -> None:

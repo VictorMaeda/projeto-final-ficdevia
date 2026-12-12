@@ -3,9 +3,13 @@
 from .chunking import (
     CHUNK_FINGERPRINT_CONTRACT_VERSION,
     CHUNK_ID_CONTRACT_VERSION,
+    LEGACY_CHUNK_FINGERPRINT_CONTRACT_VERSION,
+    LEGACY_CHUNK_ID_CONTRACT_VERSION,
     chunk_documento,
     gerar_chunks,
+    representar_span_para_fingerprint,
     representar_span_para_identidade,
+    representar_span_para_proveniencia,
 )
 from .contratos_chunking import (
     ChunkDraft,
@@ -43,6 +47,8 @@ __all__ = [
     "CHUNK_ID_CONTRACT_VERSION",
     "ELEMENT_ANCHOR_VERSION",
     "ELEMENT_FINGERPRINT_VERSION",
+    "LEGACY_CHUNK_FINGERPRINT_CONTRACT_VERSION",
+    "LEGACY_CHUNK_ID_CONTRACT_VERSION",
     "ChunkDraft",
     "ChunkSourceSpan",
     "ChunkingConfig",
@@ -63,7 +69,9 @@ __all__ = [
     "chunk_documento",
     "gerar_chunks",
     "identificar_elemento",
+    "representar_span_para_fingerprint",
     "representar_span_para_identidade",
+    "representar_span_para_proveniencia",
     "sha256_bytes",
     "sha256_canonical",
 ]

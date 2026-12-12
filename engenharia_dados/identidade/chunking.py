@@ -20,11 +20,17 @@ from .contratos_chunking import (
 from .elementos import DescritorElemento, calcular_element_content_hash
 from .serializacao_canonica import sha256_canonical
 
-CHUNK_FINGERPRINT_CONTRACT_VERSION = "chunk-fingerprint-v1"
-"""Versão da representação canônica usada no fingerprint individual."""
+LEGACY_CHUNK_FINGERPRINT_CONTRACT_VERSION = "chunk-fingerprint-v1"
+"""Versão anterior, preservada para leitura de resultados já gerados."""
 
-CHUNK_ID_CONTRACT_VERSION = "chunk-id-v2"
-"""Versão da identidade individual: versão documental e fingerprint do chunk.
+CHUNK_FINGERPRINT_CONTRACT_VERSION = "chunk-fingerprint-v2"
+"""Versão do fingerprint lógico, sem referências de persistência redundantes."""
+
+LEGACY_CHUNK_ID_CONTRACT_VERSION = "chunk-id-v2"
+"""Versão anterior da identidade vinculada à versão documental."""
+
+CHUNK_ID_CONTRACT_VERSION = "chunk-id-v3"
+"""Versão da identidade: versão documental e fingerprint lógico do chunk.
 
 ``generation_id``, hash global do documento e ordinal global não participam
 desta identidade. A geração continua registrada no draft para rastreabilidade.
@@ -40,7 +46,27 @@ class _Segmento:
     parcial: bool = False
 
 
-def representar_span_para_identidade(span: ChunkSourceSpan) -> dict[str, Any]:
+def representar_span_para_fingerprint(span: ChunkSourceSpan) -> dict[str, Any]:
+    """Retorna apenas os campos lógicos que definem a composição do span.
+
+    IDs internos, localização redundante e metadados de qualidade da origem
+    ficam fora desta representação. ``parcial`` participa porque descreve a
+    composição efetiva produzida pelos limites do chunk.
+    """
+    if not isinstance(span, ChunkSourceSpan):
+        raise TypeError("span deve ser uma instância de ChunkSourceSpan")
+    return {
+        "element_anchor": span.element_anchor,
+        "papel": span.papel.value,
+        "offset_normalizado_inicio": span.offset_normalizado_inicio,
+        "offset_normalizado_fim": span.offset_normalizado_fim,
+        "unidade_offset": None if span.unidade_offset is None else span.unidade_offset.value,
+        "hash_conteudo_normalizado": span.hash_conteudo_normalizado,
+        "parcial": span.parcial,
+    }
+
+
+def representar_span_para_proveniencia(span: ChunkSourceSpan) -> dict[str, Any]:
     """Retorna a representação canônica completa da proveniência de um span.
 
     Todos os campos do contrato são representados, inclusive ``None``. Os
@@ -65,6 +91,15 @@ def representar_span_para_identidade(span: ChunkSourceSpan) -> dict[str, Any]:
         "parcial": span.parcial,
         "offsets_mapeados": span.offsets_mapeados,
     }
+
+
+def representar_span_para_identidade(span: ChunkSourceSpan) -> dict[str, Any]:
+    """Compatibilidade: representa a proveniência completa do span.
+
+    Novos cálculos de identidade lógica devem usar
+    :func:`representar_span_para_fingerprint`.
+    """
+    return representar_span_para_proveniencia(span)
 
 
 def _descritor(elemento: ElementoChunkInput) -> DescritorElemento:
@@ -275,7 +310,7 @@ def _criar_draft(
     unidade = UnidadeOffset.CARACTERES if entrada.config.unidade is UnidadeChunk.CARACTERES else UnidadeOffset.PALAVRAS
     spans = tuple(_span(segmento, unidade if segmento.parcial else None) for segmento in segmentos)
     conteudo_hash = calcular_element_content_hash(conteudo)
-    span_identidades = [representar_span_para_identidade(span) for span in spans]
+    span_identidades = [representar_span_para_fingerprint(span) for span in spans]
     chunk_fingerprint = sha256_canonical(
         {
             "contrato": CHUNK_FINGERPRINT_CONTRACT_VERSION,
