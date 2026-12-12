@@ -1,5 +1,6 @@
 # Servidor HTTP interno leve para acionamento de etapas pelo Apache Hop (sem acoplamento de socket Docker)
 import json
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -15,11 +16,11 @@ from engenharia_dados.banco.conexao_dados import (
 )
 from engenharia_dados.catalogo.acervo_seduc_web import sincronizar_acervo_web_seduc
 from engenharia_dados.catalogo.extrator_dres import popular_dim_dre
+from engenharia_dados.catalogo.projetos_seduc import sincronizar_projetos_seduc
 from engenharia_dados.catalogo.seed_demonstracao import executar_seed_ficticio_operacional
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
 from engenharia_dados.extracao.estruturador_solicitacao import ProcessadorSolicitacaoDados
-from engenharia_dados.openmetadata.governanca_openmetadata import ClienteOpenMetadata
 from engenharia_dados.pipelines.coleta.coletor_fnde import (
     coletar_fnde_seduc_mt,
     coletar_transfers_fnde_seduc,
@@ -84,6 +85,12 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
                 res_local = sincronizar_acervo_local(sessao, storage, acervo_dir, config=config)
                 saida_acervo["acervo_local"] = res_local.__dict__
         return saida_acervo
+
+    if etapa == "sincronizar-projetos":
+        storage.garantir_buckets()
+        with abrir_sessao_dados(fabrica) as sessao:
+            res_proj = sincronizar_projetos_seduc(sessao, storage, config=config)
+        return {"etapa": etapa, **res_proj}
 
     if etapa == "coletar-fontes-abertas":
         storage.garantir_buckets()
@@ -179,10 +186,6 @@ def _executar_etapa(etapa: str) -> dict[str, Any]:
             res = consolidar_metricas_solicitacoes(sessao)
         return {"etapa": etapa, **res}
 
-    if etapa == "sincronizar-openmetadata":
-        res = ClienteOpenMetadata(config).sincronizar_governanca(engine=engine)
-        return {"etapa": etapa, **res}
-
     raise KeyError(f"Etapa desconhecida: '{etapa}'.")
 
 
@@ -206,7 +209,8 @@ class HandlerWorkerDados(BaseHTTPRequestHandler):
             except KeyError as exc:
                 self._responder(404, {"erro": str(exc)})
             except Exception as exc:
-                self._responder(500, {"erro": str(exc)})
+                traceback.print_exc()
+                self._responder(500, {"erro": f"{type(exc).__name__}: {exc}"})
             return
         self._responder(404, {"erro": "Rota nao encontrada"})
 

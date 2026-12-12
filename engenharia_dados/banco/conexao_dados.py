@@ -30,10 +30,11 @@ def criar_engine_dados(url_banco: str | None = None, *, exibir_sql: bool | None 
 
 
 def garantir_schemas_postgres(engine: Engine) -> None:
-    """Cria os schemas isolados no PostgreSQL de forma idempotente."""
+    """Cria schemas isolados e habilita a extensao pgvector no PostgreSQL de forma idempotente."""
     if engine.dialect.name != "postgresql":
         return
     with engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         for schema in SCHEMAS_DADOS:
             conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {schema}"))
 

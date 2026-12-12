@@ -522,6 +522,45 @@ def normalizar_registro_fnde_repasse(
     return payload
 
 
+def _excecoes_externas() -> tuple[type[BaseException], ...]:
+    """Retorna excecoes de rede, S3/Silo e parsing esperadas em coletas externas."""
+    tipos: list[type[BaseException]] = [
+        OSError,
+        ValueError,
+        KeyError,
+        RuntimeError,
+        TimeoutError,
+        LookupError,
+        zipfile.BadZipFile,
+    ]
+    try:
+        import httpx
+
+        tipos.append(httpx.HTTPError)
+    except ModuleNotFoundError:
+        pass
+    try:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        tipos.extend((ClientError, BotoCoreError))
+    except ModuleNotFoundError:
+        pass
+    return tuple(tipos)
+
+
+def _ler_manifesto_silo(storage: ProtocoloStorage, bucket: str, chave: str) -> dict[str, Any] | None:
+    """Le manifesto de cache em Landing sem falhar quando o objeto ainda nao existe no S3/Silo."""
+    verificar_existe = getattr(storage, "objeto_existe", None)
+    if callable(verificar_existe) and not verificar_existe(bucket, chave):
+        return None
+    try:
+        bruto = storage.ler_bytes(bucket, chave)
+        dados = json.loads(bruto.decode("utf-8"))
+        return dados if isinstance(dados, dict) else None
+    except _excecoes_externas():
+        return None
+
+
 def _http_get_json(url: str, *, params: dict[str, Any] | None = None, timeout_s: float = 30.0) -> Any:
     try:
         import httpx
@@ -574,7 +613,7 @@ def _baixar_para_temporario(url: str, destino: Path, timeout_s: float) -> None:
                 with urllib.request.urlopen(req, timeout=timeout_s) as resp, destino.open("wb") as out:
                     shutil.copyfileobj(resp, out, length=1024 * 1024)
             return
-        except (OSError, ValueError, TimeoutError, KeyError, RuntimeError) as exc:
+        except _excecoes_externas() as exc:
             ultimo_erro = exc
             if tentativa < 3:
                 time.sleep(2 * tentativa)
@@ -612,12 +651,12 @@ def coletar_produto_antonieta_seduc(
                 meta_hash = calcular_sha256_bytes(assinatura_meta.encode("utf-8"))
 
                 if not forcar_recoleta and not persistir_gold:
-                    try:
-                        manifesto_raw = storage.ler_bytes(
-                            cfg.bucket_landing,
-                            f"fnde/produtos/{produto.produto_id}/manifesto_{meta_hash}.json",
-                        )
-                        manifesto = json.loads(manifesto_raw.decode("utf-8"))
+                    manifesto = _ler_manifesto_silo(
+                        storage,
+                        cfg.bucket_landing,
+                        f"fnde/produtos/{produto.produto_id}/manifesto_{meta_hash}.json",
+                    )
+                    if manifesto is not None:
                         duracao_ms = int((time.monotonic() - inicio) * 1000)
                         repo_aud.registrar_execucao(
                             batch_id=batch_id,
@@ -638,8 +677,6 @@ def coletar_produto_antonieta_seduc(
                             "status": "cache_silo",
                             **manifesto,
                         }
-                    except (OSError, ValueError, KeyError, RuntimeError):
-                        pass
 
                 caminho_bruto = Path(tmpdir) / nome_bruto
                 art_url = f"{BASE_ANTONIETA_API}/products/data-products/{produto.produto_id}/artifact"
@@ -757,7 +794,7 @@ def coletar_produto_antonieta_seduc(
             "landing_uri": res_landing.uri_s3,
             "bronze_uri": res_bronze.uri_s3,
         }
-    except (OSError, ValueError, KeyError, RuntimeError, TimeoutError, LookupError) as exc:
+    except _excecoes_externas() as exc:
         duracao_ms = int((time.monotonic() - inicio) * 1000)
         repo_aud.enviar_para_dlq(
             batch_id=batch_id,
@@ -845,7 +882,7 @@ def coletar_transfers_fnde_seduc(
                             dataset_origem=f"{programa}_transfers_api",
                         )
                     )
-            except (OSError, ValueError, KeyError, RuntimeError, TimeoutError, LookupError) as exc:
+            except _excecoes_externas() as exc:
                 if "404" in str(exc):
                     continue
                 erros += 1
@@ -895,7 +932,7 @@ def coletar_transfers_fnde_seduc(
                     dataset_origem="pnae_odata_estadual",
                 )
             )
-    except (OSError, ValueError, KeyError, RuntimeError, TimeoutError, LookupError) as exc:
+    except _excecoes_externas() as exc:
         erros += 1
         repo_aud.enviar_para_dlq(
             batch_id=batch_id,

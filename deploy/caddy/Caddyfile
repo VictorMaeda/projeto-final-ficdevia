@@ -12,10 +12,6 @@ spark.{$PUBLIC_DOMAIN:35.255.62.107.sslip.io} {
 	reverse_proxy spark-master:8080
 }
 
-openmetadata.{$PUBLIC_DOMAIN:35.255.62.107.sslip.io} {
-	reverse_proxy openmetadata-server:8585
-}
-
 silo.{$PUBLIC_DOMAIN:35.255.62.107.sslip.io} {
 	reverse_proxy silo:9001
 }

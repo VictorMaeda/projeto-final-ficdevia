@@ -308,21 +308,29 @@ def _baixar_com_retry(url: str, *, timeout: float = 60.0, max_tentativas: int = 
     raise ultimo_erro
 
 
+def _extrair_slug_portal_mt(url: str) -> str | None:
+    parsed = urlparse(url)
+    if parsed.netloc != "portal.mt.gov.br":
+        return None
+    partes = [p for p in parsed.path.strip("/").split("/") if p]
+    if len(partes) >= 2 and partes[0] == "catalog":
+        return partes[-1]
+    if len(partes) >= 3 and partes[0] == "app" and partes[1] == "catalog":
+        return partes[-1]
+    return None
+
+
 def _baixar_fonte_web(url: str, *, timeout: float = 60.0) -> tuple[bytes, str, str]:
     """Baixa documento oficial; para SPA portal.mt.gov.br/catalog/<slug>, consulta API JSON /v1/catalog/<slug>/load."""
-    parsed = urlparse(url)
-    if parsed.netloc == "portal.mt.gov.br" and parsed.path.startswith("/catalog/"):
-        slug = parsed.path.removeprefix("/catalog/").strip("/")
-        if slug:
-            api_url = f"https://portal.mt.gov.br/v1/catalog/{slug}/load"
-            try:
-                conteudo, ct = _baixar_com_retry(api_url, timeout=timeout)
-                # Verifica se e JSON valido com conteudo real do servico
-                json.loads(conteudo.decode("utf-8"))
-                return conteudo, ct or "application/json", "json"
-            except Exception:
-                # Fallback para HTML da pagina se a API do catalogo nao responder
-                pass
+    slug = _extrair_slug_portal_mt(url)
+    if slug:
+        api_url = f"https://portal.mt.gov.br/v1/catalog/{slug}/load"
+        try:
+            conteudo, ct = _baixar_com_retry(api_url, timeout=timeout)
+            json.loads(conteudo.decode("utf-8"))
+            return conteudo, ct or "application/json", "json"
+        except Exception:
+            pass
 
     conteudo, ct = _baixar_com_retry(url, timeout=timeout)
     ct_lower = ct.lower()
@@ -377,14 +385,18 @@ def _calcular_hash_canonico_conteudo(conteudo: bytes, ext: str) -> str:
     return calcular_sha256_bytes(conteudo)
 
 
-def sincronizar_acervo_web_seduc(
+def sincronizar_catalogo_web_fontes(
     sessao: Session,
     storage: ProtocoloStorage,
+    catalogo: list[dict[str, Any]],
     *,
+    pipeline_nome: str = "sincronizar_acervo_web_seduc",
+    origem_detalhe: str = "catalogo_web_sed01_sed10",
     extrair_elementos: bool = True,
+    timeout_minimo: float = 60.0,
     config: ConfiguracaoDados | None = None,
 ) -> ResumoAcervoWeb:
-    """Ingere de forma idempotente as fontes web oficiais (COMUM + SED01..SED10) em Silo Bronze e Postgres."""
+    """Ingere de forma idempotente um catalogo de fontes web oficiais em Silo Bronze e Postgres."""
     cfg = config or carregar_configuracao_dados()
     batch_id = f"acervo-web-{uuid4().hex[:8]}"
     inicio = time.monotonic()
@@ -397,12 +409,12 @@ def sincronizar_acervo_web_seduc(
     duplicadas_ignoradas = 0
     erros_dlq = 0
     hoje = date.today()
-    timeout_http = max(float(cfg.pipeline_http_timeout_seconds), 60.0)
+    timeout_http = max(float(cfg.pipeline_http_timeout_seconds), timeout_minimo)
 
-    for idx, item in enumerate(CATALOGO_ACERVO_WEB_SEDUC, start=1):
+    for idx, item in enumerate(catalogo, start=1):
         codigo = item["codigo"]
         url = item["url"]
-        obs = f"Prioridade {item.get('prioridade', 1)}"
+        obs = item.get("observacoes") or f"Prioridade {item.get('prioridade', 1)}"
 
         try:
             conteudo, mime, ext = _baixar_fonte_web(url, timeout=timeout_http)
@@ -418,8 +430,8 @@ def sincronizar_acervo_web_seduc(
                 formato=ext,
                 url_origem=url,
                 data_acesso=hoje,
-                status_vigencia="vigente",
-                autorizado=True,
+                status_vigencia=item.get("status_vigencia", "vigente"),
+                autorizado=bool(item.get("autorizado", True)),
                 servicos_relacionados=list(item["servicos"]),
                 finalidade=item["finalidade"],
                 observacoes=obs,
@@ -453,7 +465,6 @@ def sincronizar_acervo_web_seduc(
                 sessao.commit()
                 continue
 
-            novas_versoes += 1
             if extrair_elementos:
                 resultado = extrair_conteudo_multiformato(
                     nome_arquivo,
@@ -481,14 +492,16 @@ def sincronizar_acervo_web_seduc(
                 ]
                 repo_estrut.salvar_elementos_idempotente(versao_doc, elementos_dict)
             sessao.commit()
-            print(f"[acervo-web] ({idx}/{len(CATALOGO_ACERVO_WEB_SEDUC)}) {codigo} ({ext}) ok", flush=True)
+            novas_versoes += 1
+            print(f"[{pipeline_nome}] ({idx}/{len(catalogo)}) {codigo} ({ext}) ok", flush=True)
         except Exception as exc:
+            sessao.rollback()
             erros_dlq += 1
             repo_aud.enviar_para_dlq(
                 batch_id=batch_id,
                 fonte=codigo,
                 caminho_bruto=url,
-                etapa_falha="sincronizar_acervo_web_seduc",
+                etapa_falha=pipeline_nome,
                 tipo_erro=type(exc).__name__,
                 mensagem_erro=str(exc),
             )
@@ -497,21 +510,41 @@ def sincronizar_acervo_web_seduc(
     duracao_ms = int((time.monotonic() - inicio) * 1000)
     repo_aud.registrar_execucao(
         batch_id=batch_id,
-        pipeline_nome="sincronizar_acervo_web_seduc",
+        pipeline_nome=pipeline_nome,
         ferramenta="python",
         etapa="bronze_e_acervo_estruturado",
         status="concluida" if erros_dlq == 0 else "concluida_com_dlq",
-        registros_lidos=len(CATALOGO_ACERVO_WEB_SEDUC),
+        registros_lidos=len(catalogo),
         registros_gravados=novas_versoes,
         registros_duplicados_ignorados=duplicadas_ignoradas,
         registros_erro=erros_dlq,
         duracao_ms=duracao_ms,
-        detalhes={"origem": "catalogo_web_sed01_sed10"},
+        detalhes={"origem": origem_detalhe},
     )
     return ResumoAcervoWeb(
         batch_id=batch_id,
-        total_fontes=len(CATALOGO_ACERVO_WEB_SEDUC),
+        total_fontes=len(catalogo),
         novas_versoes=novas_versoes,
         duplicadas_ignoradas=duplicadas_ignoradas,
         erros_dlq=erros_dlq,
+    )
+
+
+def sincronizar_acervo_web_seduc(
+    sessao: Session,
+    storage: ProtocoloStorage,
+    *,
+    extrair_elementos: bool = True,
+    config: ConfiguracaoDados | None = None,
+) -> ResumoAcervoWeb:
+    """Ingere de forma idempotente as fontes web oficiais (COMUM + SED01..SED10) em Silo Bronze e Postgres."""
+    return sincronizar_catalogo_web_fontes(
+        sessao,
+        storage,
+        CATALOGO_ACERVO_WEB_SEDUC,
+        pipeline_nome="sincronizar_acervo_web_seduc",
+        origem_detalhe="catalogo_web_sed01_sed10",
+        extrair_elementos=extrair_elementos,
+        timeout_minimo=60.0,
+        config=config,
     )

@@ -6,11 +6,15 @@ description = "Backend e Engenharia de Dados do projeto SEDUC-MT"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.17",
     "pydantic>=2.10.0",
     "pydantic-settings>=2.7.0",
     "sqlalchemy>=2.0.36",
     "psycopg[binary]>=3.2.0",
     "alembic>=1.14.0",
+    "boto3>=1.35.0",
 ]
 
 [project.optional-dependencies]
@@ -31,15 +35,10 @@ dados = [
     "pyspark>=3.5.1,<3.6.0",
     "delta-spark>=3.2.0,<3.3.0",
 ]
-governanca = [
-    # Cliente REST do projeto. O SDK de ingestão 1.6 roda no container próprio:
-    # sua dependência SQLAlchemy < 2 conflita com os modelos SQLAlchemy 2 do backend.
-    "httpx>=0.28.0",
-]
 
 [dependency-groups]
 dev = [
-    "pip>=26.3",
+    "httpx>=0.28.0",
     "pytest>=8.3.4",
     "ruff>=0.9.0",
 ]
@@ -56,7 +55,7 @@ testpaths = ["testes", "tests"]
 pythonpath = ["."]
 markers = [
     "live_openai: testes opcionais que consomem a API real da OpenAI via OPENAI_API_KEY",
-    "integracao_docker: testes que exigem containers Postgres/Silo/OpenMetadata ativos",
+    "integracao_docker: testes que exigem containers Postgres/Silo ativos",
 ]
 
 [tool.ruff]

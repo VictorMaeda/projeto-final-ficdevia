@@ -17,7 +17,6 @@ from engenharia_dados.banco.conexao_dados import (
 )
 from engenharia_dados.banco.modelos_dados import FatoSolicitacaoMetrica
 from engenharia_dados.configuracao_dados import ConfiguracaoDados
-from engenharia_dados.openmetadata.governanca_openmetadata import construir_payloads_governanca
 from engenharia_dados.pipelines.coleta.coletor_fnde import (
     PRODUTOS_FNDE_SEDUC_MT,
     coletar_fnde_seduc_mt,
@@ -29,6 +28,10 @@ RAIZ_PROJETO = Path(__file__).resolve().parent.parent
 PASTA_HOP = RAIZ_PROJETO / "engenharia_dados" / "pipelines" / "hop"
 
 
+class _ErroS3Simulado(Exception):
+    pass
+
+
 class _StorageFakeWorker(ClienteStorageLocal):
     def __init__(self, diretorio_base: Path, cfg: ConfiguracaoDados) -> None:
         super().__init__(diretorio_base)
@@ -36,6 +39,14 @@ class _StorageFakeWorker(ClienteStorageLocal):
 
     def garantir_buckets(self, buckets: tuple[str, ...] | None = None) -> list[str]:
         return super().garantir_buckets(buckets or self._cfg.todos_buckets)
+
+    def objeto_existe(self, bucket: str, chave: str) -> bool:
+        return self._resolver_caminho(bucket, chave).exists()
+
+    def ler_bytes(self, bucket: str, chave: str) -> bytes:
+        if not self.objeto_existe(bucket, chave):
+            raise _ErroS3Simulado("NoSuchKey")
+        return super().ler_bytes(bucket, chave)
 
 
 def _criar_engine_memoria():
@@ -72,6 +83,7 @@ def test_workflows_hop_xml_valido_e_rotas_worker_existentes() -> None:
     esperadas = {
         "preparar-ambiente",
         "sincronizar-acervo",
+        "sincronizar-projetos",
         "coletar-fontes-abertas",
         "popular-dres",
         "coletar-inep-e-convenios",
@@ -84,10 +96,10 @@ def test_workflows_hop_xml_valido_e_rotas_worker_existentes() -> None:
         "spark-fnde",
         "processar-solicitacoes",
         "consolidar-gold",
-        "sincronizar-openmetadata",
         "seed-demonstracao",
     }
     assert esperadas.issubset(etapas_chamadas)
+    assert "sincronizar-openmetadata" not in etapas_chamadas
 
     with (
         patch.object(servidor_worker, "criar_engine_dados", side_effect=_criar_engine_memoria),
@@ -109,8 +121,8 @@ def test_cache_manifesto_antonieta_evita_redownload_em_bronze(tmp_path: Path) ->
     fabrica = criar_fabrica_sessao_dados(engine)
     sessao = fabrica()
     try:
-        storage = ClienteStorageLocal(tmp_path / "silo")
         cfg = ConfiguracaoDados(url_banco="sqlite:///:memory:")
+        storage = _StorageFakeWorker(tmp_path / "silo", cfg)
         produto = next(p for p in PRODUTOS_FNDE_SEDUC_MT if p.produto_id == 36)
 
         csv_gz = io.BytesIO()
@@ -265,15 +277,3 @@ def test_worker_executa_processar_solicitacoes_e_seed_demonstracao(tmp_path: Pat
         assert len(metricas) >= 1
 
     engine.dispose()
-
-
-def test_openmetadata_reflete_tasks_granulares_do_hop() -> None:
-    payload = construir_payloads_governanca()
-    nomes_tasks = {t["name"] for t in payload.pipeline_hop["tasks"]}
-    assert {
-        "coletar_fnde_fundeb",
-        "coletar_fnde_repasses",
-        "coletar_fnde_siope",
-        "coletar_fnde_apis",
-        "processar_solicitacoes",
-    }.issubset(nomes_tasks)

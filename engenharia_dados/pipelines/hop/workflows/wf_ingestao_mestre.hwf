@@ -2,7 +2,7 @@
 <workflow>
   <name>wf_ingestao_mestre</name>
   <name_sync_with_filename>Y</name_sync_with_filename>
-  <description>Workflow mestre Apache Hop para preparar ambiente, sincronizar acervo, coletar fontes abertas, DREs, INEP/Convenios, FNDE SEDUC-MT, executar jobs Spark Silver/Gold, processar solicitacoes, consolidar metricas, sincronizar OpenMetadata e validar Postgres.</description>
+  <description>Workflow mestre Apache Hop para preparar ambiente, sincronizar acervo, coletar fontes abertas, DREs, INEP/Convenios, FNDE SEDUC-MT, executar jobs Spark Silver/Gold, processar solicitacoes, consolidar metricas e validar Postgres.</description>
   <workflow_version>1</workflow_version>
   <created_date>2026/12/09 18:30:00.000</created_date>
   <actions>
@@ -42,6 +42,20 @@ curl -fsS --max-time 120 -X POST http://worker-extracao:8090/executar/preparar-a
       <script>#!/bin/sh
 curl -fsS --max-time 600 -X POST http://worker-extracao:8090/executar/sincronizar-acervo</script>
       <xloc>460</xloc>
+      <yloc>100</yloc>
+    </action>
+    <action>
+      <name>Sincronizar Projetos SEDUC-MT (Bronze e Gold)</name>
+      <type>SHELL</type>
+      <filename/>
+      <work_directory>/tmp</work_directory>
+      <arg_from_previous>N</arg_from_previous>
+      <exec_per_row>N</exec_per_row>
+      <set_logfile>N</set_logfile>
+      <insertScript>Y</insertScript>
+      <script>#!/bin/sh
+curl -fsS --max-time 900 -X POST http://worker-extracao:8090/executar/sincronizar-projetos</script>
+      <xloc>570</xloc>
       <yloc>100</yloc>
     </action>
     <action>
@@ -213,31 +227,17 @@ curl -fsS --max-time 180 -X POST http://worker-extracao:8090/executar/consolidar
       <yloc>430</yloc>
     </action>
     <action>
-      <name>Sincronizar OpenMetadata</name>
-      <type>SHELL</type>
-      <filename/>
-      <work_directory>/tmp</work_directory>
-      <arg_from_previous>N</arg_from_previous>
-      <exec_per_row>N</exec_per_row>
-      <set_logfile>N</set_logfile>
-      <insertScript>Y</insertScript>
-      <script>#!/bin/sh
-curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincronizar-openmetadata</script>
-      <xloc>460</xloc>
-      <yloc>430</yloc>
-    </action>
-    <action>
       <name>Validacao Gold Postgres</name>
       <type>PIPELINE</type>
       <filename>${PROJECT_HOME}/pipelines/pl_validacao_gold_postgres.hpl</filename>
       <run_configuration>local</run_configuration>
-      <xloc>240</xloc>
+      <xloc>460</xloc>
       <yloc>430</yloc>
     </action>
     <action>
       <name>Success</name>
       <type>SUCCESS</type>
-      <xloc>60</xloc>
+      <xloc>240</xloc>
       <yloc>430</yloc>
     </action>
   </actions>
@@ -258,6 +258,13 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincroniza
     </hop>
     <hop>
       <from>Sincronizar Acervo Local e Web (Bronze)</from>
+      <to>Sincronizar Projetos SEDUC-MT (Bronze e Gold)</to>
+      <enabled>Y</enabled>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+    </hop>
+    <hop>
+      <from>Sincronizar Projetos SEDUC-MT (Bronze e Gold)</from>
       <to>Coletar Fontes Abertas Acessiveis</to>
       <enabled>Y</enabled>
       <evaluation>Y</evaluation>
@@ -342,13 +349,6 @@ curl -fsS --max-time 300 -X POST http://worker-extracao:8090/executar/sincroniza
     </hop>
     <hop>
       <from>Consolidar Camada Gold</from>
-      <to>Sincronizar OpenMetadata</to>
-      <enabled>Y</enabled>
-      <evaluation>Y</evaluation>
-      <unconditional>N</unconditional>
-    </hop>
-    <hop>
-      <from>Sincronizar OpenMetadata</from>
       <to>Validacao Gold Postgres</to>
       <enabled>Y</enabled>
       <evaluation>Y</evaluation>

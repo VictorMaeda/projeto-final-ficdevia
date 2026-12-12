@@ -29,7 +29,7 @@ if ! command -v docker >/dev/null 2>&1; then
   apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 fi
 
-echo "[3/5] Configurando swap de 4 GB (protecao para Spark/OpenMetadata/Hop)..."
+echo "[3/5] Configurando swap de 4 GB (protecao para Spark/Hop)..."
 if [[ ! -f /swapfile ]]; then
   fallocate -l 4G /swapfile
   chmod 600 /swapfile
@@ -56,5 +56,5 @@ chown -R root:docker "$APP_DIR"
 chmod -R g+rwX "$APP_DIR"
 
 echo "Bootstrap concluido. Proximo passo:"
-echo "  1. Edite $APP_DIR/.env (troque POSTGRES_PASSWORD, SILO_SECRET_KEY, OPENMETADATA_ADMIN_PASSWORD)"
+echo "  1. Edite $APP_DIR/.env (troque POSTGRES_PASSWORD e SILO_SECRET_KEY)"
 echo "  2. Rode: cd $APP_DIR && docker compose --env-file .env -f deploy/docker-compose.dados.yml up -d --build"

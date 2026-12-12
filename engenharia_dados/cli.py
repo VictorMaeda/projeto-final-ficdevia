@@ -11,10 +11,10 @@ from engenharia_dados.banco.conexao_dados import (
 )
 from engenharia_dados.catalogo.acervo_seduc_web import sincronizar_acervo_web_seduc
 from engenharia_dados.catalogo.extrator_dres import popular_dim_dre
+from engenharia_dados.catalogo.projetos_seduc import sincronizar_projetos_seduc
 from engenharia_dados.catalogo.seed_demonstracao import executar_seed_ficticio_operacional
 from engenharia_dados.catalogo.sincronizar_manifesto import sincronizar_acervo_local
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
-from engenharia_dados.openmetadata.governanca_openmetadata import ClienteOpenMetadata
 from engenharia_dados.pipelines.coleta.coletor_fnde import coletar_fnde_seduc_mt
 from engenharia_dados.pipelines.coleta.coletor_inep_e_orcamento import (
     baixar_e_extrair_inep_2025,
@@ -41,6 +41,16 @@ def main(argv: list[str] | None = None) -> int:
 
     p_acervo = sub.add_parser("sincronizar-acervo", help="Sincroniza acervo/MANIFEST.json")
     p_acervo.add_argument("--acervo", default="../../acervo", help="Diretorio do acervo")
+
+    p_proj = sub.add_parser(
+        "sincronizar-projetos",
+        help="Ingere fontes web de projetos atuantes da SEDUC-MT e popula dim_projeto_seduc",
+    )
+    p_proj.add_argument(
+        "--apenas-gold",
+        action="store_true",
+        help="Atualiza apenas dim_projeto_seduc na Gold sem baixar paginas/PDFs web",
+    )
 
     p_dres = sub.add_parser("popular-dres", help="Extrai DREs do DOC15/NOVO e popula dim_dre")
     p_dres.add_argument("--acervo", default="../../acervo", help="Diretorio do acervo")
@@ -70,7 +80,6 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("preparar-convenios", help="Normaliza CSV de convenios CKAN na Bronze para o Spark")
     sub.add_parser("seed-demonstracao", help="Cria solicitacoes ficticias e consolida metricas Gold")
     sub.add_parser("consolidar-gold", help="Consolida metricas operacionais na Gold")
-    sub.add_parser("sincronizar-openmetadata", help="Envia glossario, tags, Postgres e linhagem ao OpenMetadata")
 
     args = parser.parse_args(argv)
     config = carregar_configuracao_dados()
@@ -104,6 +113,22 @@ def main(argv: list[str] | None = None) -> int:
                 res_local = sincronizar_acervo_local(sessao, storage, acervo_path, config=config)
                 saida["acervo_local"] = res_local.__dict__
         print(json.dumps(saida, ensure_ascii=False))
+        return 0
+
+    if args.comando == "sincronizar-projetos":
+        engine = criar_engine_dados()
+        criar_tabelas_dados(engine)
+        fabrica = criar_fabrica_sessao_dados(engine)
+        storage = ClienteSilo(config)
+        storage.garantir_buckets()
+        with abrir_sessao_dados(fabrica) as sessao:
+            res = sincronizar_projetos_seduc(
+                sessao,
+                storage,
+                apenas_catalogo_gold=bool(args.apenas_gold),
+                config=config,
+            )
+        print(json.dumps(res, ensure_ascii=False))
         return 0
 
     if args.comando == "popular-dres":
@@ -186,13 +211,6 @@ def main(argv: list[str] | None = None) -> int:
         fabrica = criar_fabrica_sessao_dados(engine)
         with abrir_sessao_dados(fabrica) as sessao:
             res = consolidar_metricas_solicitacoes(sessao)
-        print(json.dumps(res, ensure_ascii=False))
-        return 0
-
-    if args.comando == "sincronizar-openmetadata":
-        engine = criar_engine_dados()
-        criar_tabelas_dados(engine)
-        res = ClienteOpenMetadata(config).sincronizar_governanca(engine=engine)
         print(json.dumps(res, ensure_ascii=False))
         return 0
 

@@ -1,4 +1,4 @@
-# Stack Core 24/7 (VM Standard GCP: Postgres + Silo S3 + OpenMetadata + OpenSearch + Caddy HTTPS)
+# Stack Core 24/7 (VM Standard GCP: Postgres + Silo S3 + Caddy HTTPS)
 # Execucao: docker compose --env-file .env -f deploy/docker-compose.core.yml up -d
 
 name: seduc-core
@@ -11,7 +11,10 @@ x-logging: &default-logging
 
 services:
   postgres:
-    image: postgres:16-alpine
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile
+    image: seduc-postgres:16-pgvector
     container_name: seduc-postgres
     restart: unless-stopped
     logging: *default-logging
@@ -24,6 +27,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres/init-schemas.sql:/docker-entrypoint-initdb.d/01-init-schemas.sql:ro
+      - ./postgres/02-pgvector.sql:/docker-entrypoint-initdb.d/02-pgvector.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-seduc_admin} -d ${POSTGRES_DB:-seduc_dados}"]
       interval: 10s
@@ -54,120 +58,12 @@ services:
     networks:
       - seduc-core-net
 
-  opensearch:
-    image: opensearchproject/opensearch:2.11.1
-    container_name: seduc-opensearch
-    restart: unless-stopped
-    logging: *default-logging
-    environment:
-      - cluster.name=seduc-openmetadata-cluster
-      - node.name=opensearch
-      - discovery.type=single-node
-      - bootstrap.memory_lock=false
-      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
-      - DISABLE_SECURITY_PLUGIN=true
-    ulimits:
-      nofile:
-        soft: 65536
-        hard: 65536
-    ports:
-      - "127.0.0.1:${OPENSEARCH_PORT:-9200}:9200"
-    volumes:
-      - opensearch_data:/usr/share/opensearch/data
-    healthcheck:
-      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-    networks:
-      - seduc-core-net
-
-  openmetadata-migrate:
-    image: openmetadata/server:1.6.0
-    container_name: seduc-openmetadata-migrate
-    logging: *default-logging
-    depends_on:
-      postgres:
-        condition: service_healthy
-      opensearch:
-        condition: service_healthy
-    environment:
-      DB_DRIVER_CLASS: org.postgresql.Driver
-      DB_SCHEME: postgresql
-      DB_HOST: postgres
-      DB_PORT: 5432
-      OM_DATABASE: ${OPENMETADATA_DB:-openmetadata_db}
-      DB_PARAMS: ssl=false
-      DB_USER: ${POSTGRES_USER:-seduc_admin}
-      DB_USER_PASSWORD: ${POSTGRES_PASSWORD}
-      SEARCH_TYPE: opensearch
-      ELASTICSEARCH_HOST: opensearch
-      ELASTICSEARCH_PORT: 9200
-      ELASTICSEARCH_SCHEME: http
-    command: ["./bootstrap/openmetadata-ops.sh", "migrate"]
-    restart: "no"
-    networks:
-      - seduc-core-net
-
-  openmetadata-server:
-    image: openmetadata/server:1.6.0
-    container_name: seduc-openmetadata-server
-    restart: unless-stopped
-    logging: *default-logging
-    depends_on:
-      postgres:
-        condition: service_healthy
-      opensearch:
-        condition: service_healthy
-      openmetadata-migrate:
-        condition: service_completed_successfully
-    environment:
-      DB_DRIVER_CLASS: org.postgresql.Driver
-      DB_SCHEME: postgresql
-      DB_HOST: postgres
-      DB_PORT: 5432
-      OM_DATABASE: ${OPENMETADATA_DB:-openmetadata_db}
-      DB_PARAMS: ssl=false
-      DB_USER: ${POSTGRES_USER:-seduc_admin}
-      DB_USER_PASSWORD: ${POSTGRES_PASSWORD}
-      SEARCH_TYPE: opensearch
-      ELASTICSEARCH_HOST: opensearch
-      ELASTICSEARCH_PORT: 9200
-      ELASTICSEARCH_SCHEME: http
-      OPENMETADATA_HEAP_OPTS: -Xms512m -Xmx1024m
-    ports:
-      - "${BIND_HOST:-0.0.0.0}:8585:8585"
-      - "127.0.0.1:8586:8586"
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8586/healthcheck || exit 1"]
-      interval: 20s
-      timeout: 10s
-      retries: 10
-    networks:
-      - seduc-core-net
-
-  openmetadata-ingestion:
-    image: openmetadata/ingestion:1.6.0
-    container_name: seduc-openmetadata-ingestion
-    profiles: ["governanca"]
-    logging: *default-logging
-    depends_on:
-      openmetadata-server:
-        condition: service_healthy
-    volumes:
-      - ../engenharia_dados/openmetadata/configs:/opt/openmetadata/configs:ro
-    entrypoint: ["metadata"]
-    command: ["ingest", "-c", "/opt/openmetadata/configs/postgres_ingest.yaml"]
-    networks:
-      - seduc-core-net
-
   caddy:
     image: caddy:2-alpine
     container_name: seduc-core-caddy
     restart: unless-stopped
     logging: *default-logging
     depends_on:
-      - openmetadata-server
       - silo
     environment:
       CORE_DOMAIN: ${CORE_DOMAIN:-104.197.23.145.sslip.io}
@@ -185,7 +81,6 @@ services:
 volumes:
   postgres_data:
   silo_data:
-  opensearch_data:
   caddy_data:
   caddy_config:
 
