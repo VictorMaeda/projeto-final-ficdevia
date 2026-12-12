@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from engenharia_dados.identidade.contratos_chunking import ChunkingResult
+from engenharia_dados.identidade.contratos_chunking import ChunkingResult, _exigir_hash
 
 from .modelos_chunking import DocumentoChunk, DocumentoGeracaoChunking
 
@@ -56,22 +56,35 @@ def _id_positivo(valor: int, nome: str) -> None:
 
 @dataclass(frozen=True)
 class PosseChunking:
-    """Identificação da posse exigida para uma operação transacional futura."""
+    """Identificação completa da tentativa que possui uma geração.
+
+    O ``frozen=True`` protege os atributos do DTO. Os objetos recebidos em
+    ``ChunkingResult`` continuam sendo os contratos centrais do chunking e são
+    tratados como somente leitura pelo repositório; esta classe não promete
+    imutabilidade profunda de estruturas arbitrárias aninhadas.
+    """
 
     geracao_id: int
     worker_id: str
     fencing_token: int
+    numero_tentativa: int
 
     def __post_init__(self) -> None:
         _id_positivo(self.geracao_id, "geracao_id")
         _id_positivo(self.fencing_token, "fencing_token")
+        _id_positivo(self.numero_tentativa, "numero_tentativa")
         if not isinstance(self.worker_id, str) or not self.worker_id.strip():
             raise ValueError("worker_id deve ser texto não vazio")
 
 
 @dataclass(frozen=True)
 class EntradaPersistenciaChunking:
-    """Resultado de chunking acompanhado do vínculo documental e da posse."""
+    """Resultado acompanhado do vínculo documental e da posse.
+
+    A entrada é um DTO congelado no primeiro nível. ``resultado`` reutiliza
+    ``ChunkingResult`` sem conversão ou cópia, preservando os contratos
+    existentes; a implementação deve consumi-lo somente para leitura.
+    """
 
     posse: PosseChunking
     versao_documento_id: int
@@ -87,26 +100,35 @@ class EntradaPersistenciaChunking:
 
 @dataclass(frozen=True)
 class ResultadoPersistenciaChunking:
-    """Resumo observável de uma persistência confirmada pelo repositório."""
+    """Resumo observável da operação atômica de persistência e conclusão."""
 
     geracao_id: int
     generation_id: str
     versao_documento_id: int
     chunks_persistidos: int
     spans_persistidos: int
+    worker_id: str
+    fencing_token: int
+    numero_tentativa: int
+    estado_final: str
     resultado_idempotente: bool = False
 
     def __post_init__(self) -> None:
         _id_positivo(self.geracao_id, "geracao_id")
         _id_positivo(self.versao_documento_id, "versao_documento_id")
-        if not isinstance(self.generation_id, str) or not self.generation_id.strip():
-            raise ValueError("generation_id deve ser texto não vazio")
+        _exigir_hash(self.generation_id, "generation_id")
         for nome, valor in (
             ("chunks_persistidos", self.chunks_persistidos),
             ("spans_persistidos", self.spans_persistidos),
         ):
             if isinstance(valor, bool) or not isinstance(valor, int) or valor < 0:
                 raise ValueError(f"{nome} deve ser inteiro não negativo")
+        _id_positivo(self.fencing_token, "fencing_token")
+        _id_positivo(self.numero_tentativa, "numero_tentativa")
+        if not isinstance(self.worker_id, str) or not self.worker_id.strip():
+            raise ValueError("worker_id deve ser texto não vazio")
+        if not isinstance(self.estado_final, str) or not self.estado_final.strip():
+            raise ValueError("estado_final deve ser texto não vazio")
         if not isinstance(self.resultado_idempotente, bool):
             raise TypeError("resultado_idempotente deve ser booleano")
 
@@ -129,20 +151,16 @@ class RepositorioPersistenciaChunking(Protocol):
         """Retorna a geração atualizada sob lock ou lança erro de posse."""
         ...
 
-    def persistir_resultado(
+    def persistir_e_concluir(
         self, entrada: EntradaPersistenciaChunking
     ) -> ResultadoPersistenciaChunking:
-        """Persiste chunks e spans, sem confirmar a transação do chamador."""
-        ...
+        """Executa o fluxo inteiro em uma única transação SQLAlchemy.
 
-    def concluir_geracao(
-        self,
-        posse: PosseChunking,
-        *,
-        quantidade_chunks: int,
-        quantidade_spans: int,
-    ) -> DocumentoGeracaoChunking:
-        """Conclui atomicamente a geração após a persistência validada."""
+        A implementação deve validar posse, gravar chunks e spans, verificar
+        contagens e integridade, concluir a geração e concluir a tentativa sem
+        realizar ``commit``. O chamador deve confirmar ou desfazer toda a
+        operação com ``commit`` ou ``rollback``.
+        """
         ...
 
     def obter_geracao(self, generation_id: str) -> DocumentoGeracaoChunking | None:
@@ -152,5 +170,10 @@ class RepositorioPersistenciaChunking(Protocol):
     def listar_chunks_concluidos(
         self, versao_documento_id: int
     ) -> Sequence[DocumentoChunk]:
-        """Lista chunks somente de gerações tecnicamente concluídas."""
+        """Lista chunks tecnicamente concluídos.
+
+        Conclusão técnica não significa vigência, autorização, confiabilidade
+        ou elegibilidade para recuperação. Essas políticas permanecem fora
+        deste contrato e devem ser aplicadas por uma camada própria.
+        """
         ...
