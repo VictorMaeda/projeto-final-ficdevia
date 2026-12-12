@@ -1,5 +1,17 @@
 """Primitivas determinísticas para identidade e rastreabilidade."""
 
+from .contratos_chunking import (
+    ChunkDraft,
+    ChunkingConfig,
+    ChunkingInput,
+    ChunkingResult,
+    ChunkSourceSpan,
+    ElementoChunkInput,
+    EstadoChunking,
+    PapelSpan,
+    UnidadeChunk,
+    UnidadeOffset,
+)
 from .elementos import (
     ELEMENT_ANCHOR_VERSION,
     ELEMENT_FINGERPRINT_VERSION,
@@ -22,9 +34,19 @@ __all__ = [
     "CANONICAL_SERIALIZATION_VERSION",
     "ELEMENT_ANCHOR_VERSION",
     "ELEMENT_FINGERPRINT_VERSION",
+    "ChunkDraft",
+    "ChunkSourceSpan",
+    "ChunkingConfig",
+    "ChunkingInput",
+    "ChunkingResult",
     "DescritorElemento",
+    "ElementoChunkInput",
+    "EstadoChunking",
     "IdentidadeElemento",
     "NivelConfianca",
+    "PapelSpan",
+    "UnidadeChunk",
+    "UnidadeOffset",
     "calcular_element_anchor",
     "calcular_element_content_hash",
     "calcular_element_fingerprint",
