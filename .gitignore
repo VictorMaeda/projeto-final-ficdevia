@@ -1,22 +1,92 @@
-# arquivos ignorados no git
+# Python: bytecode, ambientes virtuais e caches
 __pycache__/
 *.py[cod]
 *$py.class
 .venv/
 venv/
+env/
+.Python
+.cache/
 .pytest_cache/
-.coverage
-htmlcov/
 .ruff_cache/
+.mypy_cache/
+.pytype/
+.pyre/
+.hypothesis/
+.tox/
+.nox/
+
+# Relatorios tecnicos de testes e cobertura
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+coverage/
+
+# Empacotamento e compilacao
 *.egg-info/
+.eggs/
 dist/
 build/
-uv.lock
+*.whl
+
+# Frontend: dependencias, caches e builds
+node_modules/
+.npm/
+.pnpm-store/
+.yarn/cache/
+.yarn/unplugged/
+.yarn/install-state.gz
+.pnp.*
+.vite/
+.next/
+.nuxt/
+.svelte-kit/
+*.tsbuildinfo
+/frontend/out/
+/frontend/.output/
+
+# Configuracao local e segredos (preservar os exemplos)
 .env
 .env.*
 !.env.example
-*.db
-*.sqlite
-*.sqlite3
-arquivos_salvos/
+!.env.*.example
+.envrc
+
+# Bancos locais de execucao; outros bancos podem ser resultados versionaveis
+seduc_dev.db
+seduc_dev.db-journal
+seduc_dev.db-wal
+seduc_dev.db-shm
+superset.db
+superset.db-journal
+superset.db-wal
+superset.db-shm
+
+# Logs, processos e arquivos temporarios
 logs/
+*.log
+*.pid
+*.pid.lock
+*.tmp
+*.temp
+
+# Jupyter: checkpoints e historico da sessao
+.ipynb_checkpoints/
+.ipython/
+.jupyter/lab/workspaces/
+
+# Sistema operacional e arquivos temporarios de editores
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+*~
+*.swp
+*.swo
+/.idea/
+/.vscode/*.log
+
+# Manter versionaveis: lockfiles (uv.lock, package-lock.json etc.), notebooks,
+# graficos, dados limpos/processados, exports do Superset e arquivos_salvos/.
+# Nao ignorar genericamente outputs/, resultados/, dados/, *.png, *.csv ou *.db.

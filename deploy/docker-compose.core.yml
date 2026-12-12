@@ -1,0 +1,89 @@
+# Stack Core 24/7 (VM Standard GCP: Postgres + Silo S3 + Caddy HTTPS)
+# Execucao: docker compose --env-file .env -f deploy/docker-compose.core.yml up -d
+
+name: seduc-core
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  postgres:
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile
+    image: seduc-postgres:16-pgvector
+    container_name: seduc-postgres
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-seduc_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:-seduc_dados}
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init-schemas.sql:/docker-entrypoint-initdb.d/01-init-schemas.sql:ro
+      - ./postgres/02-pgvector.sql:/docker-entrypoint-initdb.d/02-pgvector.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-seduc_admin} -d ${POSTGRES_DB:-seduc_dados}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - seduc-core-net
+
+  silo:
+    image: pgsty/silo:latest
+    container_name: seduc-silo
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      MINIO_ROOT_USER: ${SILO_ACCESS_KEY:-seduc_silo_admin}
+      MINIO_ROOT_PASSWORD: ${SILO_SECRET_KEY:?Defina SILO_SECRET_KEY no .env}
+    command: server /data --console-address ":9001"
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:9000:9000"
+      - "${BIND_HOST:-0.0.0.0}:9001:9001"
+    volumes:
+      - silo_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - seduc-core-net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: seduc-core-caddy
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      - silo
+    environment:
+      CORE_DOMAIN: ${CORE_DOMAIN:-104.197.23.145.sslip.io}
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:80:80"
+      - "${BIND_HOST:-0.0.0.0}:443:443"
+      - "${BIND_HOST:-0.0.0.0}:443:443/udp"
+    volumes:
+      - ./caddy/Caddyfile.core:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - seduc-core-net
+
+volumes:
+  postgres_data:
+  silo_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  seduc-core-net:
+    driver: bridge
