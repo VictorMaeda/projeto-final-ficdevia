@@ -176,6 +176,55 @@ def test_validar_posse_nao_faz_autoflush_de_alteracoes_locais(ambiente):
     assert tentativa.worker_id == "worker-a"
 
 
+@pytest.mark.parametrize("operacao", ["adquirir", "renovar", "liberar", "cancelar"])
+def test_operacoes_bloqueiam_geracao_antes_da_tentativa_e_leem_relogio_depois(
+    ambiente, monkeypatch, operacao
+):
+    session, geracao_id, clock = ambiente
+    repo = LeaseRepository(session, clock=clock, lease_duration=timedelta(minutes=1))
+    repo.adquirir(geracao_id, worker_id="worker-a")
+    session.commit()
+    if operacao == "adquirir":
+        clock.avancar(minutes=1)
+
+    eventos: list[str] = []
+    original_geracao = repo._geracao_bloqueada
+    original_tentativa = repo._tentativa_atual
+    original_agora = repo._agora
+
+    def geracao_bloqueada(*args, **kwargs):
+        eventos.append("geracao")
+        return original_geracao(*args, **kwargs)
+
+    def tentativa_atual(*args, **kwargs):
+        eventos.append("tentativa")
+        return original_tentativa(*args, **kwargs)
+
+    def agora(*args, **kwargs):
+        eventos.append("relogio")
+        return original_agora(*args, **kwargs)
+
+    monkeypatch.setattr(repo, "_geracao_bloqueada", geracao_bloqueada)
+    monkeypatch.setattr(repo, "_tentativa_atual", tentativa_atual)
+    monkeypatch.setattr(repo, "_agora", agora)
+
+    if operacao == "adquirir":
+        repo.adquirir(geracao_id, worker_id="worker-b")
+    elif operacao == "renovar":
+        repo.renovar(geracao_id, worker_id="worker-a", fencing_token=1)
+    elif operacao == "liberar":
+        repo.liberar(geracao_id, worker_id="worker-a", fencing_token=1)
+    else:
+        repo.cancelar(
+            geracao_id,
+            worker_id="worker-a",
+            fencing_token=1,
+            motivo="teste de ordem",
+        )
+
+    assert eventos[:3] == ["geracao", "tentativa", "relogio"]
+
+
 @pytest.mark.parametrize(
     ("alteracao", "esperado"),
     [

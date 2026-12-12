@@ -74,7 +74,12 @@ class LeaseRepository:
         return geracao
 
     def validar_posse(self, posse: PosseChunking) -> DocumentoGeracaoChunking:
-        """Valida uma posse sob lock, sem confirmar a transação."""
+        """Valida posse sob lock e sem confirmar a transação.
+
+        ``populate_existing`` pode substituir alterações ORM locais ainda não
+        persistidas; o consumidor deve fornecer uma sessão sem alterações
+        pendentes nesses objetos. O chamador controla commit e rollback.
+        """
         try:
             geracao = self._geracao_bloqueada(posse.geracao_id)
         except LeaseError as exc:
@@ -135,8 +140,6 @@ class LeaseRepository:
         justificativa_retomada: str | None = None,
     ) -> DocumentoGeracaoChunkingTentativa:
         geracao = self._geracao_bloqueada(geracao_id)
-        agora = self._agora()
-        lease_expira = agora + self.lease_duration
 
         if geracao.estado == "falha":
             if fencing_token_observado is None or fencing_token_observado != geracao.fencing_token:
@@ -144,16 +147,21 @@ class LeaseRepository:
             if not justificativa_retomada or not justificativa_retomada.strip():
                 raise LeaseError("retomada exige justificativa explícita")
         elif geracao.estado == "processando":
+            tentativa_anterior = self._tentativa_atual(geracao)
+            agora = self._agora()
             if geracao.lease_expires_at is None or _utc_para_comparacao(
                 geracao.lease_expires_at
             ) > _utc_para_comparacao(agora):
                 raise LeaseError("geração já possui lease válido")
-            tentativa_anterior = self._tentativa_atual(geracao)
             tentativa_anterior.estado = "expirada"
             tentativa_anterior.finalizada_em = agora
             tentativa_anterior.heartbeat_em = agora
         elif geracao.estado != "pendente":
             raise LeaseError("estado não permite aquisição")
+
+        if geracao.estado in {"falha", "pendente"}:
+            agora = self._agora()
+        lease_expira = agora + self.lease_duration
 
         tentativa = DocumentoGeracaoChunkingTentativa(
             geracao=geracao,
@@ -207,11 +215,11 @@ class LeaseRepository:
         fencing_token: int,
     ) -> DocumentoGeracaoChunkingTentativa:
         geracao = self._geracao_bloqueada(geracao_id)
+        tentativa = self._tentativa_atual(geracao)
         agora = self._agora()
         self._posse_valida(
             geracao, worker_id=worker_id, fencing_token=fencing_token, agora=agora
         )
-        tentativa = self._tentativa_atual(geracao)
         lease_expira = agora + self.lease_duration
         geracao.lease_expires_at = lease_expira
         geracao.atualizado_em = agora
@@ -228,11 +236,11 @@ class LeaseRepository:
         fencing_token: int,
     ) -> DocumentoGeracaoChunkingTentativa:
         geracao = self._geracao_bloqueada(geracao_id)
+        tentativa = self._tentativa_atual(geracao)
         agora = self._agora()
         self._posse_valida(
             geracao, worker_id=worker_id, fencing_token=fencing_token, agora=agora
         )
-        tentativa = self._tentativa_atual(geracao)
         tentativa.estado = "liberada"
         tentativa.finalizada_em = agora
         tentativa.heartbeat_em = agora
@@ -254,11 +262,11 @@ class LeaseRepository:
         if not motivo or not motivo.strip():
             raise LeaseError("cancelamento exige motivo")
         geracao = self._geracao_bloqueada(geracao_id)
+        tentativa = self._tentativa_atual(geracao)
         agora = self._agora()
         self._posse_valida(
             geracao, worker_id=worker_id, fencing_token=fencing_token, agora=agora
         )
-        tentativa = self._tentativa_atual(geracao)
         tentativa.estado = "cancelada"
         tentativa.finalizada_em = agora
         tentativa.heartbeat_em = agora
