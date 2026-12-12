@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from .elementos import IdentidadeElemento
+from .elementos import DescritorElemento, IdentidadeElemento
 from .serializacao_canonica import canonical_json_bytes, sha256_canonical
 
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -208,6 +208,7 @@ class ElementoChunkInput:
     elemento_id: int
     identidade: IdentidadeElemento
     conteudo_normalizado: str
+    descritor: DescritorElemento | None = None
 
     def __post_init__(self) -> None:
         _exigir_id(self.elemento_id, "elemento_id")
@@ -215,6 +216,8 @@ class ElementoChunkInput:
             raise TypeError("identidade deve ser IdentidadeElemento")
         if not isinstance(self.conteudo_normalizado, str):
             raise TypeError("conteudo_normalizado deve ser string")
+        if self.descritor is not None and not isinstance(self.descritor, DescritorElemento):
+            raise TypeError("descritor deve ser DescritorElemento ou None")
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,311 @@
+"""Algoritmo determinístico de chunking sem persistência ou rede."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from .contratos_chunking import (
+    ChunkDraft,
+    ChunkingInput,
+    ChunkingResult,
+    ChunkSourceSpan,
+    ElementoChunkInput,
+    EstadoChunking,
+    PapelSpan,
+    UnidadeChunk,
+    UnidadeOffset,
+)
+from .elementos import DescritorElemento, calcular_element_content_hash
+from .serializacao_canonica import sha256_canonical
+
+
+@dataclass(frozen=True)
+class _Segmento:
+    elemento: ElementoChunkInput
+    texto: str
+    inicio_normalizado: int | None = None
+    fim_normalizado: int | None = None
+    parcial: bool = False
+
+
+def _descritor(elemento: ElementoChunkInput) -> DescritorElemento:
+    if elemento.descritor is not None:
+        return elemento.descritor
+    return DescritorElemento(tipo_elemento="desconhecido")
+
+
+def _tipo(elemento: ElementoChunkInput) -> str:
+    return _descritor(elemento).tipo_elemento.lower()
+
+
+def _metadados(elemento: ElementoChunkInput) -> dict[str, Any]:
+    return dict(_descritor(elemento).metadados_estruturais)
+
+
+def _secao(elemento: ElementoChunkInput) -> str | None:
+    return _descritor(elemento).secao_hierarquia
+
+
+def _eh_tabela(elemento: ElementoChunkInput) -> bool:
+    tipo = _tipo(elemento)
+    return "tabela" in tipo or tipo in {"table", "table_row", "linha_tabela"}
+
+
+def _eh_artigo(elemento: ElementoChunkInput) -> bool:
+    tipo = _tipo(elemento)
+    return tipo == "artigo" or "artigo" in _metadados(elemento)
+
+
+def _eh_lista(elemento: ElementoChunkInput) -> bool:
+    tipo = _tipo(elemento)
+    return "lista" in tipo or tipo in {"item", "item_lista", "list_item"}
+
+
+def _chave_tabela(elemento: ElementoChunkInput) -> tuple[Any, ...]:
+    metadados = _metadados(elemento)
+    return (metadados.get("arquivo"), metadados.get("aba"), metadados.get("tabela_idx"))
+
+
+def _chave_artigo(elemento: ElementoChunkInput) -> Any:
+    return _metadados(elemento).get("artigo")
+
+
+def _chave_lista(elemento: ElementoChunkInput) -> Any:
+    metadados = _metadados(elemento)
+    return metadados.get("lista") or metadados.get("lista_id")
+
+
+def _pode_agrupar(anterior: ElementoChunkInput, atual: ElementoChunkInput) -> bool:
+    """Permite agrupamento somente dentro da mesma fronteira semântica."""
+    if _secao(anterior) != _secao(atual):
+        return False
+    if _eh_tabela(anterior) or _eh_tabela(atual):
+        return _eh_tabela(anterior) and _eh_tabela(atual) and _chave_tabela(anterior) == _chave_tabela(atual)
+    if _eh_artigo(anterior) or _eh_artigo(atual):
+        return _eh_artigo(anterior) and _eh_artigo(atual) and _chave_artigo(anterior) == _chave_artigo(atual)
+    if _eh_lista(anterior) or _eh_lista(atual):
+        return _eh_lista(anterior) and _eh_lista(atual) and _chave_lista(anterior) == _chave_lista(atual)
+    if _tipo(anterior).startswith("secao") or _tipo(atual).startswith("secao"):
+        return False
+    return _tipo(anterior) == _tipo(atual) or {_tipo(anterior), _tipo(atual)} <= {"paragrafo", "bloco", "desconhecido"}
+
+
+def _unidades(texto: str, config: ChunkingInput) -> tuple[list[tuple[str, int, int]], UnidadeOffset]:
+    if config.config.unidade is UnidadeChunk.CARACTERES:
+        return ([(caractere, indice, indice + 1) for indice, caractere in enumerate(texto)], UnidadeOffset.CARACTERES)
+    palavras = list(re.finditer(r"\S+", texto))
+    unidades: list[tuple[str, int, int]] = []
+    for indice, palavra in enumerate(palavras):
+        inicio = palavra.start()
+        fim = len(texto) if indice + 1 == len(palavras) else palavras[indice + 1].start()
+        unidades.append((texto[inicio:fim], indice, indice + 1))
+    return unidades, UnidadeOffset.PALAVRAS
+
+
+def _segmentos_elemento(
+    elemento: ElementoChunkInput, entrada: ChunkingInput, avisos: list[str]
+) -> list[_Segmento]:
+    texto = elemento.conteudo_normalizado
+    quantidade = len(texto) if entrada.config.unidade is UnidadeChunk.CARACTERES else len(re.findall(r"\S+", texto))
+    if quantidade <= entrada.config.tamanho_maximo:
+        return [_Segmento(elemento, texto)]
+    if not entrada.config.allow_hard_split:
+        avisos.append(
+            f"elemento {elemento.elemento_id} excede o limite máximo e foi preservado sem divisão segura"
+        )
+        return [_Segmento(elemento, texto)]
+
+    unidades, unidade_offset = _unidades(texto, entrada)
+    if not unidades:
+        return [_Segmento(elemento, texto)]
+    segmentos: list[_Segmento] = []
+    overlap = entrada.config.sobreposicao
+    limite = entrada.config.tamanho_maximo
+    passo = max(1, limite - overlap)
+    indice = 0
+    while indice < len(unidades):
+        fim_indice = min(indice + limite, len(unidades))
+        inicio_char = _offset_caracteres(unidades, indice, texto)
+        fim_char = len(texto) if fim_indice == len(unidades) else _offset_fim(unidades, fim_indice - 1)
+        segmentos.append(
+            _Segmento(
+                elemento,
+                texto[inicio_char:fim_char],
+                indice,
+                fim_indice,
+                True,
+            )
+        )
+        if fim_indice == len(unidades):
+            break
+        indice += passo
+    avisos.append(
+        f"elemento {elemento.elemento_id} dividido com hard split autorizado em unidade {unidade_offset.value}"
+    )
+    return segmentos
+
+
+def _offset_caracteres(unidades: list[tuple[str, int, int]], indice: int, texto: str) -> int:
+    del texto
+    if indice == 0:
+        return 0
+    return _offset_fim(unidades, indice - 1)
+
+
+def _offset_fim(unidades: list[tuple[str, int, int]], indice: int) -> int:
+    return sum(len(unidade[0]) for unidade in unidades[: indice + 1])
+
+
+def _localizacao(elemento: ElementoChunkInput) -> tuple[tuple[str, Any], ...]:
+    descritor = _descritor(elemento)
+    valores: list[tuple[str, Any]] = []
+    if descritor.secao_hierarquia is not None:
+        valores.append(("secao", descritor.secao_hierarquia))
+    for nome in ("pagina", "linha_inicio", "linha_fim"):
+        valor = getattr(descritor, nome)
+        if valor is not None:
+            valores.append((nome, valor))
+    valores.extend(descritor.metadados_estruturais)
+    return tuple(sorted(valores))
+
+
+def _span(segmento: _Segmento, unidade: UnidadeOffset | None) -> ChunkSourceSpan:
+    inicio = segmento.inicio_normalizado
+    fim = segmento.fim_normalizado
+    hash_conteudo = calcular_element_content_hash(segmento.texto)
+    return ChunkSourceSpan(
+        elemento_id=segmento.elemento.elemento_id,
+        element_anchor=segmento.elemento.identidade.element_anchor,
+        papel=PapelSpan.CONTEUDO,
+        localizacao=_localizacao(segmento.elemento),
+        offset_normalizado_inicio=inicio,
+        offset_normalizado_fim=fim,
+        unidade_offset=unidade,
+        hash_conteudo_normalizado=hash_conteudo,
+        parcial=segmento.parcial,
+        offsets_mapeados=False,
+    )
+
+
+def _criar_draft(
+    segmentos: list[_Segmento], entrada: ChunkingInput, generation_id: str, ordinal: int
+) -> ChunkDraft:
+    conteudo = "\n\n".join(segmento.texto for segmento in segmentos)
+    unidade = UnidadeOffset.CARACTERES if entrada.config.unidade is UnidadeChunk.CARACTERES else UnidadeOffset.PALAVRAS
+    spans = tuple(_span(segmento, unidade if segmento.parcial else None) for segmento in segmentos)
+    conteudo_hash = calcular_element_content_hash(conteudo)
+    span_identidades = [
+        {
+            "elemento_id": span.elemento_id,
+            "anchor": span.element_anchor,
+            "inicio": span.offset_normalizado_inicio,
+            "fim": span.offset_normalizado_fim,
+            "parcial": span.parcial,
+        }
+        for span in spans
+    ]
+    chunk_fingerprint = sha256_canonical(
+        {
+            "contrato": "chunk-fingerprint-v1",
+            "config_hash": entrada.config.config_hash,
+            "conteudo_hash": conteudo_hash,
+            "spans": span_identidades,
+        }
+    )
+    chunk_id = sha256_canonical(
+        {
+            "contrato": "chunk-id-v1",
+            "documento_sha256": entrada.documento_sha256,
+            "generation_id": generation_id,
+            "ordinal": ordinal,
+            "chunk_fingerprint": chunk_fingerprint,
+        }
+    )
+    primeiro = segmentos[0].elemento
+    descritor = _descritor(primeiro)
+    return ChunkDraft(
+        generation_id=generation_id,
+        estrategia_versao=entrada.config.estrategia_versao,
+        versao_algoritmo=entrada.config.versao_algoritmo,
+        config_hash=entrada.config.config_hash,
+        chunk_id=chunk_id,
+        chunk_fingerprint=chunk_fingerprint,
+        conteudo_indexavel=conteudo,
+        spans=spans,
+        tipo_semantico=_tipo(primeiro),
+        secao=descritor.secao_hierarquia,
+        avisos=(),
+    )
+
+
+def chunk_documento(entrada: ChunkingInput) -> ChunkingResult:
+    """Agrupa elementos em drafts determinísticos respeitando fronteiras semânticas."""
+    avisos: list[str] = []
+    generation_id = sha256_canonical(
+        {
+            "contrato": "chunk-generation-v1",
+            "input_hash": entrada.input_hash,
+            "config_hash": entrada.config.config_hash,
+        }
+    )
+    if not entrada.elementos:
+        return ChunkingResult(
+            generation_id,
+            entrada.config,
+            EstadoChunking.CONCLUIDA,
+            avisos=("entrada sem elementos; nenhum chunk criado",),
+            input_hash=entrada.input_hash,
+        )
+
+    segmentos: list[_Segmento] = []
+    for elemento in entrada.elementos:
+        partes = _segmentos_elemento(elemento, entrada, avisos)
+        for parte in partes:
+            if segmentos and not _pode_agrupar(segmentos[-1].elemento, parte.elemento):
+                segmentos.append(_Segmento(parte.elemento, "", None, None, False))
+            segmentos.append(parte)
+
+    drafts: list[ChunkDraft] = []
+    atual: list[_Segmento] = []
+    tamanho_atual = 0
+    ordinal = 0
+    for segmento in segmentos:
+        if not segmento.texto and not segmento.parcial:
+            if atual:
+                ordinal += 1
+                drafts.append(_criar_draft(atual, entrada, generation_id, ordinal))
+                atual = []
+                tamanho_atual = 0
+            continue
+        tamanho = len(segmento.texto) if entrada.config.unidade is UnidadeChunk.CARACTERES else len(re.findall(r"\S+", segmento.texto))
+        if atual and (tamanho_atual + tamanho > entrada.config.tamanho_maximo):
+            ordinal += 1
+            drafts.append(_criar_draft(atual, entrada, generation_id, ordinal))
+            atual = []
+            tamanho_atual = 0
+        atual.append(segmento)
+        tamanho_atual += tamanho
+    if atual:
+        ordinal += 1
+        drafts.append(_criar_draft(atual, entrada, generation_id, ordinal))
+
+    for draft in drafts:
+        tamanho = len(draft.conteudo_indexavel) if entrada.config.unidade is UnidadeChunk.CARACTERES else len(re.findall(r"\S+", draft.conteudo_indexavel))
+        if tamanho < entrada.config.tamanho_minimo:
+            avisos.append(f"chunk {draft.chunk_id} abaixo do mínimo por fronteira semântica")
+    if entrada.config.sobreposicao and not entrada.config.allow_hard_split:
+        avisos.append("sobreposição mantida em zero entre unidades semânticas independentes")
+
+    return ChunkingResult(
+        generation_id,
+        entrada.config,
+        EstadoChunking.CONCLUIDA,
+        tuple(drafts),
+        tuple(avisos),
+        input_hash=entrada.input_hash,
+    )
+
+
+gerar_chunks = chunk_documento

@@ -1,5 +1,6 @@
 """Primitivas determinísticas para identidade e rastreabilidade."""
 
+from .chunking import chunk_documento, gerar_chunks
 from .contratos_chunking import (
     ChunkDraft,
     ChunkingConfig,
@@ -51,6 +52,8 @@ __all__ = [
     "calcular_element_content_hash",
     "calcular_element_fingerprint",
     "canonical_json_bytes",
+    "chunk_documento",
+    "gerar_chunks",
     "identificar_elemento",
     "sha256_bytes",
     "sha256_canonical",
