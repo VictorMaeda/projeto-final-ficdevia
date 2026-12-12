@@ -44,6 +44,9 @@ from engenharia_dados.banco.modelos_dados import (
     RegistroDLQ,
 )
 from engenharia_dados.banco.repositorio_chunking import LeaseError, LeaseRepository
+from engenharia_dados.banco.repositorio_persistencia_chunking import (
+    RepositorioPersistenciaChunkingSQLAlchemy,
+)
 from engenharia_dados.banco.repositorios_dados import (
     RepositorioAcervoEstruturado,
     RepositorioCatalogo,
@@ -87,6 +90,7 @@ __all__ = [
     "RepositorioCatalogo",
     "RepositorioGold",
     "RepositorioPersistenciaChunking",
+    "RepositorioPersistenciaChunkingSQLAlchemy",
     "RepositorioPipelineAuditoria",
     "ResultadoPersistenciaChunking",
     "VersaoDocumentoIncompativel",
