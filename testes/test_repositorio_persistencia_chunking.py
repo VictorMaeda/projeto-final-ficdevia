@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from hashlib import sha256
 
 import pytest
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from sqlalchemy import select
 from backend.banco.conexao import Base
 from engenharia_dados.banco.conexao_dados import criar_engine_dados, criar_fabrica_sessao_dados
 from engenharia_dados.banco.contratos_repositorio_chunking import (
+    ConflitoIdempotenciaChunking,
     EntradaPersistenciaChunking,
     IntegridadeChunkingInvalida,
     PosseChunking,
@@ -19,7 +21,7 @@ from engenharia_dados.banco.modelos_dados import DocumentoElemento, DocumentoVer
 from engenharia_dados.banco.repositorio_persistencia_chunking import (
     RepositorioPersistenciaChunkingSQLAlchemy,
 )
-from engenharia_dados.identidade.chunking import chunk_documento
+from engenharia_dados.identidade.chunking import calcular_generation_id, chunk_documento
 from engenharia_dados.identidade.contratos_chunking import (
     ChunkingConfig,
     ChunkingInput,
@@ -69,7 +71,7 @@ def contexto():
             secao_hierarquia="secao-1",
             pagina=1,
             conteudo_texto=texto,
-            elemento_hash=identidade.element_fingerprint,
+            elemento_hash=sha256(f"1:1:None::{texto}".encode()).hexdigest(),
         )
         session.add(elemento)
         session.flush()
@@ -115,6 +117,30 @@ def contexto():
         )
         yield session, entrada_persistencia, geracao
     engine.dispose()
+
+
+def _entrada_chunking(session, entrada_persistencia, *, config=None):
+    elemento_id = entrada_persistencia.resultado.drafts[0].spans[0].elemento_id
+    elemento = session.get(DocumentoElemento, elemento_id)
+    assert elemento is not None
+    descritor = DescritorElemento(
+        tipo_elemento=elemento.tipo_elemento,
+        secao_hierarquia=elemento.secao_hierarquia,
+        pagina=elemento.pagina,
+    )
+    return ChunkingInput(
+        versao_documento_id=entrada_persistencia.versao_documento_id,
+        documento_sha256=HASH_A,
+        config=config or entrada_persistencia.resultado.config,
+        elementos=(
+            ElementoChunkInput(
+                elemento_id=elemento_id,
+                identidade=identificar_elemento(descritor, elemento.conteudo_texto),
+                conteudo_normalizado=elemento.conteudo_texto,
+                descritor=descritor,
+            ),
+        ),
+    )
 
 
 def test_validar_entrada_valida_sem_escritas(contexto):
@@ -225,3 +251,149 @@ def test_persistir_e_concluir_ainda_nao_escreve(contexto):
 
     assert geracao.estado == "processando"
     assert session.scalar(select(DocumentoGeracaoChunking.quantidade_chunks)) == 0
+
+
+def test_criar_ou_obter_geracao_reutiliza_identidade(contexto):
+    session, entrada_persistencia, existente = contexto
+    entrada = _entrada_chunking(session, entrada_persistencia)
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    obtida = repo.criar_ou_obter_geracao(
+        entrada,
+        estrategia_versao=entrada.config.estrategia_versao,
+        versao_algoritmo=entrada.config.versao_algoritmo,
+        versao_serializacao="canonical-json-v1",
+        contrato_identidade="chunk-id-v3",
+    )
+    assert obtida.id == existente.id
+    assert obtida.generation_id == entrada_persistencia.posse.generation_id
+
+
+def test_criar_ou_obter_geracao_cria_pendente_e_reutiliza(contexto):
+    session, entrada_persistencia, existente = contexto
+    session.delete(existente)
+    session.flush()
+    entrada = _entrada_chunking(session, entrada_persistencia)
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    criada = repo.criar_ou_obter_geracao(
+        entrada,
+        estrategia_versao=entrada.config.estrategia_versao,
+        versao_algoritmo=entrada.config.versao_algoritmo,
+        versao_serializacao="canonical-json-v1",
+        contrato_identidade="chunk-id-v3",
+    )
+    assert criada.estado == "pendente"
+    assert criada.versao_documento_id == entrada.versao_documento_id
+    assert criada.input_hash == entrada.input_hash
+    assert criada.config_hash == entrada.config.config_hash
+    assert criada.versao_serializacao == "canonical-json-v1"
+    assert criada.contrato_identidade == "chunk-id-v3"
+    session.flush()
+    segunda = repo.criar_ou_obter_geracao(
+        entrada,
+        estrategia_versao=entrada.config.estrategia_versao,
+        versao_algoritmo=entrada.config.versao_algoritmo,
+        versao_serializacao="canonical-json-v1",
+        contrato_identidade="chunk-id-v3",
+    )
+    assert segunda.id == criada.id
+    assert session.scalars(select(DocumentoGeracaoChunking)).all() == [criada]
+
+
+def test_nova_configuracao_preserva_geracao_anterior(contexto):
+    session, entrada_persistencia, anterior = contexto
+    config = replace(entrada_persistencia.resultado.config, tamanho_alvo=90)
+    entrada = _entrada_chunking(session, entrada_persistencia, config=config)
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    nova = repo.criar_ou_obter_geracao(
+        entrada,
+        estrategia_versao=entrada.config.estrategia_versao,
+        versao_algoritmo=entrada.config.versao_algoritmo,
+        versao_serializacao="canonical-json-v1",
+        contrato_identidade="chunk-id-v3",
+    )
+    assert nova.id != anterior.id
+    assert nova.estado == "pendente"
+    assert session.get(DocumentoGeracaoChunking, anterior.id) is anterior
+
+
+def test_criar_ou_obter_geracao_rejeita_sha_antes_da_escrita(contexto):
+    session, entrada_persistencia, _ = contexto
+    entrada = ChunkingInput(
+        versao_documento_id=entrada_persistencia.versao_documento_id,
+        documento_sha256="b" * 64,
+        config=entrada_persistencia.resultado.config,
+        elementos=(),
+    )
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    with pytest.raises(VersaoDocumentoIncompativel, match="SHA-256"):
+        repo.criar_ou_obter_geracao(
+            entrada,
+            estrategia_versao=entrada.config.estrategia_versao,
+            versao_algoritmo=entrada.config.versao_algoritmo,
+            versao_serializacao="canonical-json-v1",
+            contrato_identidade="chunk-id-v3",
+        )
+
+
+@pytest.mark.parametrize(
+    ("campo", "valor"),
+    [
+        ("input_hash", "b" * 64),
+        ("config_hash", "b" * 64),
+        ("versao_algoritmo", "algoritmo-diferente"),
+        ("versao_serializacao", "canonical-json-v2"),
+        ("contrato_identidade", "chunk-id-v4"),
+        ("estrategia_versao", "estrategia-diferente"),
+    ],
+)
+def test_criar_ou_obter_geracao_rejeita_conflito_de_identidade(contexto, campo, valor):
+    session, entrada_persistencia, geracao = contexto
+    entrada = _entrada_chunking(session, entrada_persistencia)
+    original = getattr(geracao, campo)
+    setattr(geracao, campo, valor)
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    with pytest.raises(ConflitoIdempotenciaChunking):
+        repo.criar_ou_obter_geracao(
+            entrada,
+            estrategia_versao=entrada.config.estrategia_versao,
+            versao_algoritmo=entrada.config.versao_algoritmo,
+            versao_serializacao="canonical-json-v1",
+            contrato_identidade="chunk-id-v3",
+        )
+    assert getattr(geracao, campo) == valor
+    setattr(geracao, campo, original)
+
+
+@pytest.mark.parametrize("estado", ["pendente", "processando", "concluida", "falha", "cancelada"])
+def test_criar_ou_obter_geracao_preserva_estado_historico(contexto, estado):
+    session, entrada_persistencia, geracao = contexto
+    geracao.estado = estado
+    if estado == "concluida":
+        geracao.concluido_em = datetime.now(UTC)
+    if estado == "cancelada":
+        geracao.cancelado_em = datetime.now(UTC)
+        geracao.motivo_cancelamento = "teste"
+    session.flush()
+    entrada = _entrada_chunking(session, entrada_persistencia)
+    tentativa = geracao.tentativa_atual
+    token = geracao.fencing_token
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    obtida = repo.criar_ou_obter_geracao(
+        entrada,
+        estrategia_versao=entrada.config.estrategia_versao,
+        versao_algoritmo=entrada.config.versao_algoritmo,
+        versao_serializacao="canonical-json-v1",
+        contrato_identidade="chunk-id-v3",
+    )
+    assert obtida is geracao
+    assert obtida.estado == estado
+    assert obtida.tentativa_atual == tentativa
+    assert obtida.fencing_token == token
+
+
+def test_formula_de_generation_id_continua_canonica(contexto):
+    _, entrada, _ = contexto
+    assert calcular_generation_id(
+        entrada.resultado.input_hash,
+        entrada.resultado.config.config_hash,
+    ) == entrada.resultado.generation_id

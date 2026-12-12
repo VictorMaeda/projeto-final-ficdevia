@@ -45,6 +45,17 @@ desta identidade. A geração continua registrada no draft para rastreabilidade.
 """
 
 
+def calcular_generation_id(input_hash: str, config_hash: str) -> str:
+    """Calcula o identificador canônico de uma geração de chunking."""
+    return sha256_canonical(
+        {
+            "contrato": "chunk-generation-v1",
+            "input_hash": input_hash,
+            "config_hash": config_hash,
+        }
+    )
+
+
 @dataclass(frozen=True)
 class _Segmento:
     elemento: ElementoChunkInput
@@ -356,13 +367,7 @@ def _criar_draft(
 def chunk_documento(entrada: ChunkingInput) -> ChunkingResult:
     """Agrupa elementos em drafts determinísticos respeitando fronteiras semânticas."""
     avisos: list[str] = []
-    generation_id = sha256_canonical(
-        {
-            "contrato": "chunk-generation-v1",
-            "input_hash": entrada.input_hash,
-            "config_hash": entrada.config.config_hash,
-        }
-    )
+    generation_id = calcular_generation_id(entrada.input_hash, entrada.config.config_hash)
     if not entrada.elementos:
         return ChunkingResult(
             generation_id,

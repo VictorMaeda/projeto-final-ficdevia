@@ -18,8 +18,12 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from engenharia_dados.identidade.chunking import representar_span_para_proveniencia
+from engenharia_dados.identidade.chunking import (
+    calcular_generation_id,
+    representar_span_para_proveniencia,
+)
 from engenharia_dados.identidade.contratos_chunking import (
+    ChunkingInput,
     ChunkingResult,
     EstadoChunking,
     PapelSpan,
@@ -28,6 +32,7 @@ from engenharia_dados.identidade.contratos_chunking import (
 from engenharia_dados.identidade.serializacao_canonica import sha256_canonical
 
 from .contratos_repositorio_chunking import (
+    ConflitoIdempotenciaChunking,
     EntradaPersistenciaChunking,
     IntegridadeChunkingInvalida,
     RepositorioPersistenciaChunking,
@@ -51,6 +56,117 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
 
     def __init__(self, sessao: Session) -> None:
         self.sessao = sessao
+
+    def criar_ou_obter_geracao(
+        self,
+        entrada: ChunkingInput,
+        *,
+        estrategia_versao: str,
+        versao_algoritmo: str,
+        versao_serializacao: str,
+        contrato_identidade: str,
+    ) -> DocumentoGeracaoChunking:
+        """Cria ou recupera uma geração após validar sua identidade documental.
+
+        A operação não adquire lease nem confirma a transação. Consultas e
+        validações ocorrem sob ``no_autoflush``; o ``flush`` só acontece para
+        uma geração nova, depois de todas as verificações. Conflitos de
+        inserção concorrente devem ser tratados pelo chamador com rollback.
+        """
+        if not isinstance(entrada, ChunkingInput):
+            raise TypeError("entrada deve ser ChunkingInput")
+        for nome, valor in (
+            ("estrategia_versao", estrategia_versao),
+            ("versao_algoritmo", versao_algoritmo),
+            ("versao_serializacao", versao_serializacao),
+            ("contrato_identidade", contrato_identidade),
+        ):
+            if not isinstance(valor, str) or not valor.strip():
+                raise ValueError(f"{nome} deve ser texto não vazio")
+        if estrategia_versao != entrada.config.estrategia_versao:
+            raise IntegridadeChunkingInvalida("estratégia divergente da configuração")
+        if versao_algoritmo != entrada.config.versao_algoritmo:
+            raise IntegridadeChunkingInvalida("algoritmo divergente da configuração")
+
+        input_hash = entrada.input_hash
+        config_canonica = entrada.config.representacao_canonica()
+        config_hash = entrada.config.config_hash
+        generation_id = calcular_generation_id(input_hash, config_hash)
+
+        with self.sessao.no_autoflush:
+            versao = self.sessao.get(DocumentoVersao, entrada.versao_documento_id)
+            fonte = (
+                None
+                if versao is None
+                else self.sessao.get(FonteAcervo, versao.fonte_id)
+            )
+            existentes = {
+                elemento.id: elemento
+                for elemento in self.sessao.scalars(
+                    select(DocumentoElemento).where(
+                        DocumentoElemento.versao_documento_id == entrada.versao_documento_id
+                    )
+                ).all()
+            } if versao is not None else {}
+            geracao = self.sessao.scalar(
+                select(DocumentoGeracaoChunking).where(
+                    DocumentoGeracaoChunking.generation_id == generation_id
+                )
+            )
+
+        if versao is None:
+            raise VersaoDocumentoIncompativel("versão documental não encontrada")
+        if fonte is None:
+            raise VersaoDocumentoIncompativel("fonte documental não encontrada")
+        if entrada.documento_sha256 != versao.sha256:
+            raise VersaoDocumentoIncompativel(
+                "documento_sha256 diverge do SHA-256 da versão documental"
+            )
+
+        ids_entrada = {elemento.elemento_id for elemento in entrada.elementos}
+        if ids_entrada != set(existentes):
+            raise VersaoDocumentoIncompativel(
+                "elementos da entrada não correspondem integralmente à versão"
+            )
+        ordem_persistida = [
+            elemento.id
+            for elemento in sorted(existentes.values(), key=lambda item: item.ordem)
+        ]
+        if [elemento.elemento_id for elemento in entrada.elementos] != ordem_persistida:
+            raise VersaoDocumentoIncompativel(
+                "ordem dos elementos da entrada diverge da versão persistida"
+            )
+        # ``DocumentoElemento.elemento_hash`` é o hash legado dos extratores
+        # (contexto + texto), enquanto ``element_fingerprint`` pertence ao
+        # contrato estrutural do chunking. Sem os mesmos dados do extrator não
+        # há equivalência comprovável; a validação limita-se a existência,
+        # versão e ordem dos elementos.
+
+        valores_identidade = {
+            "generation_id": generation_id,
+            "versao_documento_id": versao.id,
+            "estrategia_versao": estrategia_versao,
+            "versao_algoritmo": versao_algoritmo,
+            "config_canonica": config_canonica,
+            "config_hash": config_hash,
+            "input_hash": input_hash,
+            "versao_serializacao": versao_serializacao,
+            "contrato_identidade": contrato_identidade,
+        }
+        if geracao is not None:
+            if any(
+                getattr(geracao, campo) != valor
+                for campo, valor in valores_identidade.items()
+            ):
+                raise ConflitoIdempotenciaChunking(
+                    "generation_id já existe com identidade divergente"
+                )
+            return geracao
+
+        geracao = DocumentoGeracaoChunking(**valores_identidade, estado="pendente")
+        self.sessao.add(geracao)
+        self.sessao.flush()
+        return geracao
 
     def validar_entrada(self, entrada: EntradaPersistenciaChunking) -> None:
         """Valida a entrada e os vínculos documentais sem alterar o banco."""
