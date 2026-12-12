@@ -14,7 +14,7 @@ VERSAO_ESQUEMA_RESPOSTA = "1.0.0"
 class DecisaoRevisao(StrEnum):
     APROVADA = "aprovada"
     REPROVADA = "reprovada"
-    CORRECAO_SOLICITADA = "correcao_solicitada"
+    CORRECAO = "correcao"
 
 
 class DadosRevisao(BaseModel):
@@ -36,6 +36,7 @@ class DicionarioResposta(BaseModel):
     pendencias: list[str] = Field(default_factory=list)
     resultado_proposto: str | None = Field(default=None)
     minuta_resposta: str | None = Field(default=None)
+    resposta_publica: str | None = Field(default=None)
     versao: int = Field(default=1, ge=1)
     situacao: SituacaoSolicitacao = Field(default=SituacaoSolicitacao.AGUARDANDO_REVISAO)
     revisao: DadosRevisao | None = Field(default=None)
@@ -43,6 +44,7 @@ class DicionarioResposta(BaseModel):
 
     @model_validator(mode="after")
     def conferir_aprovacao(self) -> "DicionarioResposta":
+        texto_publico = (self.resposta_publica or self.minuta_resposta or "").strip()
         if self.situacao in (SituacaoSolicitacao.APROVADA, SituacaoSolicitacao.RESPONDIDA):
             if self.revisao is None:
                 raise ValueError("Precisa ter revisao humana para aprovar ou responder.")
@@ -50,17 +52,21 @@ class DicionarioResposta(BaseModel):
                 raise ValueError("A decisao da revisao precisa ser aprovada.")
             if self.revisao.versao_revisada != self.versao:
                 raise ValueError("A versao alterada precisa passar por nova revisao.")
+            if not texto_publico:
+                raise ValueError("Falta preencher o texto da minuta_resposta / resposta_publica.")
+            self.resposta_publica = texto_publico
             if not self.minuta_resposta or not self.minuta_resposta.strip():
-                raise ValueError("Falta preencher o texto da minuta_resposta.")
+                self.minuta_resposta = texto_publico
         return self
 
     def pode_publicar(self) -> bool:
+        texto_publico = (self.resposta_publica or self.minuta_resposta or "").strip()
         return (
             self.situacao in (SituacaoSolicitacao.APROVADA, SituacaoSolicitacao.RESPONDIDA)
             and self.revisao is not None
             and self.revisao.decisao == DecisaoRevisao.APROVADA
             and self.revisao.versao_revisada == self.versao
-            and bool(self.minuta_resposta and self.minuta_resposta.strip())
+            and bool(texto_publico)
         )
 
 
@@ -80,14 +86,14 @@ class RespostaPublica(BaseModel):
         if not dicionario.pode_publicar():
             raise ValueError("A resposta so pode ir para o cidadao depois de aprovada.")
         assert dicionario.revisao is not None
-        assert dicionario.minuta_resposta is not None
+        texto_final = (dicionario.resposta_publica or dicionario.minuta_resposta or "").strip()
         return cls(
             protocolo=dicionario.protocolo,
             categoria=dicionario.categoria,
             situacao=dicionario.situacao,
             versao_aprovada=dicionario.versao,
             resultado=dicionario.resultado_proposto,
-            resposta_final=dicionario.minuta_resposta,
+            resposta_final=texto_final,
             pendencias=list(dicionario.pendencias),
             fontes=list(dicionario.fontes),
             aprovada_em=dicionario.revisao.data_revisao,

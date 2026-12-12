@@ -1,4 +1,4 @@
-# funcoes base de leitura e gravacao no banco
+# funcoes base de leitura e gravacao no banco operacional
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -13,6 +13,7 @@ from backend.banco.modelos import (
     Solicitacao,
     Solicitante,
 )
+from backend.dominio.seduc.servicos import CodigoServico
 from backend.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
 from backend.esquemas.dicionario_resposta import (
     DadosRevisao,
@@ -25,7 +26,11 @@ from backend.esquemas.solicitacao import (
     NovoSolicitante,
     SituacaoSolicitacao,
 )
-from backend.servicos.estados import mudar_estado
+from backend.servicos.estados import (
+    definir_contexto_sessao_pg,
+    mudar_estado,
+    trigger_historico_ativo,
+)
 
 
 class ErroAcessoNegado(PermissionError):
@@ -83,10 +88,19 @@ class RepositorioSolicitacao:
                 return existente
 
         protocolo = gerar_protocolo(self.sessao)
+        servico_codigo = (
+            dados.categoria.value if dados.categoria != CodigoServico.OUTROS else None
+        )
+        definir_contexto_sessao_pg(
+            self.sessao,
+            autor_id=autor_id or str(dados.solicitante_id),
+            motivo="Solicitacao recebida",
+        )
         solicitacao = Solicitacao(
             protocolo=protocolo,
             solicitante_id=dados.solicitante_id,
             categoria=dados.categoria.value,
+            servico_codigo=servico_codigo,
             situacao=SituacaoSolicitacao.RECEBIDA.value,
             canal_origem=dados.canal_origem,
             texto_solicitacao=dados.texto_solicitacao,
@@ -96,15 +110,16 @@ class RepositorioSolicitacao:
         self.sessao.add(solicitacao)
         self.sessao.flush()
 
-        historico = HistoricoEstado(
-            solicitacao_id=solicitacao.id,
-            situacao_anterior=None,
-            situacao_nova=SituacaoSolicitacao.RECEBIDA.value,
-            motivo="Solicitacao recebida",
-            autor_id=autor_id or str(dados.solicitante_id),
-        )
-        self.sessao.add(historico)
-        self.sessao.flush()
+        if not trigger_historico_ativo(self.sessao):
+            historico = HistoricoEstado(
+                solicitacao_id=solicitacao.id,
+                situacao_anterior=None,
+                situacao_nova=SituacaoSolicitacao.RECEBIDA.value,
+                motivo="Solicitacao recebida",
+                autor_id=autor_id or str(dados.solicitante_id),
+            )
+            self.sessao.add(historico)
+            self.sessao.flush()
         return solicitacao
 
     def buscar_por_protocolo(
@@ -212,7 +227,7 @@ class RepositorioDicionario:
         destinos = {
             DecisaoRevisao.APROVADA: SituacaoSolicitacao.APROVADA,
             DecisaoRevisao.REPROVADA: SituacaoSolicitacao.REPROVADA,
-            DecisaoRevisao.CORRECAO_SOLICITADA: SituacaoSolicitacao.EM_CORRECAO,
+            DecisaoRevisao.CORRECAO: SituacaoSolicitacao.EM_CORRECAO,
         }
         nova_situacao = destinos[decisao]
 
@@ -228,14 +243,19 @@ class RepositorioDicionario:
         conteudo = dic_atual.model_dump()
         if minuta_editada is not None:
             conteudo["minuta_resposta"] = minuta_editada
+            conteudo["resposta_publica"] = minuta_editada
+        elif decisao == DecisaoRevisao.APROVADA and not conteudo.get("resposta_publica"):
+            conteudo["resposta_publica"] = conteudo.get("minuta_resposta")
         conteudo["situacao"] = nova_situacao
         conteudo["revisao"] = dados_revisao.model_dump()
 
         dic_atualizado = DicionarioResposta.model_validate(conteudo)
 
+        # Atualiza dados_json (com resposta_publica) antes de inserir RevisaoHumana,
+        # respeitando tg_proteger_dicionario e tg_validar_revisao no Postgres.
         registro_dic.situacao = nova_situacao.value
         registro_dic.dados_json = dic_atualizado.model_dump(mode="json")
-        registro_dic.publicavel = dic_atualizado.pode_publicar()
+        self.sessao.flush()
 
         revisao_salva = RevisaoHumana(
             solicitacao_id=solicitacao.id,
@@ -248,6 +268,15 @@ class RepositorioDicionario:
             criado_em=agora,
         )
         self.sessao.add(revisao_salva)
+        self.sessao.flush()
+
+        # No Postgres tg_marcar_aprovacao atualiza publicavel automaticamente;
+        # em outros dialetos garantimos o mesmo estado apos a revisao existir.
+        if self.sessao.get_bind().dialect.name != "postgresql":
+            registro_dic.publicavel = dic_atualizado.pode_publicar()
+            self.sessao.flush()
+        else:
+            self.sessao.refresh(registro_dic)
 
         mudar_estado(
             self.sessao,
@@ -318,11 +347,3 @@ class RepositorioAuditoria:
         self.sessao.add(registro)
         self.sessao.flush()
         return registro
-
-    def listar_eventos(self, protocolo: str) -> list[EventoAuditoria]:
-        consulta = (
-            select(EventoAuditoria)
-            .where(EventoAuditoria.protocolo == protocolo)
-            .order_by(EventoAuditoria.id.asc())
-        )
-        return list(self.sessao.scalars(consulta).all())

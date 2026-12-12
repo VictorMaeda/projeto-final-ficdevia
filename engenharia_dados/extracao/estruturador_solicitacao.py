@@ -7,11 +7,17 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.banco.modelos import Anexo, DicionarioRespostaTabela, Solicitacao
+from backend.banco.modelos import (
+    Anexo,
+    DicionarioRespostaTabela,
+    ExtracaoDocumento,
+    Pendencia,
+    Solicitacao,
+)
 from backend.banco.repositorios import RepositorioAuditoria, RepositorioDicionario
 from backend.dominio.seduc.servicos import CodigoServico
 from backend.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
-from backend.esquemas.dicionario_resposta import DicionarioResposta
+from backend.esquemas.dicionario_resposta import VERSAO_ESQUEMA_RESPOSTA, DicionarioResposta
 from backend.esquemas.solicitacao import FormatoEntrada, SituacaoSolicitacao
 from backend.servicos.estados import mudar_estado
 from engenharia_dados.banco.repositorios_dados import RepositorioPipelineAuditoria
@@ -106,8 +112,29 @@ class ProcessadorSolicitacaoDados:
         *,
         usar_openai_estruturacao: bool = False,
         autor_id: str = "pipeline_dados",
+        minuta_padrao: str | None = None,
+        resultado_proposto: str | None = None,
+        fontes_extras: list[dict[str, Any]] | None = None,
     ) -> DicionarioResposta | None:
         """Executa extracao, validacao, estruturacao RF10 e auditoria RF12 de forma idempotente."""
+        inicio = time.monotonic()
+
+        if SituacaoSolicitacao(solicitacao.situacao) in (
+            SituacaoSolicitacao.RECEBIDA,
+            SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO,
+            SituacaoSolicitacao.EM_CORRECAO,
+            SituacaoSolicitacao.ERRO_PROCESSAMENTO,
+            SituacaoSolicitacao.REPROVADA,
+            SituacaoSolicitacao.RESPONDIDA,
+        ):
+            mudar_estado(
+                self.sessao,
+                solicitacao,
+                SituacaoSolicitacao.EM_PROCESSAMENTO,
+                motivo="Inicio do processamento de dados e extracao documental",
+                autor_id=autor_id,
+            )
+
         ja_existe_versao = self.sessao.scalar(
             select(DicionarioRespostaTabela).where(
                 DicionarioRespostaTabela.solicitacao_id == solicitacao.id,
@@ -117,23 +144,7 @@ class ProcessadorSolicitacaoDados:
         if ja_existe_versao is not None:
             return DicionarioResposta.model_validate(ja_existe_versao.dados_json)
 
-        inicio = time.monotonic()
         batch_id = f"sol-{solicitacao.protocolo}-v{solicitacao.versao_atual}-{uuid4().hex[:6]}"
-
-        if SituacaoSolicitacao(solicitacao.situacao) in (
-            SituacaoSolicitacao.RECEBIDA,
-            SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO,
-            SituacaoSolicitacao.EM_CORRECAO,
-            SituacaoSolicitacao.ERRO_PROCESSAMENTO,
-            SituacaoSolicitacao.REPROVADA,
-        ):
-            mudar_estado(
-                self.sessao,
-                solicitacao,
-                SituacaoSolicitacao.EM_PROCESSAMENTO,
-                motivo="Inicio do processamento de dados e extracao documental",
-                autor_id=autor_id,
-            )
 
         dados_anexos: list[dict[str, Any]] = []
         fontes_rastreadas: list[dict[str, Any]] = []
@@ -168,6 +179,42 @@ class ProcessadorSolicitacaoDados:
                 )
                 anexo.status_leitura = "extraido"
                 anexo.erro_leitura = None
+
+                metodo_tabela = {
+                    "pdf_textual": "texto",
+                    "pdf_digitalizado": "ocr",
+                    "audio": "transcricao",
+                    "docx": "docx",
+                    "xlsx": "xlsx",
+                    "csv": "csv",
+                    "json": "json",
+                    "texto": "texto",
+                }.get(resultado.formato, "texto")
+                if "ocr" in resultado.metodo_extracao.lower():
+                    metodo_tabela = "ocr"
+
+                for el in resultado.elementos[:50]:
+                    ref = f"{anexo.nome_original}"
+                    if el.pagina:
+                        ref += f" · pág. {el.pagina}"
+                    if el.linha_inicio:
+                        ref += f" · linha {el.linha_inicio}"
+                    self.sessao.add(
+                        ExtracaoDocumento(
+                            anexo_id=anexo.id,
+                            versao=solicitacao.versao_atual,
+                            metodo=metodo_tabela,
+                            pagina=el.pagina if el.pagina and el.pagina > 0 else None,
+                            linha=el.linha_inicio if el.linha_inicio and el.linha_inicio > 0 else None,
+                            aba=el.secao_hierarquia if resultado.formato == "xlsx" else None,
+                            referencia_origem=ref,
+                            texto_extraido=el.conteudo_texto,
+                            dados_estruturados={"ordem": el.ordem, "secao": el.secao_hierarquia},
+                            inconsistencias=list(resultado.avisos),
+                            versao_esquema=VERSAO_ESQUEMA_RESPOSTA,
+                            ferramenta=resultado.metodo_extracao,
+                        )
+                    )
 
                 if resultado.texto_consolidado:
                     textos_para_estruturar.append(resultado.texto_consolidado)
@@ -257,10 +304,36 @@ class ProcessadorSolicitacaoDados:
                 versao_prompt = resp.versao_prompt
 
         categoria = CodigoServico(solicitacao.categoria)
+        if categoria != CodigoServico.OUTROS and not solicitacao.servico_codigo:
+            solicitacao.servico_codigo = categoria.value
+        campos_formulario = dict(solicitacao.dados_formulario or {})
         campos_exigidos = CAMPOS_OBRIGATORIOS_POR_SERVICO.get(categoria, ())
         for campo in campos_exigidos:
-            if not campos_estruturados.get(campo) and not dados_anexos:
+            tem_no_formulario = bool(
+                campos_formulario.get(campo)
+                or (campo == "etapa_ensino" and campos_formulario.get("etapa"))
+                or (campo == "escola_citada" and (campos_formulario.get("escola") or campos_formulario.get("escola_origem")))
+            )
+            if not campos_estruturados.get(campo) and not tem_no_formulario and not dados_anexos:
                 pendencias.append(f"Campo obrigatorio ausente para {categoria.value}: '{campo}'.")
+
+        pendencias_existentes = set(
+            self.sessao.scalars(
+                select(Pendencia.descricao).where(
+                    Pendencia.solicitacao_id == solicitacao.id,
+                    Pendencia.resolvida_em.is_(None),
+                )
+            ).all()
+        )
+        for desc_pend in pendencias:
+            if desc_pend not in pendencias_existentes:
+                self.sessao.add(
+                    Pendencia(
+                        solicitacao_id=solicitacao.id,
+                        descricao=desc_pend,
+                    )
+                )
+                pendencias_existentes.add(desc_pend)
 
         if erros_leitura > 0 and not dados_anexos and not solicitacao.texto_solicitacao:
             mudar_estado(
@@ -298,20 +371,24 @@ class ProcessadorSolicitacaoDados:
             autor_id=autor_id,
         )
 
+        if fontes_extras:
+            fontes_rastreadas.extend(fontes_extras)
+
         dicionario = DicionarioResposta(
             protocolo=solicitacao.protocolo,
             categoria=categoria,
             dados_extraidos={
                 "texto_mascarado": mascarar_pii(solicitacao.texto_solicitacao or "").texto_mascarado
                 or None,
+                "campos_formulario": campos_formulario,
                 "campos_estruturados": campos_estruturados,
                 "anexos": dados_anexos,
             },
             verificacoes=verificacoes,
             fontes=fontes_rastreadas,
             pendencias=pendencias,
-            resultado_proposto=None,
-            minuta_resposta=None,
+            resultado_proposto=resultado_proposto,
+            minuta_resposta=minuta_padrao,
             versao=solicitacao.versao_atual,
             situacao=situacao_destino,
             revisao=None,
