@@ -316,25 +316,37 @@ def chunk_documento(entrada: ChunkingInput) -> ChunkingResult:
     atual: list[_Segmento] = []
     tamanho_atual = 0
     ordinal = 0
-    for segmento in segmentos:
-        if not segmento.texto and not segmento.parcial:
-            if atual:
-                ordinal += 1
-                drafts.append(_criar_draft(atual, entrada, generation_id, ordinal))
-                atual = []
-                tamanho_atual = 0
-            continue
-        tamanho = len(segmento.texto) if entrada.config.unidade is UnidadeChunk.CARACTERES else len(re.findall(r"\S+", segmento.texto))
-        if atual and (tamanho_atual + tamanho > entrada.config.tamanho_maximo):
+
+    def fechar_atual() -> None:
+        nonlocal atual, tamanho_atual, ordinal
+        if atual:
             ordinal += 1
             drafts.append(_criar_draft(atual, entrada, generation_id, ordinal))
             atual = []
             tamanho_atual = 0
+
+    for segmento in segmentos:
+        if not segmento.texto and not segmento.parcial:
+            fechar_atual()
+            continue
+        tamanho = len(segmento.texto) if entrada.config.unidade is UnidadeChunk.CARACTERES else len(re.findall(r"\S+", segmento.texto))
+        deve_fechar = atual and (
+            segmento.parcial
+            or atual[-1].parcial
+            or tamanho_atual + tamanho > entrada.config.tamanho_maximo
+            or (
+                tamanho_atual >= entrada.config.tamanho_minimo
+                and (
+                    tamanho_atual >= entrada.config.tamanho_alvo
+                    or tamanho_atual + tamanho > entrada.config.tamanho_alvo
+                )
+            )
+        )
+        if deve_fechar:
+            fechar_atual()
         atual.append(segmento)
         tamanho_atual += tamanho
-    if atual:
-        ordinal += 1
-        drafts.append(_criar_draft(atual, entrada, generation_id, ordinal))
+    fechar_atual()
 
     for draft in drafts:
         tamanho = len(draft.conteudo_indexavel) if entrada.config.unidade is UnidadeChunk.CARACTERES else len(re.findall(r"\S+", draft.conteudo_indexavel))

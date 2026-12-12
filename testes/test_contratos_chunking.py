@@ -15,9 +15,7 @@ from engenharia_dados.identidade.elementos import DescritorElemento, identificar
 
 
 def _config(**alteracoes) -> ChunkingConfig:
-    base = {"regras_sobreposicao": (("paragrafo", 0),), "regras_semanticas": (("lista", "preservar_item"),)}
-    base.update(alteracoes)
-    return ChunkingConfig(**base)
+    return ChunkingConfig(**alteracoes)
 
 
 def _entrada(config: ChunkingConfig | None = None) -> ChunkingInput:
@@ -66,7 +64,7 @@ def _draft(config: ChunkingConfig | None = None) -> ChunkDraft:
 
 def test_configuracao_e_hash_sao_imutaveis_e_deterministicos() -> None:
     primeira = _config()
-    segunda = _config(regras_sobreposicao=(("paragrafo", 0),))
+    segunda = _config()
     assert primeira.representacao_canonica() == segunda.representacao_canonica()
     assert primeira.config_hash == segunda.config_hash
     with pytest.raises((AttributeError, TypeError)):
@@ -80,6 +78,13 @@ def test_configuracao_rejeita_limites_inconsistentes() -> None:
         ChunkingConfig(tamanho_maximo=100, sobreposicao=100)
     with pytest.raises(TypeError):
         ChunkingConfig(unidade="palavras")
+
+
+def test_configuracao_rejeita_regras_ainda_nao_suportadas() -> None:
+    with pytest.raises(ValueError, match="não são suportadas"):
+        ChunkingConfig(regras_semanticas=(("lista", "preservar_item"),))
+    with pytest.raises(ValueError, match="não são suportadas"):
+        ChunkingConfig(regras_sobreposicao=(("paragrafo", 1),))
 
 
 def test_span_distingue_conteudo_de_contexto_e_valida_offsets() -> None:

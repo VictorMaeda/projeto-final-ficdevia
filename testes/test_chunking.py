@@ -8,6 +8,7 @@ from engenharia_dados.identidade.contratos_chunking import (
     ChunkingInput,
     ElementoChunkInput,
     PapelSpan,
+    UnidadeChunk,
 )
 from engenharia_dados.identidade.elementos import DescritorElemento, identificar_elemento
 
@@ -205,3 +206,65 @@ def test_ids_estruturais_iguais_permitam_agrupamento(tipo, metadados) -> None:
     )
     assert len(resultado.drafts) == 1
     assert resultado.drafts[0].conteudo_indexavel == "primeirosegundo"
+
+
+def test_tamanho_alvo_fecha_preferencialmente() -> None:
+    elementos = [_elemento(1, "um dois"), _elemento(2, "três quatro")]
+    resultado = chunk_documento(
+        _entrada(elementos, tamanho_minimo=1, tamanho_alvo=3, tamanho_maximo=10, sobreposicao=0)
+    )
+    assert [draft.conteudo_indexavel for draft in resultado.drafts] == ["um dois", "três quatro"]
+
+
+def test_tamanho_minimo_evita_fechamento_prematuro() -> None:
+    elementos = [_elemento(1, "um"), _elemento(2, "dois"), _elemento(3, "três")]
+    resultado = chunk_documento(
+        _entrada(elementos, tamanho_minimo=3, tamanho_alvo=3, tamanho_maximo=10, sobreposicao=0)
+    )
+    assert len(resultado.drafts) == 1
+    assert resultado.drafts[0].conteudo_indexavel == "umdoistrês"
+
+
+def test_limite_maximo_fecha_chunk_antes_de_exceder() -> None:
+    elementos = [_elemento(1, "um dois"), _elemento(2, "três quatro")]
+    resultado = chunk_documento(
+        _entrada(elementos, tamanho_minimo=1, tamanho_alvo=3, tamanho_maximo=3, sobreposicao=0)
+    )
+    assert len(resultado.drafts) == 2
+    assert all(len(draft.conteudo_indexavel.split()) <= 3 for draft in resultado.drafts)
+
+
+def test_unidade_em_caracteres_respeita_alvo_e_maximo() -> None:
+    resultado = chunk_documento(
+        _entrada(
+            [_elemento(1, "abcd"), _elemento(2, "efgh")],
+            unidade=UnidadeChunk.CARACTERES,
+            tamanho_minimo=1,
+            tamanho_alvo=5,
+            tamanho_maximo=6,
+            sobreposicao=0,
+        )
+    )
+    assert [draft.conteudo_indexavel for draft in resultado.drafts] == ["abcd", "efgh"]
+
+
+def test_overlap_fica_restrito_a_segmentos_do_mesmo_elemento() -> None:
+    texto = " ".join(f"palavra{i}" for i in range(7))
+    resultado = chunk_documento(
+        _entrada(
+            [_elemento(1, texto)],
+            tamanho_minimo=1,
+            tamanho_alvo=3,
+            tamanho_maximo=3,
+            sobreposicao=1,
+            allow_hard_split=True,
+        )
+    )
+    assert len(resultado.drafts) == 3
+    assert all(len(draft.spans) == 1 for draft in resultado.drafts)
+    assert all(draft.spans[0].elemento_id == 1 for draft in resultado.drafts)
+    assert (
+        resultado.drafts[0].spans[0].offset_normalizado_fim
+        - resultado.drafts[1].spans[0].offset_normalizado_inicio
+        == 1
+    )

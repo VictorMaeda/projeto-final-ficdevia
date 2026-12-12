@@ -111,6 +111,10 @@ class ChunkingConfig:
             raise ValueError("sobreposicao deve ser menor que tamanho_maximo")
         if not isinstance(self.allow_hard_split, bool):
             raise TypeError("allow_hard_split deve ser booleano")
+        if self.regras_sobreposicao or self.regras_semanticas:
+            raise ValueError(
+                "regras_semanticas e regras_sobreposicao ainda não são suportadas; mantenha-as vazias"
+            )
         object.__setattr__(self, "regras_sobreposicao", _normalizar_pares(self.regras_sobreposicao, "regras_sobreposicao"))
         object.__setattr__(self, "regras_semanticas", _normalizar_pares(self.regras_semanticas, "regras_semanticas"))
 
