@@ -6,6 +6,11 @@ from engenharia_dados.banco.conexao_dados import (
     criar_tabelas_dados,
     garantir_schemas_postgres,
 )
+from engenharia_dados.banco.modelos_chunking import (
+    DocumentoChunk,
+    DocumentoChunkSpan,
+    DocumentoGeracaoChunking,
+)
 from engenharia_dados.banco.modelos_dados import (
     DimDre,
     DimEscolaMt,
@@ -36,7 +41,10 @@ __all__ = [
     "DimDre",
     "DimEscolaMt",
     "DimServicoSeduc",
+    "DocumentoChunk",
+    "DocumentoChunkSpan",
     "DocumentoElemento",
+    "DocumentoGeracaoChunking",
     "DocumentoVersao",
     "FatoAgendaSecretario",
     "FatoCensoEscolarMt",

@@ -98,6 +98,9 @@ class DocumentoElemento(Base):
     __tablename__ = "documentos_elementos"
     __table_args__ = (
         UniqueConstraint("versao_documento_id", "ordem", name="uq_elemento_versao_ordem"),
+        UniqueConstraint(
+            "id", "versao_documento_id", name="uq_elemento_id_versao_documento"
+        ),
         Index("ix_elemento_hash", "elemento_hash"),
         {"schema": "acervo_estruturado"},
     )

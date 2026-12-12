@@ -42,6 +42,7 @@ def garantir_schemas_postgres(engine: Engine) -> None:
 def criar_tabelas_dados(engine: Engine) -> None:
     """Garante schemas (em Postgres) e cria todas as tabelas registradas no Base."""
     import backend.banco.modelos  # noqa: F401
+    import engenharia_dados.banco.modelos_chunking
     import engenharia_dados.banco.modelos_dados  # noqa: F401
 
     garantir_schemas_postgres(engine)
