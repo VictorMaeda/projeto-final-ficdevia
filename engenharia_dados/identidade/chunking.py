@@ -21,13 +21,21 @@ from .elementos import DescritorElemento, calcular_element_content_hash
 from .serializacao_canonica import sha256_canonical
 
 LEGACY_CHUNK_FINGERPRINT_CONTRACT_VERSION = "chunk-fingerprint-v1"
-"""Versão anterior, preservada para leitura de resultados já gerados."""
+"""Versão histórica preservada para referência documental.
+
+Esta constante não garante leitura, migração ou compatibilidade com registros
+persistidos nessa versão.
+"""
 
 CHUNK_FINGERPRINT_CONTRACT_VERSION = "chunk-fingerprint-v2"
 """Versão do fingerprint lógico, sem referências de persistência redundantes."""
 
 LEGACY_CHUNK_ID_CONTRACT_VERSION = "chunk-id-v2"
-"""Versão anterior da identidade vinculada à versão documental."""
+"""Versão histórica preservada para referência documental.
+
+Esta constante não garante leitura, migração ou compatibilidade com registros
+persistidos nessa versão.
+"""
 
 CHUNK_ID_CONTRACT_VERSION = "chunk-id-v3"
 """Versão da identidade: versão documental e fingerprint lógico do chunk.
@@ -94,10 +102,12 @@ def representar_span_para_proveniencia(span: ChunkSourceSpan) -> dict[str, Any]:
 
 
 def representar_span_para_identidade(span: ChunkSourceSpan) -> dict[str, Any]:
-    """Compatibilidade: representa a proveniência completa do span.
+    """Função legada de compatibilidade que retorna proveniência completa.
 
-    Novos cálculos de identidade lógica devem usar
-    :func:`representar_span_para_fingerprint`.
+    A função é mantida para consumidores existentes e não calcula a identidade
+    lógica. Novos consumidores devem usar
+    :func:`representar_span_para_fingerprint` para identidade lógica ou
+    :func:`representar_span_para_proveniencia` para auditoria e rastreabilidade.
     """
     return representar_span_para_proveniencia(span)
 

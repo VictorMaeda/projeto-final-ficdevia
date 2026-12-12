@@ -327,6 +327,15 @@ def test_contratos_de_identidade_dos_chunks_sao_versionados() -> None:
     assert LEGACY_CHUNK_FINGERPRINT_CONTRACT_VERSION == "chunk-fingerprint-v1"
 
 
+def test_mesma_composicao_em_versoes_documentais_tem_fingerprint_igual_e_id_diferente() -> None:
+    elementos = (_elemento(1, "conteúdo estável", secao="A"),)
+    config = ChunkingConfig(tamanho_minimo=1, tamanho_alvo=10, tamanho_maximo=10, sobreposicao=0)
+    primeira = chunk_documento(ChunkingInput(1, "a" * 64, config, elementos))
+    segunda = chunk_documento(ChunkingInput(2, "b" * 64, config, elementos))
+    assert primeira.drafts[0].chunk_fingerprint == segunda.drafts[0].chunk_fingerprint
+    assert primeira.drafts[0].chunk_id != segunda.drafts[0].chunk_id
+
+
 def test_representacao_de_span_preserva_proveniencia_e_nulos() -> None:
     span = ChunkSourceSpan(
         elemento_id=7,
