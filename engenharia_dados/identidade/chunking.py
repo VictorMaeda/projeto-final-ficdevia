@@ -77,30 +77,46 @@ def _chave_lista(elemento: ElementoChunkInput) -> Any:
     return metadados.get("lista") or metadados.get("lista_id")
 
 
+def _tem_id_estrutural(elemento: ElementoChunkInput, *nomes: str) -> bool:
+    metadados = _metadados(elemento)
+    return any(metadados.get(nome) is not None for nome in nomes) or metadados.get("id_estrutural") is not None
+
+
 def _pode_agrupar(anterior: ElementoChunkInput, atual: ElementoChunkInput) -> bool:
     """Permite agrupamento somente dentro da mesma fronteira semântica."""
+    if anterior.descritor is None or atual.descritor is None:
+        return False
     if _secao(anterior) != _secao(atual):
         return False
     if _eh_tabela(anterior) or _eh_tabela(atual):
-        return _eh_tabela(anterior) and _eh_tabela(atual) and _chave_tabela(anterior) == _chave_tabela(atual)
+        return (_eh_tabela(anterior) and _eh_tabela(atual)
+                and _tem_id_estrutural(anterior, "tabela_idx")
+                and _tem_id_estrutural(atual, "tabela_idx")
+                and _chave_tabela(anterior) == _chave_tabela(atual))
     if _eh_artigo(anterior) or _eh_artigo(atual):
-        return _eh_artigo(anterior) and _eh_artigo(atual) and _chave_artigo(anterior) == _chave_artigo(atual)
+        return (_eh_artigo(anterior) and _eh_artigo(atual)
+                and _tem_id_estrutural(anterior, "artigo")
+                and _tem_id_estrutural(atual, "artigo")
+                and _chave_artigo(anterior) == _chave_artigo(atual))
     if _eh_lista(anterior) or _eh_lista(atual):
-        return _eh_lista(anterior) and _eh_lista(atual) and _chave_lista(anterior) == _chave_lista(atual)
+        return (_eh_lista(anterior) and _eh_lista(atual)
+                and _tem_id_estrutural(anterior, "lista", "lista_id")
+                and _tem_id_estrutural(atual, "lista", "lista_id")
+                and _chave_lista(anterior) == _chave_lista(atual))
     if _tipo(anterior).startswith("secao") or _tipo(atual).startswith("secao"):
         return False
     return _tipo(anterior) == _tipo(atual) or {_tipo(anterior), _tipo(atual)} <= {"paragrafo", "bloco", "desconhecido"}
 
 
-def _unidades(texto: str, config: ChunkingInput) -> tuple[list[tuple[str, int, int]], UnidadeOffset]:
+def _unidades(texto: str, config: ChunkingInput) -> tuple[list[tuple[str, int, int, int, int]], UnidadeOffset]:
     if config.config.unidade is UnidadeChunk.CARACTERES:
-        return ([(caractere, indice, indice + 1) for indice, caractere in enumerate(texto)], UnidadeOffset.CARACTERES)
+        return ([(caractere, indice, indice + 1, indice, indice + 1) for indice, caractere in enumerate(texto)], UnidadeOffset.CARACTERES)
     palavras = list(re.finditer(r"\S+", texto))
-    unidades: list[tuple[str, int, int]] = []
+    unidades: list[tuple[str, int, int, int, int]] = []
     for indice, palavra in enumerate(palavras):
         inicio = palavra.start()
         fim = len(texto) if indice + 1 == len(palavras) else palavras[indice + 1].start()
-        unidades.append((texto[inicio:fim], indice, indice + 1))
+        unidades.append((texto[inicio:fim], indice, indice + 1, inicio, fim))
     return unidades, UnidadeOffset.PALAVRAS
 
 
@@ -147,15 +163,31 @@ def _segmentos_elemento(
     return segmentos
 
 
-def _offset_caracteres(unidades: list[tuple[str, int, int]], indice: int, texto: str) -> int:
+def _offset_caracteres(unidades: list[tuple[str, int, int, int, int]], indice: int, texto: str) -> int:
     del texto
-    if indice == 0:
-        return 0
-    return _offset_fim(unidades, indice - 1)
+    return 0 if indice == 0 else unidades[indice][3]
 
 
-def _offset_fim(unidades: list[tuple[str, int, int]], indice: int) -> int:
-    return sum(len(unidade[0]) for unidade in unidades[: indice + 1])
+def _offset_fim(unidades: list[tuple[str, int, int, int, int]], indice: int) -> int:
+    return unidades[indice][4]
+
+
+def _aviso_fronteira(anterior: ElementoChunkInput, atual: ElementoChunkInput) -> str | None:
+    if anterior.descritor is None or atual.descritor is None:
+        return f"elementos {anterior.elemento_id}/{atual.elemento_id} sem descritor estrutural; preservados em chunks separados"
+    if ((_eh_tabela(anterior) or _eh_tabela(atual))
+            and (not _tem_id_estrutural(anterior, "tabela_idx")
+                 or not _tem_id_estrutural(atual, "tabela_idx"))):
+        return "elementos de tabela sem identificador suficiente; preservados em chunks separados"
+    if ((_eh_artigo(anterior) or _eh_artigo(atual))
+            and (not _tem_id_estrutural(anterior, "artigo")
+                 or not _tem_id_estrutural(atual, "artigo"))):
+        return "artigos sem identificador suficiente; preservados em chunks separados"
+    if ((_eh_lista(anterior) or _eh_lista(atual))
+            and (not _tem_id_estrutural(anterior, "lista", "lista_id")
+                 or not _tem_id_estrutural(atual, "lista", "lista_id"))):
+        return "itens de lista sem identificador suficiente; preservados em chunks separados"
+    return None
 
 
 def _localizacao(elemento: ElementoChunkInput) -> tuple[tuple[str, Any], ...]:
@@ -192,7 +224,8 @@ def _span(segmento: _Segmento, unidade: UnidadeOffset | None) -> ChunkSourceSpan
 def _criar_draft(
     segmentos: list[_Segmento], entrada: ChunkingInput, generation_id: str, ordinal: int
 ) -> ChunkDraft:
-    conteudo = "\n\n".join(segmento.texto for segmento in segmentos)
+    # Não inserir separadores sintéticos sem proveniência documental.
+    conteudo = "".join(segmento.texto for segmento in segmentos)
     unidade = UnidadeOffset.CARACTERES if entrada.config.unidade is UnidadeChunk.CARACTERES else UnidadeOffset.PALAVRAS
     spans = tuple(_span(segmento, unidade if segmento.parcial else None) for segmento in segmentos)
     conteudo_hash = calcular_element_content_hash(conteudo)
@@ -264,6 +297,9 @@ def chunk_documento(entrada: ChunkingInput) -> ChunkingResult:
         partes = _segmentos_elemento(elemento, entrada, avisos)
         for parte in partes:
             if segmentos and not _pode_agrupar(segmentos[-1].elemento, parte.elemento):
+                aviso = _aviso_fronteira(segmentos[-1].elemento, parte.elemento)
+                if aviso is not None:
+                    avisos.append(aviso)
                 segmentos.append(_Segmento(parte.elemento, "", None, None, False))
             segmentos.append(parte)
 

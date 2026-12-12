@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from .elementos import DescritorElemento, IdentidadeElemento
+from .elementos import DescritorElemento, IdentidadeElemento, calcular_element_content_hash
 from .serializacao_canonica import canonical_json_bytes, sha256_canonical
 
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -218,6 +218,8 @@ class ElementoChunkInput:
             raise TypeError("conteudo_normalizado deve ser string")
         if self.descritor is not None and not isinstance(self.descritor, DescritorElemento):
             raise TypeError("descritor deve ser DescritorElemento ou None")
+        if calcular_element_content_hash(self.conteudo_normalizado) != self.identidade.element_content_hash:
+            raise ValueError("conteudo_normalizado não corresponde ao element_content_hash da identidade")
 
 
 @dataclass(frozen=True)
@@ -258,6 +260,15 @@ class ChunkingInput:
                         "element_anchor": elemento.identidade.element_anchor,
                         "element_content_hash": elemento.identidade.element_content_hash,
                         "element_fingerprint": elemento.identidade.element_fingerprint,
+                        "conteudo_processado_hash": calcular_element_content_hash(elemento.conteudo_normalizado),
+                        "descritor": None if elemento.descritor is None else {
+                            "tipo_elemento": elemento.descritor.tipo_elemento,
+                            "secao_hierarquia": elemento.descritor.secao_hierarquia,
+                            "pagina": elemento.descritor.pagina,
+                            "linha_inicio": elemento.descritor.linha_inicio,
+                            "linha_fim": elemento.descritor.linha_fim,
+                            "metadados_estruturais": dict(elemento.descritor.metadados_estruturais),
+                        },
                     }
                     for elemento in self.elementos
                 ],

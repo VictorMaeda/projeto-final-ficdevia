@@ -1,5 +1,7 @@
 import re
 
+import pytest
+
 from engenharia_dados.identidade.chunking import chunk_documento
 from engenharia_dados.identidade.contratos_chunking import (
     ChunkingConfig,
@@ -110,3 +112,65 @@ def test_mesma_entrada_produz_resultado_deterministico() -> None:
     assert primeiro == segundo
     assert primeiro.generation_id == segundo.generation_id
     assert primeiro.drafts[0].chunk_id == segundo.drafts[0].chunk_id
+
+
+def test_conteudo_deve_corresponder_a_identidade() -> None:
+    identidade = identificar_elemento(DescritorElemento(tipo_elemento="paragrafo"), "original")
+    with pytest.raises(ValueError, match="não corresponde"):
+        ElementoChunkInput(1, identidade, "alterado", DescritorElemento(tipo_elemento="paragrafo"))
+
+
+def test_input_hash_considera_conteudo_processado() -> None:
+    primeiro = _entrada([_elemento(1, "conteúdo A")])
+    segundo = _entrada([_elemento(1, "conteúdo B")])
+    assert primeiro.input_hash != segundo.input_hash
+
+
+@pytest.mark.parametrize(
+    ("tipo", "metadados", "mensagem"),
+    [
+        ("artigo", {}, "artigos sem identificador"),
+        ("item_lista", {}, "itens de lista sem identificador"),
+        ("linha_tabela", {}, "elementos de tabela sem identificador"),
+    ],
+)
+def test_estruturas_sem_identificador_nao_sao_agrupadas(tipo, metadados, mensagem) -> None:
+    elementos = [_elemento(1, "primeiro", tipo, **metadados), _elemento(2, "segundo", tipo, **metadados)]
+    resultado = _entrada(elementos, tamanho_minimo=1, tamanho_alvo=100, tamanho_maximo=100)
+    chunks = chunk_documento(resultado)
+    assert len(chunks.drafts) == 2
+    assert any(mensagem in aviso for aviso in chunks.avisos)
+
+
+def test_elementos_sem_descritor_nao_sao_agrupados() -> None:
+    identidade_1 = identificar_elemento(DescritorElemento(tipo_elemento="desconhecido"), "um")
+    identidade_2 = identificar_elemento(DescritorElemento(tipo_elemento="desconhecido"), "dois")
+    entrada = _entrada([
+        ElementoChunkInput(1, identidade_1, "um"),
+        ElementoChunkInput(2, identidade_2, "dois"),
+    ], tamanho_minimo=1, tamanho_alvo=100, tamanho_maximo=100)
+    resultado = chunk_documento(entrada)
+    assert len(resultado.drafts) == 2
+    assert any("sem descritor estrutural" in aviso for aviso in resultado.avisos)
+
+
+def test_hard_split_preserva_trechos_e_offsets_com_espacos_unicode() -> None:
+    texto = "  Árvore,  azul!\nlinha\tfinal.  "
+    resultado = chunk_documento(_entrada([
+        _elemento(1, texto),
+    ], tamanho_minimo=1, tamanho_alvo=2, tamanho_maximo=2, sobreposicao=1, allow_hard_split=True))
+    palavras = list(re.finditer(r"\S+", texto))
+    for draft in resultado.drafts:
+        span = draft.spans[0]
+        inicio = 0 if span.offset_normalizado_inicio == 0 else palavras[span.offset_normalizado_inicio].start()
+        fim_indice = span.offset_normalizado_fim
+        fim = len(texto) if fim_indice == len(palavras) else palavras[fim_indice].start()
+        assert draft.conteudo_indexavel == texto[inicio:fim]
+
+
+def test_agrupamento_nao_insere_separador_sem_proveniencia() -> None:
+    resultado = chunk_documento(_entrada([
+        _elemento(1, "um"),
+        _elemento(2, "dois"),
+    ], tamanho_minimo=1, tamanho_alvo=100, tamanho_maximo=100, sobreposicao=0))
+    assert resultado.drafts[0].conteudo_indexavel == "umdois"
