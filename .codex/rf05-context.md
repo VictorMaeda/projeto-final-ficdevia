@@ -378,3 +378,14 @@ Auditar a frente RF08 completa e consultar novamente as branches remotas no marc
 - `git fetch origin` realizado sem alterar o working tree.
 - SHAs permaneceram inalterados: `origin/leonardo-ramos` = `92b9540f9ad0d420a23e50316d6117dfc3707011`; `origin/victor-maeda` = `8494bf2b2268f39a534e81ee3ca15212d80f466e`; `origin/gabriel-branco` = `0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191`.
 - Nenhum commit remoto novo ou dependência compartilhada nova foi identificado neste marco; migrations, agente interno, SQL e pgvector continuam fora dos incrementos atuais.
+
+## Registro adicional — composição em memória RF05/RF08/RF11
+
+- Commit: `fa3439463947059ebbd4b39d9260a5990694a76a`.
+- Adicionado teste de composição usando interfaces reais: resultado de ferramenta com evidência/citação RF05, ponte para recuperação, adaptação de métricas Gold, minuta gerencial e apresentação RF08.
+- O teste também comprova ausência explícita, conflito/revisão sem evidência factual e preservação de proveniência, versão documental, citações, período, filtros, versão de dados e limitações.
+- Evidência: 16 testes combinados aprovados; Ruff, compileall e `git diff --check` aprovados.
+- Nenhum contrato de produção foi alterado; não há Session, SQL, ORM, LLM, pgvector ou agente concreto.
+
+### Próximo incremento
+Executar auditoria consolidada de rastreabilidade dos requisitos atribuídos (RF05, RF08 e RF11), confrontando requisito oficial, implementação, testes, commits, dependências remotas e limitações antes de decidir se há novo incremento seguro.
