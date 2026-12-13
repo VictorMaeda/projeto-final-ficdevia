@@ -567,3 +567,12 @@ Os contratos e integrações em memória sob responsabilidade de Fabricio possue
 - Nenhum `chunk_id`, `generation_id`, fingerprint, versão documental ou autorização é inferido de `trecho_id`/`identificador`.
 - Evidências: 32 testes combinados aprovados; Ruff, `compileall` e `git diff --check` restrito aprovados.
 - Limitação: a promoção a `EvidenciaRecuperada` continua dependente de vínculo formal entre `acervo_trechos`, geração RF05, chunk e versão documental.
+
+## Incremento RF05 — promoção com proveniência explícita — 2026-12-13
+
+- Commit funcional: `473355b0de7fe4e9acd106e459b7ede2e2513466` (`feat(rf05): valida proveniencia de trechos vetoriais`).
+- Arquivos: `engenharia_dados/recuperacao/adaptador_proveniencia_trechos.py`, export em `recuperacao/__init__.py` e `testes/test_adaptador_proveniencia_trechos.py`.
+- `promover_trechos_com_proveniencia()` exige mapa externo `trecho_id -> EvidenciaRecuperada`, valida conteúdo literal, duplicidades e agrega citações na ordem dos trechos. Ausência ou divergência retorna `CONFLITO`; vazio retorna `AUSENCIA`.
+- Nenhuma identidade RF05 é inferida do trecho físico; evidências extras no mapa são ignoradas.
+- Evidências: 33 testes combinados aprovados; Ruff, `compileall` e `git diff --check` restrito aprovados.
+- Limitação: o resolvedor real do vínculo entre `acervo_trechos` e chunks/gerações ainda depende do contrato físico do banco e não foi implementado.
