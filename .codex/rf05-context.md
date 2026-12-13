@@ -18,7 +18,7 @@ Mauro, incluindo RF08 e RF11.
 ## Estado atual
 
 - Branch: `fabricio-mauro`
-- HEAD: `27fb6b90419014a715f2f4a6fc17fe5c644f2752`
+- HEAD: `861eda120680f389725db41a1a9f1c6d42474207`
 - Índice: vazio no último levantamento
 - Contexto criado em: 2026-12-13
 - Percentual RF05 completo: não estimado; a trilha de persistência está em
@@ -115,3 +115,16 @@ atualizada após cada incremento aprovado.
 - Evidência: 268 testes direcionados aprovados; Ruff e compileall aprovados.
 - Próxima frente: investigar e planejar a persistência pública atômica de uma
   nova geração, em incremento separado.
+## Registro adicional — persistência pública de chunks
+
+- Commit: `861eda120680f389725db41a1a9f1c6d42474207`.
+- O protocolo e a implementação concreta agora expõem
+  `persistir_chunks(entrada) -> None` para validar posse e proveniência e
+  adicionar chunks/spans à unidade de trabalho da mesma sessão.
+- A operação exige geração em processamento, rejeita filhos já persistidos,
+  materializa antes de `add_all()` e preserva estado, tentativa e contagens.
+  Não executa flush, commit, rollback, conclusão ou DML.
+- Evidência: 274 testes direcionados aprovados; Ruff, compileall e
+  `git diff --check` aprovados.
+- Limitações: idempotência de nova persistência, conclusão atômica e
+  concorrência PostgreSQL permanecem pendentes.
