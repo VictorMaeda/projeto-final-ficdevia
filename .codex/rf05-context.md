@@ -432,3 +432,17 @@ Até essas decisões, os requisitos atribuídos possuem contratos puros e evidê
 - Arquivos: quatro guias em `docs/arquitetura/` e esta atualização de contexto.
 - Auditoria do `rf05_orchestrator`: aprovada para staging; nenhum erro factual impeditivo.
 - As alterações preexistentes permanecem fora do commit. O próximo passo depende de alinhamento externo sobre embeddings, schema, dashboard, PostgreSQL e agente central.
+
+## Incremento funcional RF08 — serviço de geração de minuta
+
+- Commit: `27a838547e59d9ac84a89960433a6bbc7b57ca8c` (`feat(rf08): gera minuta com provedor abstrato`).
+- Criados `engenharia_dados/relatorios/servico_minuta.py` e `testes/test_servico_minuta.py`; `engenharia_dados/relatorios/__init__.py` exporta `ProvedorTexto` e `gerar_minuta_gerencial()`.
+- O serviço recebe um `SnapshotIndicadores`, constrói instrução JSON canônica com período, filtros, versão, estado, motivo, batch, indicadores, denominadores e limitações, chama um provedor abstrato uma vez e rejeita respostas não textuais ou vazias.
+- A minuta preserva a mesma instância do snapshot e marca revisão para ausência; não calcula indicadores, não acessa SQL/Session/ORM/SDK e não valida semanticamente causalidade em texto livre.
+- Evidência: 28 testes RF08 direcionados aprovados; Ruff, compileall e `git diff --check` aprovados; auditoria do `rf05_orchestrator` aprovada após correção de `motivo` e `batch_id`.
+- Limitação: a proibição de números/tendências/causalidade inventados é instrução ao provedor, não validação semântica automática; revisão humana/dashboard e provedor concreto permanecem pendentes.
+- Alterações preexistentes no README, identidade, dependências, testes antigos, `conftest.py` e arquivo removido permaneceram fora do commit.
+
+### Próximo incremento
+
+Consultar novamente o `rf05_orchestrator` e as branches remotas antes de escolher nova implementação. RF05 físico (embeddings/consulta PostgreSQL), dashboard/revisão RF08 e agente central RF11 continuam dependências externas ou fora do escopo de Fabricio até alinhamento dos contratos compartilhados.
