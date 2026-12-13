@@ -261,3 +261,13 @@ Auditoria independente dos contratos de recuperação e, se aprovado, definiçã
 
 ### Próximo incremento
 Auditar os contratos e planejar o adaptador puro que converterá snapshots documentais em `EvidenciaRecuperada`, mantendo SQL/pgvector e seleção de candidatos fora deste incremento.
+## Registro adicional — adaptador puro de evidências RF05
+
+- Commit: `f3f6b1f7035f8b0ffd0cd825aadb28e58c3ccf7d`.
+- Criado `SnapshotEvidenciaRecuperacao` e `adaptar_snapshot_evidencia()`, reutilizando a política de elegibilidade e produzindo `EvidenciaRecuperada` apenas para candidatos elegíveis.
+- O adaptador preserva conteúdo, IDs, hashes, fingerprint, geração, ordem, citações, Unicode, `None` e metadados copiados; rejeita citações de outra versão ou chunk com motivo de proveniência inconsistente.
+- Evidência: 45 testes dedicados/combinados aprovados; Ruff, compileall e `git diff --cached --check` aprovados.
+- Limitação: ainda não há seleção de candidatos, consulta, embeddings, índice vetorial ou montagem de `ResultadoRecuperacao`.
+
+### Próximo incremento
+Auditar os contratos de recuperação, elegibilidade e adaptação; depois definir a camada de seleção/resultado somente em memória, antes de qualquer integração SQL ou pgvector.
