@@ -1,5 +1,6 @@
 """Contratos puros para relatórios gerenciais e indicadores."""
 
+from .adaptador_metricas import adaptar_metricas_gold
 from .contratos_indicadores import (
     EstadoIndicadores,
     FiltrosIndicadores,
@@ -14,4 +15,5 @@ __all__ = [
     "MinutaGerencial",
     "PeriodoIndicadores",
     "SnapshotIndicadores",
+    "adaptar_metricas_gold",
 ]
