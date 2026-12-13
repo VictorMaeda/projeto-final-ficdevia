@@ -239,3 +239,15 @@ SQLite pode validar DTOs e filtragem sequencial; PostgreSQL 16/pgvector será ne
 
 ### Próximo incremento
 Definir e testar somente os DTOs/Protocolos de entrada, evidência, citação e resultado da recuperação, sem implementar embeddings, SQL, índice vetorial ou agente. A decisão de política para `nao_confiavel` e o contrato de conflito deve ser registrada antes da implementação.
+## Registro adicional — contratos puros de recuperação RF05
+
+- Commit: `3569826b5e57e39329defe8c19b2ada476113901`.
+- Criados `engenharia_dados/recuperacao/contratos_recuperacao.py` e exports do pacote, com `EntradaRecuperacao`, `EvidenciaRecuperada`, `CitacaoRecuperada`, `ResultadoRecuperacao`, estados explícitos e `Recuperador` protocol.
+- Os DTOs são congelados, independentes de banco/pgvector/agente, validam limites, IDs, hashes, filtros, proveniência, estados de ausência/conflito e fazem cópia/normalização determinística de JSON.
+- Ausência, não confiabilidade e conflito exigem revisão e motivo; estados não utilizáveis não expõem evidências aceitas; citações agregadas devem corresponder às evidências.
+- Evidência aceita exige autorização, vigência e confiabilidade declaradas pela futura camada de recuperação. O DTO não autentica a fonte.
+- Evidência: 15 testes dedicados aprovados; Ruff, compileall e `git diff --cached --check` aprovados.
+- Limitações: nenhuma consulta ou implementação de embeddings/índice foi criada; a política de elegibilidade ainda precisa ser aplicada por adaptador consultando as entidades documentais.
+
+### Próximo incremento
+Auditoria independente dos contratos de recuperação e, se aprovado, definição da camada pura de elegibilidade/proveniência antes de qualquer integração SQL ou pgvector.
