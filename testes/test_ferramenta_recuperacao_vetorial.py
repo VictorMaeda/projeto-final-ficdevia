@@ -27,6 +27,29 @@ def test_ferramenta_executa_com_executor_injetado_e_preserva_ordem() -> None:
     assert recebido[0].limite == 2
 
 
+def test_especificacao_descreve_operacao_somente_leitura_e_campos_reais() -> None:
+    ferramenta = FerramentaRecuperacaoVetorial(lambda _: ())
+    especificacao = ferramenta.especificacao()
+    assert especificacao.nome == "recuperacao_vetorial"
+    assert especificacao.operacoes == ("buscar_acervo_vetorial",)
+    assert especificacao.somente_leitura is True
+    assert set(especificacao.schema_entrada) == {"modelo_codigo", "dimensoes", "vetor", "limite"}
+    assert set(especificacao.schema_saida) == {"trechos"}
+    assert set(especificacao.schema_saida["trechos"]["itens"]) == {
+        "trecho_id", "conteudo", "identificador", "titulo", "url_origem", "distancia"
+    }
+
+
+def test_especificacao_e_imutavel() -> None:
+    especificacao = FerramentaRecuperacaoVetorial(lambda _: ()).especificacao()
+    try:
+        especificacao.operacoes += ("outra",)
+    except AttributeError:
+        pass
+    else:
+        raise AssertionError("especificacao deve ser imutável")
+
+
 def test_ferramenta_aceita_retorno_vazio() -> None:
     resultado = FerramentaRecuperacaoVetorial(lambda solicitacao: ()).executar(_entrada(**_args()))
     assert resultado.status is StatusFerramenta.SUCESSO

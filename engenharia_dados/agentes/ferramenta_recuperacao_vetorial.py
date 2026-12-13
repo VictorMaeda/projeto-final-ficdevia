@@ -13,6 +13,7 @@ from engenharia_dados.recuperacao.consulta_vetorial import (
 from .contratos_coordenacao import (
     EntradaFerramenta,
     ErroFerramenta,
+    EspecificacaoFerramenta,
     ResultadoFerramenta,
     StatusFerramenta,
 )
@@ -26,6 +27,32 @@ class FerramentaRecuperacaoVetorial:
 
     def __init__(self, executor: Callable[[SolicitacaoConsultaVetorial], Sequence[Any]]) -> None:
         self.executor = executor
+
+    def especificacao(self) -> EspecificacaoFerramenta:
+        return EspecificacaoFerramenta(
+            nome=self.nome,
+            operacoes=(self.operacao,),
+            somente_leitura=True,
+            schema_entrada={
+                "modelo_codigo": {"tipo": "string", "obrigatorio": True},
+                "dimensoes": {"tipo": "integer", "minimo": 1, "obrigatorio": True},
+                "vetor": {"tipo": "array", "itens": "number", "obrigatorio": True},
+                "limite": {"tipo": "integer", "minimo": 1, "maximo": 100},
+            },
+            schema_saida={
+                "trechos": {
+                    "tipo": "array",
+                    "itens": {
+                        "trecho_id": "integer",
+                        "conteudo": "string",
+                        "identificador": "string",
+                        "titulo": ["string", "null"],
+                        "url_origem": ["string", "null"],
+                        "distancia": "number",
+                    },
+                }
+            },
+        )
 
     def executar(self, entrada: EntradaFerramenta) -> ResultadoFerramenta:
         if not isinstance(entrada, EntradaFerramenta):
