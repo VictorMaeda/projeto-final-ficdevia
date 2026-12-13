@@ -455,3 +455,17 @@ Consultar novamente o `rf05_orchestrator` e as branches remotas antes de escolhe
 - Bloqueio técnico: não iniciar SQL, pgvector, migrations, dashboard ou agente central sem decisões compartilhadas sobre referência física de chunks, modelo/dimensão de embeddings, contrato de consulta, persistência de execuções e integração do agente.
 - Critérios de desbloqueio: contrato físico de chunks, modelo e dimensão de embeddings, consulta vetorial/textual, responsável por `execucoes_agente`, contrato do agente com RF05/RF08, dashboard/revisão e testes PostgreSQL/pgvector.
 - As alterações preexistentes do working tree permanecem fora de commits.
+
+## Incremento funcional RF08 — validação estruturada da minuta
+
+- Commit: `b6c4e52cdcd2117f03db6d0a409cbe8798983997` (`feat(rf08): valida resposta estruturada da minuta`).
+- Adicionados `RespostaMinutaEstruturada` e `ProvedorMinutaEstruturada` em `engenharia_dados/relatorios/contratos_indicadores.py`, sem alterar `MinutaGerencial` nem quebrar `ProvedorTexto`.
+- `gerar_minuta_gerencial_estruturada()` exige resposta estruturada, texto não vazio e referências completas dos indicadores; compara valores com `canonical-json-v1`, rejeitando chaves extras/ausentes, divergências e distinções de tipo como `True` versus `1`.
+- Snapshots ausentes não aceitam indicadores referenciados e continuam exigindo revisão; o snapshot original, limitações e revisão são preservados.
+- Evidência: 39 testes RF08 relacionados aprovados; Ruff, compileall e `git diff --check` aprovados; auditoria do `rf05_orchestrator` aprovada.
+- Limitação: números adicionais escritos no texto livre não são extraídos nem validados; somente referências estruturadas são verificadas. Revisão semântica humana continua necessária.
+- Alterações preexistentes permaneceram fora do commit.
+
+### Próximo incremento
+
+Consultar o `rf05_orchestrator` para selecionar o próximo componente funcional independente, priorizando a apresentação/revisão de minutas ou uma frente RF05 de processamento que não dependa de schema externo, sem implementar dashboard, agente central, migrations ou banco externo.
