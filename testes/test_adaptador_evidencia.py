@@ -46,6 +46,7 @@ def _snapshot(**kwargs) -> SnapshotEvidenciaRecuperacao:
         "secao": "Matrícula",
         "metadados": {"origem": {"pagina": 2}},
         "relevancia": 0.9,
+        "servicos_relacionados": ("matricula", "censo"),
     }
     valores.update(kwargs)
     return SnapshotEvidenciaRecuperacao(**valores)
@@ -60,6 +61,7 @@ def test_adapta_snapshot_elegivel_preservando_campos():
     assert evidencia.generation_id == HASH
     assert evidencia.citacoes[0].elemento_id == 3
     assert evidencia.metadados == {"origem": {"pagina": 2}}
+    assert evidencia.servicos_relacionados == ("matricula", "censo")
 
 
 def test_adaptador_copia_metadados_e_preserva_none():
@@ -68,6 +70,14 @@ def test_adaptador_copia_metadados_e_preserva_none():
     metadados["a"]["b"] = 9
     assert evidencia.metadados == {"a": {"b": 1}}
     assert evidencia.sha256_documento is None
+
+
+def test_adaptador_copia_servicos_relacionados():
+    servicos = ["matricula", "censo"]
+    with pytest.raises(TypeError):
+        adaptar_snapshot_evidencia(_snapshot(servicos_relacionados=servicos))
+    evidencia = adaptar_snapshot_evidencia(_snapshot(servicos_relacionados=tuple(servicos)))
+    assert evidencia.servicos_relacionados == tuple(servicos)
 
 
 @pytest.mark.parametrize(

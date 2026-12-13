@@ -26,6 +26,15 @@ class SnapshotEvidenciaRecuperacao:
     secao: str | None = None
     metadados: dict[str, JSONValue] | None = None
     relevancia: float | None = None
+    servicos_relacionados: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.servicos_relacionados, tuple) or any(
+            not isinstance(item, str) or not item.strip() for item in self.servicos_relacionados
+        ):
+            raise TypeError("servicos_relacionados deve ser tupla de textos nao vazios")
+        if len(set(self.servicos_relacionados)) != len(self.servicos_relacionados):
+            raise ValueError("servicos_relacionados nao pode conter duplicidades")
 
 
 class CandidatoInelegivel(ValueError):
@@ -68,6 +77,7 @@ def adaptar_snapshot_evidencia(
         secao=snapshot.secao,
         metadados=deepcopy(snapshot.metadados or {}),
         relevancia=snapshot.relevancia,
+        servicos_relacionados=tuple(snapshot.servicos_relacionados),
         fonte_autorizada=True,
         fonte_vigente=True,
         fonte_confiavel=True,

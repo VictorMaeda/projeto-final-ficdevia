@@ -46,8 +46,26 @@ def test_filtro_por_fonte_e_versao():
 
 
 def test_servico_nao_e_ignorado_silenciosamente():
-    with pytest.raises(ValueError):
-        selecionar_evidencias(EntradaRecuperacao("q", servico="SED01"), (_evidencia(),))
+    resultado = selecionar_evidencias(
+        EntradaRecuperacao("q", servico="SED01"), (_evidencia(),)
+    )
+    assert resultado.estado is EstadoRecuperacao.AUSENCIA
+
+
+def test_filtro_por_servico_usa_somente_servicos_declarados():
+    candidato = _evidencia(servicos_relacionados=("SED01", "CENSO"))
+    resultado = selecionar_evidencias(EntradaRecuperacao("q", servico="SED01"), (candidato,))
+    assert resultado.estado is EstadoRecuperacao.EVIDENCIA
+    assert resultado.evidencias == (candidato,)
+
+
+def test_filtro_por_servico_combinado_com_fonte_e_versao():
+    candidato = _evidencia(codigo_documento="SED01", servicos_relacionados=("CENSO",))
+    resultado = selecionar_evidencias(
+        EntradaRecuperacao("q", servico="CENSO", fontes=("SED01",), versoes_documento=(1,)),
+        (candidato,),
+    )
+    assert resultado.estado is EstadoRecuperacao.EVIDENCIA
 
 
 def test_politicas_de_vigencia_e_confiabilidade_nao_sao_ignoradas():

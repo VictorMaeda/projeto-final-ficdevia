@@ -23,8 +23,6 @@ def selecionar_evidencias(
         raise TypeError("entrada deve ser EntradaRecuperacao")
     if not entrada.exigir_vigente or not entrada.excluir_nao_confiavel:
         raise ValueError("as politicas de vigencia e confiabilidade sao obrigatorias neste contrato")
-    if entrada.servico is not None:
-        raise ValueError("filtro por servico ainda nao possui campo semantico no contrato")
     if not isinstance(candidatos, Sequence) or isinstance(candidatos, (str, bytes)):
         raise TypeError("candidatos deve ser uma sequencia de EvidenciaRecuperada")
     if any(not isinstance(item, EvidenciaRecuperada) for item in candidatos):
@@ -42,6 +40,8 @@ def selecionar_evidencias(
     for candidato in filtrados:
         if not candidato.fonte_autorizada or not candidato.fonte_vigente or not candidato.fonte_confiavel:
             raise ValueError("candidato inelegivel nao pode ser selecionado")
+        if entrada.servico is not None and entrada.servico not in candidato.servicos_relacionados:
+            continue
         chave_documental = (
             candidato.versao_documento_id,
             candidato.chunk_id,
@@ -55,6 +55,7 @@ def selecionar_evidencias(
             candidato.sha256_documento,
             candidato.secao,
             canonical_json_bytes(candidato.metadados),
+            candidato.servicos_relacionados,
             candidato.fonte_autorizada,
             candidato.fonte_vigente,
             candidato.fonte_confiavel,

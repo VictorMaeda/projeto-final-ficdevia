@@ -56,6 +56,12 @@ def test_entrada_rejeita_filtros_duplicados():
         EntradaRecuperacao("consulta", versoes_documento=(1, 1))
 
 
+@pytest.mark.parametrize("servicos", [("",), ("SED01", "SED01"), ["SED01"]])
+def test_evidencia_rejeita_servicos_relacionados_invalidos(servicos):
+    with pytest.raises((TypeError, ValueError)):
+        _evidencia(servicos_relacionados=servicos)
+
+
 def test_citacao_e_evidencia_preservam_proveniencia_e_copia_json():
     localizacao = {"pagina": {"numero": 3}}
     citacao = CitacaoRecuperada(1, HASH, 2, HASH, 0, localizacao)

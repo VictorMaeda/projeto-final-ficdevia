@@ -169,6 +169,7 @@ class EvidenciaRecuperada:
     secao: str | None = None
     metadados: dict[str, JSONValue] = field(default_factory=dict)
     relevancia: float | None = None
+    servicos_relacionados: tuple[str, ...] = ()
     fonte_autorizada: bool = False
     fonte_vigente: bool = False
     fonte_confiavel: bool = False
@@ -188,6 +189,12 @@ class EvidenciaRecuperada:
         object.__setattr__(self, "metadados", _json_copiado(self.metadados, "metadados"))
         if self.relevancia is not None and (not isinstance(self.relevancia, (int, float)) or isinstance(self.relevancia, bool) or not math.isfinite(self.relevancia)):
             raise ValueError("relevancia deve ser numero finito ou None")
+        if not isinstance(self.servicos_relacionados, tuple) or any(
+            not isinstance(item, str) or not item.strip() for item in self.servicos_relacionados
+        ):
+            raise TypeError("servicos_relacionados deve ser tupla de textos nao vazios")
+        if len(set(self.servicos_relacionados)) != len(self.servicos_relacionados):
+            raise ValueError("servicos_relacionados nao pode conter duplicidades")
         for nome in ("fonte_autorizada", "fonte_vigente", "fonte_confiavel"):
             if not isinstance(getattr(self, nome), bool):
                 raise TypeError(f"{nome} deve ser booleano")
