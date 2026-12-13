@@ -351,3 +351,13 @@ Auditar a compatibilidade dos contratos RF11 com os contratos de evidência/cita
 
 ### Próximo incremento
 Auditar os contratos RF11/RF05 após a ponte e planejar o próximo contrato de integração em memória ou a frente RF08, sem implementar agente interno, SQL, pgvector ou migrations.
+
+## Registro adicional — cobertura endurecida dos contratos RF11
+
+- Commit: `c21f02d6a3e96005a60d2be73bb815d3ffb8f3da`.
+- Ampliados os testes de `test_contratos_coordenacao.py` para imutabilidade profunda dos JSONs de especificação, erro, resultado e checkpoint, além de limites booleanos, textuais, fracionários e fora do intervalo.
+- Evidência: 23 testes combinados de RF11/RF05 aprovados; Ruff, compileall e `git diff --check` aprovados.
+- Nenhum arquivo de produção foi alterado; agente interno, SQL, ORM, migration e `public.execucoes_agente` permanecem fora do escopo.
+
+### Próximo incremento
+Iniciar a frente RF08 de contrato puro de ordenação/apresentação da minuta, após auditoria do orquestrador, recebendo `SnapshotIndicadores` e `MinutaGerencial` sem LLM, SQL ou agente.
