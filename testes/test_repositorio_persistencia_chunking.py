@@ -743,6 +743,170 @@ def test_persistir_chunks_rejeita_geracao_com_filhos(contexto_com_posse):
         repo.persistir_chunks(entrada)
 
 
+def test_concluir_persistencia_materializada_atualiza_contagens_e_estados(
+    contexto_com_posse,
+):
+    session, entrada, geracao = contexto_com_posse
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    quantidade_elementos = geracao.quantidade_elementos
+    repo.persistir_chunks(entrada)
+    mapeamento = mapear_resultado_chunking(
+        entrada.resultado,
+        geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id,
+        versao_documento_id=entrada.versao_documento_id,
+    )
+    resultado = repo._concluir_persistencia_materializada(geracao, entrada, mapeamento)
+    tentativa = session.scalar(
+        select(DocumentoGeracaoChunkingTentativa).where(
+            DocumentoGeracaoChunkingTentativa.geracao_id == geracao.id
+        )
+    )
+    assert resultado.estado_final == "concluida"
+    assert geracao.estado == "concluida"
+    assert geracao.quantidade_chunks == 1
+    assert geracao.quantidade_spans == 1
+    assert geracao.quantidade_elementos == quantidade_elementos
+    assert tentativa is not None and tentativa.estado == "concluida"
+    assert tentativa.numero == entrada.posse.numero_tentativa
+
+
+def test_concluir_persistencia_geracao_vazia_preserva_elementos(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    entrada = replace(entrada, resultado=replace(entrada.resultado, drafts=()))
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    repo.persistir_chunks(entrada)
+    mapeamento = mapear_resultado_chunking(
+        entrada.resultado,
+        geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id,
+        versao_documento_id=entrada.versao_documento_id,
+    )
+    quantidade_elementos = geracao.quantidade_elementos
+    repo._concluir_persistencia_materializada(geracao, entrada, mapeamento)
+    assert geracao.estado == "concluida"
+    assert geracao.quantidade_chunks == 0
+    assert geracao.quantidade_spans == 0
+    assert geracao.quantidade_elementos == quantidade_elementos
+
+
+def test_concluir_persistencia_rollback_externo_desfaz_tudo(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    repo.persistir_chunks(entrada)
+    mapeamento = mapear_resultado_chunking(
+        entrada.resultado,
+        geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id,
+        versao_documento_id=entrada.versao_documento_id,
+    )
+    repo._concluir_persistencia_materializada(geracao, entrada, mapeamento)
+    session.rollback()
+    assert session.scalar(select(DocumentoChunk).where(DocumentoChunk.geracao_id == geracao.id)) is None
+    assert session.get(DocumentoGeracaoChunking, geracao.id).estado == "processando"
+
+
+def test_concluir_persistencia_nao_faz_commit_ou_rollback(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    repo.persistir_chunks(entrada)
+    mapeamento = mapear_resultado_chunking(
+        entrada.resultado,
+        geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id,
+        versao_documento_id=entrada.versao_documento_id,
+    )
+    eventos = []
+    event.listen(session, "after_commit", lambda _session: eventos.append("commit"))
+    event.listen(session, "after_rollback", lambda _session: eventos.append("rollback"))
+    repo._concluir_persistencia_materializada(geracao, entrada, mapeamento)
+    assert eventos == []
+
+
+def test_concluir_persistencia_rejeita_adulteracao_antes_do_flush(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    repo.persistir_chunks(entrada)
+    mapeamento = mapear_resultado_chunking(
+        entrada.resultado,
+        geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id,
+        versao_documento_id=entrada.versao_documento_id,
+    )
+    chunk = next(obj for obj in session.new if isinstance(obj, DocumentoChunk))
+    chunk.conteudo_indexavel = "conteudo adulterado antes do flush"
+    with pytest.raises(IntegridadeChunkingInvalida, match="conteudo_indexavel"):
+        repo._concluir_persistencia_materializada(geracao, entrada, mapeamento)
+    assert geracao.estado == "processando"
+    assert any(obj is chunk for obj in session.new)
+
+
+def test_concluir_persistencia_valida_posse_final_antes_de_qualquer_flush(
+    contexto_com_posse, monkeypatch
+):
+    session, entrada, geracao = contexto_com_posse
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    repo.persistir_chunks(entrada)
+    mapeamento = mapear_resultado_chunking(
+        entrada.resultado,
+        geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id,
+        versao_documento_id=entrada.versao_documento_id,
+    )
+    comandos = []
+
+    def observar(_conn, _cursor, statement, _parameters, _context, _executemany):
+        comando = statement.lstrip().split(None, 1)[0].upper()
+        if comando in {"INSERT", "UPDATE", "DELETE"}:
+            comandos.append(comando)
+
+    def falhar(_self, _geracao, _posse):
+        raise PosseChunkingInvalida("lease perdida antes do flush")
+
+    event.listen(session.get_bind(), "before_cursor_execute", observar)
+    monkeypatch.setattr(LeaseRepository, "validar_posse_final", falhar)
+    try:
+        with pytest.raises(PosseChunkingInvalida, match="lease perdida"):
+            repo._concluir_persistencia_materializada(geracao, entrada, mapeamento)
+    finally:
+        event.remove(session.get_bind(), "before_cursor_execute", observar)
+    assert comandos == []
+    assert geracao.estado == "processando"
+
+
+def test_concluir_persistencia_nao_flusha_objetos_nao_relacionados(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    fonte = session.scalar(select(FonteAcervo).where(FonteAcervo.codigo_documento == "DOC-PERSISTENCIA"))
+    assert fonte is not None
+    fonte.titulo = "título alterado pelo chamador"
+    novo = FonteAcervo(
+        codigo_documento="DOC-NAO-RELACIONADO",
+        titulo="pendente",
+        orgao="SEDUC",
+        tipo="norma",
+        formato="txt",
+    )
+    session.add(novo)
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    repo.persistir_chunks(entrada)
+    mapeamento = mapear_resultado_chunking(
+        entrada.resultado,
+        geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id,
+        versao_documento_id=entrada.versao_documento_id,
+    )
+    repo._concluir_persistencia_materializada(geracao, entrada, mapeamento)
+    assert novo in session.new
+    assert fonte in session.dirty
+
+
+def test_validar_posse_final_rejeita_tentativa_nao_registrada(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    session.info.pop("_rf05_posses_validadas", None)
+    with pytest.raises(PosseChunkingInvalida, match="nao foi registrada"):
+        LeaseRepository(session).validar_posse_final(geracao, entrada.posse)
+
+
 def test_compara_chunks_e_spans_persistidos_integralmente(contexto_com_posse):
     session, _entrada, geracao, mapeamento = _mapeamento_persistido(contexto_com_posse)
 

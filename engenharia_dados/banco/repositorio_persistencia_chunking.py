@@ -541,6 +541,8 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
         geracao_bloqueada: DocumentoGeracaoChunking,
         entrada: EntradaPersistenciaChunking,
         mapeamento: ResultadoMapeado,
+        *,
+        exigir_estado_concluida: bool = True,
     ) -> None:
         """Compara filhos persistidos com o resultado, sem qualquer escrita."""
         if not isinstance(geracao_bloqueada, DocumentoGeracaoChunking):
@@ -580,10 +582,11 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
                 geracao_bloqueada.versao_algoritmo == mapeamento["versao_algoritmo"],
                 "versao_algoritmo",
             )
-            exigir(
-                geracao_bloqueada.estado == "concluida",
-                "estado da geração",
-            )
+            if exigir_estado_concluida:
+                exigir(
+                    geracao_bloqueada.estado == "concluida",
+                    "estado da geração",
+                )
             for objeto in (*self.sessao.new, *self.sessao.dirty, *self.sessao.deleted):
                 if not isinstance(objeto, DocumentoChunk):
                     continue
@@ -810,6 +813,100 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
                     "a geração já possui chunks persistidos"
                 )
             self._adicionar_mapeamento_materializado(geracao_bloqueada, mapeamento)
+
+    def _concluir_persistencia_materializada(
+        self,
+        geracao_bloqueada: DocumentoGeracaoChunking,
+        entrada: EntradaPersistenciaChunking,
+        mapeamento: ResultadoMapeado,
+    ) -> ResultadoPersistenciaChunking:
+        """Valida filhos e conclui geração/tentativa na transação do chamador."""
+        if geracao_bloqueada.estado != "processando":
+            raise EstadoGeracaoChunkingInvalido(
+                "somente gerações em processamento podem ser concluídas"
+            )
+        with self.sessao.no_autoflush:
+            tentativa, agora = LeaseRepository(self.sessao).validar_posse_final(
+                geracao_bloqueada, entrada.posse
+            )
+            self._validar_materializacao_pendente(geracao_bloqueada, mapeamento)
+            geracao_bloqueada.quantidade_chunks = mapeamento["quantidade_chunks"]
+            geracao_bloqueada.quantidade_spans = mapeamento["quantidade_spans"]
+            objetos_flush: list[object] = [geracao_bloqueada, tentativa]
+            chunks = [
+                objeto
+                for objeto in self.sessao.new
+                if isinstance(objeto, DocumentoChunk)
+                and inspect(objeto).attrs.geracao_id.loaded_value == geracao_bloqueada.id
+            ]
+            objetos_flush.extend(chunks)
+            objetos_flush.extend(span for chunk in chunks for span in chunk.spans)
+            LeaseRepository(self.sessao).concluir_posse_validada(
+                geracao_bloqueada, tentativa, agora, objetos_flush=objetos_flush
+            )
+            return ResultadoPersistenciaChunking(
+                geracao_id=geracao_bloqueada.id,
+                generation_id=geracao_bloqueada.generation_id,
+                versao_documento_id=geracao_bloqueada.versao_documento_id,
+                chunks_persistidos=mapeamento["quantidade_chunks"],
+                spans_persistidos=mapeamento["quantidade_spans"],
+                worker_id=tentativa.worker_id,
+                fencing_token=tentativa.fencing_token,
+                numero_tentativa=tentativa.numero,
+                estado_final="concluida",
+            )
+
+    def _validar_materializacao_pendente(
+        self,
+        geracao_bloqueada: DocumentoGeracaoChunking,
+        mapeamento: ResultadoMapeado,
+    ) -> None:
+        """Confere objetos transitórios antes do único flush da conclusão."""
+        esperado = materializar_resultado_mapeado(mapeamento)
+        atuais = [
+            objeto
+            for objeto in self.sessao.new
+            if isinstance(objeto, DocumentoChunk)
+            and inspect(objeto).attrs.geracao_id.loaded_value == geracao_bloqueada.id
+        ]
+        if len(atuais) != len(esperado.chunks):
+            raise IntegridadeChunkingInvalida("materialização de chunks divergente")
+
+        campos_chunk = (
+            "geracao_id", "versao_documento_id", "chunk_id", "chunk_fingerprint",
+            "conteudo_indexavel", "conteudo_hash", "config_hash",
+            "ordem_apresentacao", "tipo_semantico", "secao", "contrato_identidade",
+            "metadados",
+        )
+        campos_span = (
+            "versao_documento_id", "ordem_span", "papel", "elemento_id",
+            "element_anchor", "localizacao", "offset_original_inicio",
+            "offset_original_fim", "offset_normalizado_inicio", "offset_normalizado_fim",
+            "unidade_offset", "hash_segmento_origem", "hash_conteudo_normalizado",
+            "parcial", "offsets_mapeados", "metadados_mapeamento",
+        )
+        for atual, esperado_chunk in zip(atuais, esperado.chunks, strict=True):
+            for campo in campos_chunk:
+                if not self._valores_persistidos_iguais(
+                    getattr(atual, campo), getattr(esperado_chunk, campo)
+                ):
+                    raise IntegridadeChunkingInvalida(
+                        f"materialização de chunk divergente: {campo}"
+                    )
+            spans_atuais = list(atual.spans)
+            spans_esperados = list(esperado_chunk.spans)
+            if len(spans_atuais) != len(spans_esperados):
+                raise IntegridadeChunkingInvalida("materialização de spans divergente")
+            for span_atual, span_esperado in zip(spans_atuais, spans_esperados, strict=True):
+                if span_atual.chunk is not atual:
+                    raise IntegridadeChunkingInvalida("span associado ao chunk incorreto")
+                for campo in campos_span:
+                    if not self._valores_persistidos_iguais(
+                        getattr(span_atual, campo), getattr(span_esperado, campo)
+                    ):
+                        raise IntegridadeChunkingInvalida(
+                            f"materialização de span divergente: {campo}"
+                        )
 
     def persistir_e_concluir(
         self, entrada: EntradaPersistenciaChunking

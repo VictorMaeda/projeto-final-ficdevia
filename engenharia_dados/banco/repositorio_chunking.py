@@ -112,6 +112,7 @@ class LeaseRepository:
             tentativa.lease_expires_at
         ) <= _utc_para_comparacao(agora):
             raise PosseChunkingInvalida("lease da tentativa expirado")
+        self.session.info.setdefault("_rf05_posses_validadas", {})[geracao.id] = tentativa
         return geracao
 
     @staticmethod
@@ -282,3 +283,97 @@ class LeaseRepository:
         geracao.atualizado_em = agora
         self.session.flush()
         return geracao
+
+    def concluir(
+        self,
+        geracao_id: int,
+        *,
+        worker_id: str,
+        fencing_token: int,
+        numero_tentativa: int,
+    ) -> DocumentoGeracaoChunkingTentativa:
+        """Conclui a posse atual após bloquear geração e tentativa.
+
+        A operação mantém commit e rollback sob responsabilidade do chamador.
+        O relógio é consultado somente depois dos dois bloqueios.
+        """
+        geracao = self._geracao_bloqueada(geracao_id)
+        if geracao.estado != "processando":
+            raise EstadoGeracaoChunkingInvalido("geracao nao esta processando")
+        if geracao.worker_id != worker_id or geracao.fencing_token != fencing_token:
+            raise LeaseError("worker ou fencing token sem posse atual")
+        if geracao.tentativa_atual != numero_tentativa:
+            raise LeaseError("numero da tentativa sem posse atual")
+        tentativa = self._tentativa_atual(geracao)
+        agora = self._agora()
+        self._posse_valida(
+            geracao,
+            worker_id=worker_id,
+            fencing_token=fencing_token,
+            agora=agora,
+        )
+        if tentativa.numero != numero_tentativa:
+            raise LeaseError("numero da tentativa sem posse atual")
+        if tentativa.worker_id != worker_id or tentativa.estado != "processando":
+            raise LeaseError("tentativa sem posse atual")
+        tentativa.estado = "concluida"
+        tentativa.finalizada_em = agora
+        tentativa.heartbeat_em = agora
+        tentativa.lease_expires_at = None
+        geracao.estado = "concluida"
+        geracao.concluido_em = agora
+        geracao.lease_expires_at = None
+        geracao.atualizado_em = agora
+        self.session.flush()
+        return tentativa
+
+    def validar_posse_final(
+        self,
+        geracao: DocumentoGeracaoChunking,
+        posse: PosseChunking,
+    ) -> tuple[DocumentoGeracaoChunkingTentativa, datetime]:
+        """Revalida o relógio usando as entidades já bloqueadas na transação."""
+        if geracao.id != posse.geracao_id or geracao.estado != "processando":
+            raise EstadoGeracaoChunkingInvalido("geracao nao esta processando")
+        if geracao.generation_id != posse.generation_id:
+            raise PosseChunkingInvalida("generation_id nao corresponde a geracao")
+        tentativa = self.session.info.get("_rf05_posses_validadas", {}).get(geracao.id)
+        if tentativa is None:
+            raise PosseChunkingInvalida(
+                "tentativa nao foi registrada pela validacao de posse atual"
+            )
+        agora = self._agora()
+        self._posse_valida(
+            geracao,
+            worker_id=posse.worker_id,
+            fencing_token=posse.fencing_token,
+            agora=agora,
+        )
+        if tentativa.numero != posse.numero_tentativa or tentativa.worker_id != posse.worker_id:
+            raise PosseChunkingInvalida("tentativa sem posse atual")
+        if tentativa.estado != "processando" or tentativa.lease_expires_at is None:
+            raise PosseChunkingInvalida("tentativa sem posse atual")
+        if _utc_para_comparacao(tentativa.lease_expires_at) <= _utc_para_comparacao(agora):
+            raise PosseChunkingInvalida("lease da tentativa expirado")
+        return tentativa, agora
+
+    def concluir_posse_validada(
+        self,
+        geracao: DocumentoGeracaoChunking,
+        tentativa: DocumentoGeracaoChunkingTentativa,
+        agora: datetime,
+        *,
+        objetos_flush: list[object],
+    ) -> DocumentoGeracaoChunkingTentativa:
+        """Conclui entidades já validadas sem novo lock ou leitura ORM."""
+        tentativa.estado = "concluida"
+        tentativa.finalizada_em = agora
+        tentativa.heartbeat_em = agora
+        tentativa.lease_expires_at = None
+        geracao.estado = "concluida"
+        geracao.concluido_em = agora
+        geracao.lease_expires_at = None
+        geracao.atualizado_em = agora
+        self.session.flush(objetos_flush)
+        self.session.info.get("_rf05_posses_validadas", {}).pop(geracao.id, None)
+        return tentativa
