@@ -425,3 +425,10 @@ Até essas decisões, os requisitos atribuídos possuem contratos puros e evidê
 - Foram criados os guias compartilhados `docs/arquitetura/guia-integracao-rf05.md`, `guia-integracao-rf08.md`, `guia-integracao-rf11.md` e `decisoes-rf05-rf08-rf11.md`.
 - A documentação separa fatos verificados, decisões comunicadas e pendências. Registra `public.acervo_trechos`, `public.acervo_embeddings` e `public.modelos_embedding` nas migrations remotas de Victor, sem incorporá-las.
 - O próximo passo depende de alinhamento sobre a referência física entre DocumentoChunk e acervo_trechos, embeddings/modelos/dimensões, consulta PostgreSQL, dashboard e agente central. Não iniciar novas implementações funcionais antes dessas decisões.
+
+## Commit da documentação compartilhada
+
+- Commit: `fb929faa34d708db159df3144eebeb3d9a54b7d4` (`docs: consolida arquitetura e integracao do projeto`).
+- Arquivos: quatro guias em `docs/arquitetura/` e esta atualização de contexto.
+- Auditoria do `rf05_orchestrator`: aprovada para staging; nenhum erro factual impeditivo.
+- As alterações preexistentes permanecem fora do commit. O próximo passo depende de alinhamento externo sobre embeddings, schema, dashboard, PostgreSQL e agente central.
