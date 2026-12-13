@@ -20,6 +20,7 @@ from .politica_elegibilidade import (
     SnapshotElegibilidade,
     avaliar_elegibilidade,
 )
+from .resposta_fundamentada import RespostaFundamentada, construir_resposta_fundamentada
 from .selecao import selecionar_evidencias
 
 __all__ = [
@@ -31,11 +32,13 @@ __all__ = [
     "EvidenciaRecuperada",
     "MotivoElegibilidade",
     "Recuperador",
+    "RespostaFundamentada",
     "ResultadoRecuperacao",
     "SnapshotElegibilidade",
     "SnapshotEvidenciaRecuperacao",
     "adaptar_resultado_ferramenta_recuperacao",
     "adaptar_snapshot_evidencia",
     "avaliar_elegibilidade",
+    "construir_resposta_fundamentada",
     "selecionar_evidencias",
 ]
