@@ -29,6 +29,7 @@ from .politica_elegibilidade import (
     SnapshotElegibilidade,
     avaliar_elegibilidade,
 )
+from .recuperador_vetorial import RecuperadorVetorialMemoria
 from .resposta_fundamentada import RespostaFundamentada, construir_resposta_fundamentada
 from .selecao import selecionar_evidencias
 
@@ -44,6 +45,7 @@ __all__ = [
     "EvidenciaRecuperada",
     "MotivoElegibilidade",
     "Recuperador",
+    "RecuperadorVetorialMemoria",
     "RespostaEmbeddings",
     "RespostaFundamentada",
     "ResultadoRecuperacao",
