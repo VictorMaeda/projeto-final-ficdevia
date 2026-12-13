@@ -469,3 +469,17 @@ Consultar novamente o `rf05_orchestrator` e as branches remotas antes de escolhe
 ### Próximo incremento
 
 Consultar o `rf05_orchestrator` para selecionar o próximo componente funcional independente, priorizando a apresentação/revisão de minutas ou uma frente RF05 de processamento que não dependa de schema externo, sem implementar dashboard, agente central, migrations ou banco externo.
+
+## Incremento funcional RF05 — resposta fundamentada
+
+- Commit: `0b37ba3c856d919b4e504d797286f8a8f255a9a7` (`feat(rf05): cria resposta fundamentada`).
+- Criados `RespostaFundamentada` e `construir_resposta_fundamentada()` em `engenharia_dados/recuperacao/resposta_fundamentada.py`, exportados pelo pacote de recuperação.
+- O contrato aceita texto somente com `ResultadoRecuperacao` válido; estados `AUSENCIA`, `CONFLITO` e `NAO_CONFIAVEL` exigem revisão, enquanto resposta factual depende do estado `EVIDENCIA`, preservando evidências, citações, proveniência e limitações.
+- Nenhum valor é calculado ou extraído do texto; não há Session, SQL, ORM, pgvector, LLM ou agente.
+- Evidência: 46 testes de recuperação relacionados aprovados; Ruff, compileall e `git diff --check` aprovados; auditoria do `rf05_orchestrator` aprovada.
+- Limitação herdada: alguns metadados JSON internos de `ResultadoRecuperacao` podem continuar mutáveis por referência; a resposta fundamentada não agrava nem corrige essa questão.
+- Alterações preexistentes permaneceram fora do commit.
+
+### Próximo incremento
+
+Consultar o `rf05_orchestrator` para a próxima melhoria funcional independente, possivelmente endurecimento de imutabilidade dos contratos de recuperação ou adaptação de revisão/apresentação, sem implementar agente, dashboard, migrations ou banco externo.
