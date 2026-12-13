@@ -11,6 +11,7 @@ from .contratos_indicadores import (
     RespostaMinutaEstruturada,
     SnapshotIndicadores,
 )
+from .provedor_openai_minuta import ProvedorOpenAIMinuta
 from .servico_minuta import (
     ProvedorTexto,
     gerar_minuta_gerencial,
@@ -24,6 +25,7 @@ __all__ = [
     "MinutaGerencial",
     "PeriodoIndicadores",
     "ProvedorMinutaEstruturada",
+    "ProvedorOpenAIMinuta",
     "ProvedorTexto",
     "RespostaMinutaEstruturada",
     "SnapshotIndicadores",
