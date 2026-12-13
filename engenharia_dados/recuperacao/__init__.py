@@ -7,6 +7,11 @@ from .adaptador_evidencia import (
     adaptar_snapshot_evidencia,
 )
 from .adaptador_ferramenta import adaptar_resultado_ferramenta_recuperacao
+from .consulta_vetorial import (
+    AdaptadorConsultaVetorial,
+    SolicitacaoConsultaVetorial,
+    TrechoVetorial,
+)
 from .contratos_embeddings import ErroContratoEmbedding, RespostaEmbeddings, SolicitacaoEmbedding
 from .contratos_recuperacao import (
     CitacaoRecuperada,
@@ -26,6 +31,7 @@ from .resposta_fundamentada import RespostaFundamentada, construir_resposta_fund
 from .selecao import selecionar_evidencias
 
 __all__ = [
+    "AdaptadorConsultaVetorial",
     "AdaptadorEmbeddings",
     "CandidatoInelegivel",
     "CitacaoRecuperada",
@@ -41,7 +47,9 @@ __all__ = [
     "ResultadoRecuperacao",
     "SnapshotElegibilidade",
     "SnapshotEvidenciaRecuperacao",
+    "SolicitacaoConsultaVetorial",
     "SolicitacaoEmbedding",
+    "TrechoVetorial",
     "adaptar_resultado_ferramenta_recuperacao",
     "adaptar_snapshot_evidencia",
     "avaliar_elegibilidade",
