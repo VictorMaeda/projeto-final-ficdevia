@@ -372,3 +372,9 @@ Iniciar a frente RF08 de contrato puro de ordenação/apresentação da minuta, 
 
 ### Próximo incremento
 Auditar a frente RF08 completa e consultar novamente as branches remotas no marco de integração; depois definir, se necessário, contratos de revisão/apresentação adicionais sem implementar pipeline, LLM ou banco.
+
+## Auditoria remota periódica — 2026-12-13
+
+- `git fetch origin` realizado sem alterar o working tree.
+- SHAs permaneceram inalterados: `origin/leonardo-ramos` = `92b9540f9ad0d420a23e50316d6117dfc3707011`; `origin/victor-maeda` = `8494bf2b2268f39a534e81ee3ca15212d80f466e`; `origin/gabriel-branco` = `0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191`.
+- Nenhum commit remoto novo ou dependência compartilhada nova foi identificado neste marco; migrations, agente interno, SQL e pgvector continuam fora dos incrementos atuais.
