@@ -1,5 +1,10 @@
 """Contratos puros para a recuperação contextual do RF05."""
 
+from .adaptador_evidencia import (
+    CandidatoInelegivel,
+    SnapshotEvidenciaRecuperacao,
+    adaptar_snapshot_evidencia,
+)
 from .contratos_recuperacao import (
     CitacaoRecuperada,
     EntradaRecuperacao,
@@ -16,6 +21,7 @@ from .politica_elegibilidade import (
 )
 
 __all__ = [
+    "CandidatoInelegivel",
     "CitacaoRecuperada",
     "DecisaoElegibilidade",
     "EntradaRecuperacao",
@@ -25,5 +31,7 @@ __all__ = [
     "Recuperador",
     "ResultadoRecuperacao",
     "SnapshotElegibilidade",
+    "SnapshotEvidenciaRecuperacao",
+    "adaptar_snapshot_evidencia",
     "avaliar_elegibilidade",
 ]
