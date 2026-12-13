@@ -543,3 +543,18 @@ Os contratos e integrações em memória sob responsabilidade de Fabricio possue
 - Evidência: 5 testes dedicados aprovados; Ruff, `compileall` e `git diff --check` aprovados. Não houve Session, SQL, pgvector, SDK ou agente central.
 - Ressalva: `TypeError`/`ValueError` levantados por um executor real ainda podem ser classificados como erro de argumentos; a separação deverá ser refinada quando o executor PostgreSQL for integrado.
 - Estado atual: contratos puros RF05/RF08/RF11 funcionais e commitados; integração física PostgreSQL/pgvector, vínculo DocumentoChunk–acervo_trechos e agente central continuam pendentes.
+
+## Auditoria remota periódica — 2026-12-13
+
+- `git fetch origin` confirmou novamente Victor/dev `8494bf2b2268f39a534e81ee3ca15212d80f466e`, Leonardo `92b9540f9ad0d420a23e50316d6117dfc3707011` e Gabriel `0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191`, sem commits novos nessas três frentes.
+- `origin/main` avançou para `812288173e2a4d5eceec85679b73b06a8446ccb3`, com modelos/repositorios base operacionais. A inspeção não identificou contrato específico que resolva a relação RF05 entre `DocumentoChunk` e `public.acervo_trechos`; não houve integração.
+- As alterações locais preexistentes continuam fora dos commits RF05/RF08/RF11.
+
+## Incremento RF11 — especificação executável da ferramenta vetorial — 2026-12-13
+
+- Commit funcional: `fd402e25925b0eaf88d1fef284f13e441d908933` (`feat(rf11): descreve ferramenta vetorial`).
+- Arquivos: `engenharia_dados/agentes/ferramenta_recuperacao_vetorial.py` e `testes/test_ferramenta_recuperacao_vetorial.py`.
+- A ferramenta agora expõe `especificacao()` imutável, declarando a operação somente leitura, os campos reais de entrada e a saída baseada em `TrechoVetorial`, sem prometer proveniência que a função SQL não retorna.
+- Evidências: 7 testes direcionados aprovados; Ruff, `compileall` e `git diff --check` aprovados.
+- Limitação: a ferramenta continua dependente de um executor injetado; a execução real contra PostgreSQL/pgvector e a integração com Agno permanecem pendentes.
+- Próximo incremento recomendado: selecionar, com auditoria do orquestrador, o próximo componente funcional independente de RF05/RF08/RF11.
