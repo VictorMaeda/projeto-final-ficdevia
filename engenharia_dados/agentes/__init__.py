@@ -11,6 +11,7 @@ from .contratos_coordenacao import (
     SnapshotExecucaoAgente,
     StatusFerramenta,
 )
+from .ferramenta_recuperacao_vetorial import FerramentaRecuperacaoVetorial
 
 __all__ = [
     "CoordenadorAgente",
@@ -18,6 +19,7 @@ __all__ = [
     "ErroFerramenta",
     "EspecificacaoFerramenta",
     "EstadoExecucaoAgente",
+    "FerramentaRecuperacaoVetorial",
     "LimitesExecucao",
     "ResultadoFerramenta",
     "SnapshotExecucaoAgente",
