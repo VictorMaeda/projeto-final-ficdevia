@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -39,6 +40,7 @@ from engenharia_dados.identidade.contratos_chunking import (
     UnidadeOffset,
 )
 from engenharia_dados.identidade.elementos import identificar_elemento
+from engenharia_dados.identidade.mapeamento_persistencia_chunking import mapear_resultado_chunking
 
 HASH_A = "a" * 64
 
@@ -249,8 +251,8 @@ def test_rejeita_input_hash_ausente(contexto):
         repo.validar_entrada(replace(entrada, resultado=resultado))
 
 
-def test_persistir_e_concluir_ainda_nao_escreve(contexto):
-    session, entrada, geracao = contexto
+def test_persistir_e_concluir_ainda_nao_escreve(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
     repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
 
     with pytest.raises(NotImplementedError):
@@ -258,6 +260,108 @@ def test_persistir_e_concluir_ainda_nao_escreve(contexto):
 
     assert geracao.estado == "processando"
     assert session.scalar(select(DocumentoGeracaoChunking.quantidade_chunks)) == 0
+
+
+def test_persistir_valida_posse_consistencia_e_fidelidade_em_ordem(
+    contexto_com_posse, monkeypatch
+):
+    session, entrada, geracao = contexto_com_posse
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    eventos = []
+    original_posse = repo.validar_posse
+
+    def posse(posse_recebida):
+        eventos.append("posse")
+        retorno = original_posse(posse_recebida)
+        assert retorno is geracao
+        return retorno
+
+    def consistencia(geracao_recebida, entrada_recebida, mapeamento):
+        eventos.append("consistencia")
+        assert geracao_recebida is geracao
+        assert entrada_recebida is entrada
+        assert mapeamento["generation_id"] == entrada.resultado.generation_id
+
+    def fidelidade(entrada_recebida, mapeamento):
+        eventos.append("fidelidade")
+        assert entrada_recebida is entrada
+        assert mapeamento["chunks"]
+
+    monkeypatch.setattr(repo, "validar_posse", posse)
+    monkeypatch.setattr(repo, "_validar_consistencia_geracao", consistencia)
+    monkeypatch.setattr(repo, "_validar_fidelidade_mapeamento", fidelidade)
+    for nome in ("flush", "commit", "rollback"):
+        monkeypatch.setattr(
+            session,
+            nome,
+            lambda *args, **kwargs: pytest.fail("operação transacional interna inesperada"),
+        )
+    with pytest.raises(NotImplementedError):
+        repo.persistir_e_concluir(entrada)
+    assert eventos == ["posse", "consistencia", "fidelidade"]
+
+
+def test_persistir_nao_consulta_geracao_novamente(contexto_com_posse, monkeypatch):
+    session, entrada, _geracao = contexto_com_posse
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    gets = []
+    original_get = session.get
+
+    def get(entidade, identidade, **kwargs):
+        gets.append(entidade)
+        return original_get(entidade, identidade, **kwargs)
+
+    monkeypatch.setattr(session, "get", get)
+    with pytest.raises(NotImplementedError):
+        repo.persistir_e_concluir(entrada)
+    assert DocumentoGeracaoChunking not in gets
+    assert DocumentoVersao in gets
+
+
+def test_falha_de_posse_interrompe_comparadores(contexto, monkeypatch):
+    session, entrada, _ = contexto
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    eventos = []
+
+    def falhar(_posse):
+        eventos.append("posse")
+        raise PosseChunkingInvalida("posse inválida")
+
+    monkeypatch.setattr(repo, "validar_posse", falhar)
+    monkeypatch.setattr(repo, "_validar_consistencia_geracao", lambda *args: eventos.append("consistencia"))
+    monkeypatch.setattr(repo, "_validar_fidelidade_mapeamento", lambda *args: eventos.append("fidelidade"))
+    with pytest.raises(PosseChunkingInvalida):
+        repo.persistir_e_concluir(entrada)
+    assert eventos == ["posse"]
+
+
+@pytest.mark.parametrize("falha", ["consistencia", "fidelidade"])
+def test_falha_de_comparacao_interrompe_etapa_seguinte(contexto_com_posse, monkeypatch, falha):
+    session, entrada, _geracao = contexto_com_posse
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    eventos = []
+    original_posse = repo.validar_posse
+
+    def posse(posse_recebida):
+        eventos.append("posse")
+        return original_posse(posse_recebida)
+
+    def consistencia(*args):
+        eventos.append("consistencia")
+        if falha == "consistencia":
+            raise IntegridadeChunkingInvalida("consistência inválida")
+
+    def fidelidade(*args):
+        eventos.append("fidelidade")
+        raise IntegridadeChunkingInvalida("fidelidade inválida")
+
+    monkeypatch.setattr(repo, "validar_posse", posse)
+    monkeypatch.setattr(repo, "_validar_consistencia_geracao", consistencia)
+    monkeypatch.setattr(repo, "_validar_fidelidade_mapeamento", fidelidade)
+    with pytest.raises(IntegridadeChunkingInvalida):
+        repo.persistir_e_concluir(entrada)
+    assert eventos == (["posse", "consistencia"] if falha == "consistencia"
+                       else ["posse", "consistencia", "fidelidade"])
 
 
 def test_criar_ou_obter_geracao_reutiliza_identidade(contexto):
@@ -425,6 +529,29 @@ def posse_ativa(contexto):
     return session, entrada.posse, geracao, tentativa
 
 
+@pytest.fixture
+def contexto_com_posse(contexto):
+    session, entrada, geracao = contexto
+    agora = datetime.now(UTC)
+    geracao.worker_id = entrada.posse.worker_id
+    geracao.fencing_token = entrada.posse.fencing_token
+    geracao.tentativa_atual = entrada.posse.numero_tentativa
+    geracao.lease_expires_at = agora + timedelta(minutes=5)
+    tentativa = DocumentoGeracaoChunkingTentativa(
+        geracao_id=geracao.id,
+        numero=entrada.posse.numero_tentativa,
+        worker_id=entrada.posse.worker_id,
+        fencing_token=entrada.posse.fencing_token,
+        estado="processando",
+        iniciada_em=agora,
+        heartbeat_em=agora,
+        lease_expires_at=agora + timedelta(minutes=5),
+    )
+    session.add(tentativa)
+    session.commit()
+    return session, entrada, geracao
+
+
 def test_delegacao_preserva_sessao_argumento_retorno_e_excecao(posse_ativa, monkeypatch):
     session, posse, geracao, _ = posse_ativa
     repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
@@ -532,3 +659,220 @@ def test_delegacao_preserva_transacao_e_impede_autoflush_no_relogio(posse_ativa,
     assert transacoes == ["rollback"]
     assert pendente not in session
     assert session.scalar(select(FonteAcervo.id).where(FonteAcervo.codigo_documento == "PENDENTE")) is None
+
+
+@pytest.fixture
+def dados_consistencia(contexto):
+    session, entrada, geracao = contexto
+    mapeado = mapear_resultado_chunking(
+        entrada.resultado, geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id, versao_documento_id=entrada.versao_documento_id,
+    )
+    return session, entrada, geracao, mapeado
+
+
+def test_consistencia_valida_e_pura(dados_consistencia, monkeypatch):
+    session, entrada, geracao, mapeado = dados_consistencia
+    antes = deepcopy(mapeado)
+    monkeypatch.setattr(session, "get", lambda *a, **k: pytest.fail("consulta inesperada"))
+    monkeypatch.setattr(session, "execute", lambda *a, **k: pytest.fail("consulta inesperada"))
+    monkeypatch.setattr(session, "flush", lambda *a, **k: pytest.fail("flush inesperado"))
+    RepositorioPersistenciaChunkingSQLAlchemy._validar_consistencia_geracao(geracao, entrada, mapeado)
+    assert mapeado == antes and not session.dirty
+
+
+def test_consistencia_rejeita_atributo_expirado_sem_consulta(dados_consistencia, monkeypatch):
+    session, entrada, geracao, mapeado = dados_consistencia
+    session.expire(geracao, ["config_canonica"])
+    monkeypatch.setattr(session, "execute", lambda *a, **k: pytest.fail("consulta inesperada"))
+    with pytest.raises(IntegridadeChunkingInvalida, match="não carregados"):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_consistencia_geracao(geracao, entrada, mapeado)
+
+
+def test_consistencia_vazia_valida_contexto_documental(dados_consistencia):
+    _, entrada, geracao, mapeado = dados_consistencia
+    vazio = replace(entrada.resultado, drafts=())
+    entrada = replace(entrada, resultado=vazio)
+    mapeado["chunks"] = []
+    mapeado["quantidade_chunks"] = mapeado["quantidade_spans"] = 0
+    validar = RepositorioPersistenciaChunkingSQLAlchemy._validar_consistencia_geracao
+    validar(geracao, entrada, mapeado)
+    with pytest.raises(VersaoDocumentoIncompativel):
+        validar(geracao, replace(entrada, versao_documento_id=entrada.versao_documento_id + 1), mapeado)
+
+
+def test_consistencia_rejeita_id_tecnico_e_metadados_divergentes(dados_consistencia):
+    _, entrada, geracao, mapeado = dados_consistencia
+    validar = RepositorioPersistenciaChunkingSQLAlchemy._validar_consistencia_geracao
+    with pytest.raises(IntegridadeChunkingInvalida, match="geracao_id"):
+        validar(geracao, replace(entrada, posse=replace(entrada.posse, geracao_id=999)), mapeado)
+    mapeado["chunks"][0]["metadados"]["versao_algoritmo"] = "incompatível"
+    with pytest.raises(IntegridadeChunkingInvalida, match="metadados"):
+        validar(geracao, entrada, mapeado)
+
+
+@pytest.mark.parametrize("campo", ["generation_id", "input_hash", "config_hash", "estrategia_versao",
+                                    "versao_algoritmo", "contrato_chunk_id", "quantidade_chunks", "quantidade_spans"])
+def test_consistencia_rejeita_raiz_divergente(dados_consistencia, campo):
+    _, entrada, geracao, mapeado = dados_consistencia
+    mapeado[campo] = 42 if campo.startswith("quantidade_") else "divergente"
+    with pytest.raises(IntegridadeChunkingInvalida):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_consistencia_geracao(geracao, entrada, mapeado)
+
+
+@pytest.mark.parametrize("campo", ["geracao_id", "versao_documento_id", "config_hash", "contrato_identidade"])
+def test_consistencia_rejeita_chunk_divergente(dados_consistencia, campo):
+    _, entrada, geracao, mapeado = dados_consistencia
+    mapeado["chunks"][0][campo] = 999 if campo.endswith("_id") else "divergente"
+    with pytest.raises((IntegridadeChunkingInvalida, VersaoDocumentoIncompativel)):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_consistencia_geracao(geracao, entrada, mapeado)
+
+
+@pytest.mark.parametrize("campo", ["versao_documento_id", "elemento_id", "element_anchor"])
+def test_consistencia_rejeita_span_divergente(dados_consistencia, campo):
+    _, entrada, geracao, mapeado = dados_consistencia
+    mapeado["chunks"][0]["spans"][0][campo] = 999 if campo.endswith("_id") else "b" * 64
+    with pytest.raises((IntegridadeChunkingInvalida, VersaoDocumentoIncompativel)):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_consistencia_geracao(geracao, entrada, mapeado)
+
+
+def test_consistencia_json_canonico_distingue_tipos_e_ausencia(dados_consistencia):
+    _, entrada, geracao, mapeado = dados_consistencia
+    validar = RepositorioPersistenciaChunkingSQLAlchemy._validar_consistencia_geracao
+    mapeado["config_canonica"] = dict(reversed(list(mapeado["config_canonica"].items())))
+    validar(geracao, entrada, mapeado)
+    mapeado["config_canonica"]["allow_hard_split"] = 0
+    with pytest.raises(IntegridadeChunkingInvalida, match="config_canonica"):
+        validar(geracao, entrada, mapeado)
+    mapeado["config_canonica"] = entrada.resultado.config.representacao_canonica()
+    mapeado["config_canonica"].pop("politica_pii")
+    with pytest.raises(IntegridadeChunkingInvalida, match="config_canonica"):
+        validar(geracao, entrada, mapeado)
+
+
+def test_consistencia_json_rejeita_null_e_chave_ausente(dados_consistencia):
+    from engenharia_dados.identidade.serializacao_canonica import canonical_json_bytes
+
+    _, entrada, geracao, mapeado = dados_consistencia
+    validar = RepositorioPersistenciaChunkingSQLAlchemy._validar_consistencia_geracao
+    config = mapeado["config_canonica"]
+    config["politica_pii"] = None
+    com_null = canonical_json_bytes(config)
+    with pytest.raises(IntegridadeChunkingInvalida, match="config_canonica"):
+        validar(geracao, entrada, mapeado)
+
+    del config["politica_pii"]
+    assert canonical_json_bytes(config) != com_null
+    with pytest.raises(IntegridadeChunkingInvalida, match="config_canonica"):
+        validar(geracao, entrada, mapeado)
+
+
+@pytest.mark.parametrize("campo", [
+    "geracao_id", "versao_documento_id", "chunk_id", "chunk_fingerprint", "conteudo_indexavel",
+    "conteudo_hash", "config_hash", "ordem_apresentacao", "tipo_semantico", "secao",
+    "contrato_identidade", "metadados",
+])
+def test_fidelidade_rejeita_cada_campo_chunk(dados_consistencia, campo):
+    _, entrada, _, mapeado = dados_consistencia
+    chunk = mapeado["chunks"][0]
+    chunk[campo] = "adulterado"
+    with pytest.raises(IntegridadeChunkingInvalida):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_fidelidade_mapeamento(entrada, mapeado)
+
+
+@pytest.mark.parametrize("campo", [
+    "versao_documento_id", "ordem_span", "papel", "elemento_id", "element_anchor", "localizacao",
+    "offset_original_inicio", "offset_original_fim", "offset_normalizado_inicio", "offset_normalizado_fim",
+    "unidade_offset", "hash_segmento_origem", "hash_conteudo_normalizado", "parcial", "offsets_mapeados",
+    "metadados_mapeamento",
+])
+def test_fidelidade_rejeita_cada_campo_span(dados_consistencia, campo):
+    _, entrada, _, mapeado = dados_consistencia
+    mapeado["chunks"][0]["spans"][0][campo] = "adulterado"
+    with pytest.raises(IntegridadeChunkingInvalida):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_fidelidade_mapeamento(entrada, mapeado)
+
+
+@pytest.mark.parametrize("campo", [
+    "estrategia_versao", "versao_algoritmo", "titulo", "indicadores_qualidade", "restricoes",
+    "tecnicamente_chunkavel", "tecnicamente_indexavel", "avisos",
+])
+def test_fidelidade_rejeita_cada_metadado_chunk(dados_consistencia, campo):
+    _, entrada, _, mapeado = dados_consistencia
+    mapeado["chunks"][0]["metadados"][campo] = "adulterado"
+    with pytest.raises(IntegridadeChunkingInvalida):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_fidelidade_mapeamento(entrada, mapeado)
+
+
+@pytest.mark.parametrize("alteracao", ["ausente", "extra", "null", "tipo", "aninhado", "quantidade", "tupla"])
+def test_fidelidade_rejeita_estruturas_adulteradas(dados_consistencia, alteracao):
+    _, entrada, _, mapeado = dados_consistencia
+    span = mapeado["chunks"][0]["spans"][0]
+    if alteracao == "ausente":
+        del span["hash_segmento_origem"]
+    elif alteracao == "extra":
+        span["extra"] = None
+    elif alteracao == "null":
+        span["localizacao"] = None
+    elif alteracao == "tipo":
+        span["parcial"] = int(span["parcial"])
+    elif alteracao == "aninhado":
+        span["localizacao"]["origem"] = {"bloco": [1, {"valor": 2}]}
+    elif alteracao == "quantidade":
+        mapeado["quantidade_spans"] += 1
+    else:
+        mapeado["avisos"] = ()
+    with pytest.raises(IntegridadeChunkingInvalida):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_fidelidade_mapeamento(entrada, mapeado)
+
+
+def test_fidelidade_pura_e_localizacao_canonica(dados_consistencia, monkeypatch):
+    session, entrada, _, _ = dados_consistencia
+    draft = entrada.resultado.drafts[0]
+    span = replace(draft.spans[0], localizacao=(("a", {"x": [1, 2]}), ("b", 2)))
+    resultado = replace(entrada.resultado, drafts=(replace(draft, spans=(span,)),))
+    entrada = replace(entrada, resultado=resultado)
+    mapeado = mapear_resultado_chunking(resultado, geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id, versao_documento_id=entrada.versao_documento_id)
+    localizacao = mapeado["chunks"][0]["spans"][0]["localizacao"]
+    mapeado["chunks"][0]["spans"][0]["localizacao"] = dict(reversed(list(localizacao.items())))
+    antes = deepcopy((entrada, mapeado))
+    for nome in ("get", "execute", "flush", "commit", "rollback"):
+        monkeypatch.setattr(session, nome, lambda *a, **k: pytest.fail("acesso inesperado à sessão"))
+    RepositorioPersistenciaChunkingSQLAlchemy._validar_fidelidade_mapeamento(entrada, mapeado)
+    assert (entrada, mapeado) == antes
+    mapeado["chunks"][0]["spans"][0]["localizacao"]["a"]["x"][1] = 3
+    with pytest.raises(IntegridadeChunkingInvalida):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_fidelidade_mapeamento(entrada, mapeado)
+
+
+def test_fidelidade_resultado_vazio(dados_consistencia):
+    _, entrada, _, _ = dados_consistencia
+    resultado = replace(entrada.resultado, drafts=())
+    entrada = replace(entrada, resultado=resultado)
+    mapeado = mapear_resultado_chunking(resultado, geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id, versao_documento_id=entrada.versao_documento_id)
+    RepositorioPersistenciaChunkingSQLAlchemy._validar_fidelidade_mapeamento(entrada, mapeado)
+
+
+@pytest.mark.parametrize("campo", ["generation_id", "input_hash", "config_hash", "config_canonica",
+    "estrategia_versao", "versao_algoritmo", "contrato_chunk_id", "quantidade_chunks", "quantidade_spans",
+    "avisos", "erros"])
+def test_fidelidade_rejeita_cada_campo_raiz(dados_consistencia, campo):
+    _, entrada, _, mapeado = dados_consistencia
+    mapeado[campo] = "adulterado"
+    with pytest.raises(IntegridadeChunkingInvalida):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_fidelidade_mapeamento(entrada, mapeado)
+
+
+def test_fidelidade_rejeita_troca_de_ordem_dos_spans(dados_consistencia):
+    _, entrada, _, _ = dados_consistencia
+    draft = entrada.resultado.drafts[0]
+    outro = replace(draft.spans[0], papel=PapelSpan.CONTEXTO)
+    resultado = replace(entrada.resultado, drafts=(replace(draft, spans=(draft.spans[0], outro)),))
+    entrada = replace(entrada, resultado=resultado)
+    mapeado = mapear_resultado_chunking(resultado, geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id, versao_documento_id=entrada.versao_documento_id)
+    mapeado["chunks"][0]["spans"].reverse()
+    with pytest.raises(IntegridadeChunkingInvalida):
+        RepositorioPersistenciaChunkingSQLAlchemy._validar_fidelidade_mapeamento(entrada, mapeado)

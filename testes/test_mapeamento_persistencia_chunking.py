@@ -81,6 +81,54 @@ def test_metadados_opcionais_e_spans_repetidos(resultado):
     assert primeiro["metadados_mapeamento"] is None
 
 
+def test_transforma_span_completo_e_secao_nao_nula(resultado):
+    original = resultado.drafts[0]
+    contexto = replace(
+        original.spans[0],
+        papel=PapelSpan.CONTEXTO,
+        localizacao=(("pagina", 3), ("celulas", [1, 2])),
+        offset_original_inicio=10,
+        offset_original_fim=20,
+        offset_normalizado_inicio=4,
+        offset_normalizado_fim=14,
+        unidade_offset=UnidadeOffset.CELULAS,
+        hash_segmento_origem="b" * 64,
+        hash_conteudo_normalizado="c" * 64,
+        parcial=True,
+        offsets_mapeados=True,
+    )
+    draft = replace(
+        original,
+        spans=(original.spans[0], contexto),
+        tipo_semantico="secao-tabela",
+        secao="Capítulo 1",
+        titulo="Título da seção",
+    )
+    chunk = mapear(replace(resultado, drafts=(draft,)))["chunks"][0]
+    assert chunk["tipo_semantico"] == "secao-tabela"
+    assert chunk["secao"] == "Capítulo 1"
+    assert chunk["metadados"]["titulo"] == "Título da seção"
+    span = chunk["spans"][1]
+    assert span == {
+        "versao_documento_id": 1,
+        "ordem_span": 1,
+        "papel": "contexto",
+        "elemento_id": contexto.elemento_id,
+        "element_anchor": contexto.element_anchor,
+        "localizacao": {"celulas": [1, 2], "pagina": 3},
+        "offset_original_inicio": 10,
+        "offset_original_fim": 20,
+        "offset_normalizado_inicio": 4,
+        "offset_normalizado_fim": 14,
+        "unidade_offset": "celulas",
+        "hash_segmento_origem": "b" * 64,
+        "hash_conteudo_normalizado": "c" * 64,
+        "parcial": True,
+        "offsets_mapeados": True,
+        "metadados_mapeamento": None,
+    }
+
+
 def test_localizacao_vazia_e_ausencia_de_offsets(resultado):
     draft = resultado.drafts[0]
     span = replace(draft.spans[0], localizacao=())

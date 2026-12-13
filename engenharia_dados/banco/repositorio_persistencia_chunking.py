@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from engenharia_dados.identidade.chunking import (
@@ -29,7 +29,12 @@ from engenharia_dados.identidade.contratos_chunking import (
     PapelSpan,
     _exigir_hash,
 )
-from engenharia_dados.identidade.serializacao_canonica import sha256_canonical
+from engenharia_dados.identidade.mapeamento_persistencia_chunking import (
+    ResultadoMapeado,
+    _validar_json,
+    mapear_resultado_chunking,
+)
+from engenharia_dados.identidade.serializacao_canonica import canonical_json_bytes, sha256_canonical
 
 from .contratos_repositorio_chunking import (
     ConflitoIdempotenciaChunking,
@@ -170,7 +175,12 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
         self.sessao.flush()
         return geracao
 
-    def validar_entrada(self, entrada: EntradaPersistenciaChunking) -> None:
+    def validar_entrada(
+        self,
+        entrada: EntradaPersistenciaChunking,
+        *,
+        geracao_bloqueada: DocumentoGeracaoChunking | None = None,
+    ) -> None:
         """Valida a entrada e os vínculos documentais sem alterar o banco."""
         if not isinstance(entrada, EntradaPersistenciaChunking):
             raise TypeError("entrada deve ser EntradaPersistenciaChunking")
@@ -192,7 +202,11 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
 
         with self.sessao.no_autoflush:
             versao = self.sessao.get(DocumentoVersao, entrada.versao_documento_id)
-            geracao = self.sessao.get(DocumentoGeracaoChunking, posse.geracao_id)
+            geracao = (
+                geracao_bloqueada
+                if geracao_bloqueada is not None
+                else self.sessao.get(DocumentoGeracaoChunking, posse.geracao_id)
+            )
             fonte = None if versao is None else self.sessao.get(FonteAcervo, versao.fonte_id)
 
         if versao is None or fonte is None:
@@ -305,10 +319,126 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
         with self.sessao.no_autoflush:
             return LeaseRepository(self.sessao).validar_posse(posse)
 
+    @staticmethod
+    def _validar_consistencia_geracao(
+        geracao_bloqueada: DocumentoGeracaoChunking,
+        entrada: EntradaPersistenciaChunking,
+        mapeamento: ResultadoMapeado,
+    ) -> None:
+        """Compara dados já carregados, sem validar posse ou acessar o banco.
+
+        O chamador deve fornecer a geração bloqueada na mesma transação. O SHA
+        documental não está disponível na entrada, e os contadores da geração
+        ainda podem ser provisórios. A semântica de contrato_identidade da
+        geração não está especificada como contrato de ID de chunk.
+        """
+        geracao = geracao_bloqueada
+        resultado = entrada.resultado
+
+        campos = {"id", "generation_id", "versao_documento_id", "input_hash", "config_hash",
+                  "config_canonica", "estrategia_versao", "versao_algoritmo"}
+        if inspect(geracao).unloaded & campos:
+            raise IntegridadeChunkingInvalida("geração contém atributos não carregados")
+
+        def exigir(condicao: bool, campo: str) -> None:
+            if not condicao:
+                raise IntegridadeChunkingInvalida(f"{campo} divergente")
+
+        exigir(geracao.id == entrada.posse.geracao_id, "geracao_id")
+        exigir(geracao.generation_id == entrada.posse.generation_id == resultado.generation_id
+               == mapeamento["generation_id"], "generation_id")
+        if geracao.versao_documento_id != entrada.versao_documento_id:
+            raise VersaoDocumentoIncompativel("versão documental divergente")
+        exigir(resultado.input_hash is not None and geracao.input_hash == resultado.input_hash
+               == mapeamento["input_hash"], "input_hash")
+        exigir(geracao.config_hash == resultado.config.config_hash == mapeamento["config_hash"], "config_hash")
+        try:
+            exigir(canonical_json_bytes(geracao.config_canonica)
+                   == canonical_json_bytes(resultado.config.representacao_canonica())
+                   == canonical_json_bytes(mapeamento["config_canonica"]), "config_canonica")
+        except (TypeError, ValueError, UnicodeError) as exc:
+            raise IntegridadeChunkingInvalida("config_canonica inválida") from exc
+        for campo in ("estrategia_versao", "versao_algoritmo"):
+            exigir(getattr(geracao, campo) == getattr(resultado.config, campo) == mapeamento[campo], campo)
+        exigir(resultado.contrato_chunk_id is not None
+               and resultado.contrato_chunk_id == mapeamento["contrato_chunk_id"], "contrato_chunk_id")
+        chunks = mapeamento["chunks"]
+        exigir(type(mapeamento["quantidade_chunks"]) is int
+               and mapeamento["quantidade_chunks"] == len(chunks) == len(resultado.drafts), "quantidade_chunks")
+        exigir(type(mapeamento["quantidade_spans"]) is int
+               and mapeamento["quantidade_spans"] == sum(len(chunk["spans"]) for chunk in chunks),
+               "quantidade_spans")
+        for ordem, (chunk, draft) in enumerate(zip(chunks, resultado.drafts, strict=True)):
+            exigir(chunk["geracao_id"] == geracao.id, "chunk.geracao_id")
+            if chunk["versao_documento_id"] != geracao.versao_documento_id:
+                raise VersaoDocumentoIncompativel("versão documental do chunk divergente")
+            exigir(chunk["ordem_apresentacao"] == ordem, "chunk.ordem_apresentacao")
+            exigir(chunk["config_hash"] == mapeamento["config_hash"] == draft.config_hash, "chunk.config_hash")
+            exigir(chunk["contrato_identidade"] == mapeamento["contrato_chunk_id"], "chunk.contrato_identidade")
+            exigir(chunk["chunk_id"] == draft.chunk_id and chunk["chunk_fingerprint"] == draft.chunk_fingerprint,
+                   "chunk.identidade")
+            exigir(chunk["metadados"]["estrategia_versao"] == mapeamento["estrategia_versao"]
+                   and chunk["metadados"]["versao_algoritmo"] == mapeamento["versao_algoritmo"],
+                   "chunk.metadados")
+            exigir(len(chunk["spans"]) == len(draft.spans), "chunk.spans")
+            for ordem_span, (span, fonte) in enumerate(zip(chunk["spans"], draft.spans, strict=True)):
+                if span["versao_documento_id"] != geracao.versao_documento_id:
+                    raise VersaoDocumentoIncompativel("versão documental do span divergente")
+                exigir(span["ordem_span"] == ordem_span and span["elemento_id"] == fonte.elemento_id
+                       and span["element_anchor"] == fonte.element_anchor, "span.identidade")
+
+    @staticmethod
+    def _validar_fidelidade_mapeamento(
+        entrada: EntradaPersistenciaChunking, mapeamento: ResultadoMapeado
+    ) -> None:
+        """Compara toda a saída JSON com o mapeamento produzido da entrada original.
+
+        A posse e o vínculo documental devem ser validados separadamente; esta
+        função não autentica o resultado nem acessa a sessão ou o banco.
+        """
+        try:
+            esperado = mapear_resultado_chunking(
+                entrada.resultado,
+                geracao_id=entrada.posse.geracao_id,
+                generation_id=entrada.posse.generation_id,
+                versao_documento_id=entrada.versao_documento_id,
+            )
+            _validar_json(mapeamento)
+            corresponde = canonical_json_bytes(mapeamento) == canonical_json_bytes(esperado)
+        except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
+            raise IntegridadeChunkingInvalida("mapeamento inválido para verificação de fidelidade") from exc
+        if not corresponde:
+            raise IntegridadeChunkingInvalida("mapeamento diverge do resultado original")
+
     def persistir_e_concluir(
         self, entrada: EntradaPersistenciaChunking
     ) -> ResultadoPersistenciaChunking:
-        self.validar_entrada(entrada)
+        if not isinstance(entrada, EntradaPersistenciaChunking):
+            raise TypeError("entrada deve ser EntradaPersistenciaChunking")
+        resultado = entrada.resultado
+        if resultado.estado is not EstadoChunking.CONCLUIDA:
+            raise IntegridadeChunkingInvalida(
+                "o resultado deve estar concluído para persistência"
+            )
+        if resultado.erros:
+            raise IntegridadeChunkingInvalida(
+                "resultado concluído não pode conter erros"
+            )
+        if resultado.input_hash is None:
+            raise IntegridadeChunkingInvalida(
+                "input_hash é obrigatório para validar a entrada"
+            )
+
+        geracao_bloqueada = self.validar_posse(entrada.posse)
+        mapeamento = mapear_resultado_chunking(
+            resultado,
+            geracao_id=entrada.posse.geracao_id,
+            generation_id=entrada.posse.generation_id,
+            versao_documento_id=entrada.versao_documento_id,
+        )
+        self._validar_consistencia_geracao(geracao_bloqueada, entrada, mapeamento)
+        self._validar_fidelidade_mapeamento(entrada, mapeamento)
+        self.validar_entrada(entrada, geracao_bloqueada=geracao_bloqueada)
         raise NotImplementedError(
             "persistência de chunks, spans e conclusão será implementada depois"
         )
