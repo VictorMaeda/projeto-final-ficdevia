@@ -8,12 +8,22 @@ from .contratos_recuperacao import (
     Recuperador,
     ResultadoRecuperacao,
 )
+from .politica_elegibilidade import (
+    DecisaoElegibilidade,
+    MotivoElegibilidade,
+    SnapshotElegibilidade,
+    avaliar_elegibilidade,
+)
 
 __all__ = [
     "CitacaoRecuperada",
+    "DecisaoElegibilidade",
     "EntradaRecuperacao",
     "EstadoRecuperacao",
     "EvidenciaRecuperada",
+    "MotivoElegibilidade",
     "Recuperador",
     "ResultadoRecuperacao",
+    "SnapshotElegibilidade",
+    "avaliar_elegibilidade",
 ]
