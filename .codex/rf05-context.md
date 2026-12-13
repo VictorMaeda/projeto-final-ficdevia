@@ -140,3 +140,13 @@ atualizada após cada incremento aprovado.
 
 ### Próximo incremento
 Auditar o requisito oficial completo de RF05 e o contrato de idempotência após conclusão, consultando novamente as branches remotas antes de qualquer nova alteração compartilhada.
+## Registro adicional — integração pública da conclusão RF05
+
+- Commit: `3c7efbf060791e7a1b45a1a1a83788c565f12011`.
+- `persistir_e_concluir()` agora executa a sequência pública completa: valida posse uma vez, mapeia o resultado, valida consistência e fidelidade, reutiliza a geração bloqueada, materializa e adiciona chunks/spans e conclui geração/tentativa com flush direcionado, sem commit ou rollback internos.
+- O finalizador usa a tentativa registrada pela posse na mesma `Session.info`, valida o lease final sem repetir locks e preserva `quantidade_elementos` da geração.
+- Evidência: 283 testes direcionados aprovados; Ruff e compileall aprovados. Permanecem apenas warnings de depreciação do SQLAlchemy para `Session.flush(objetos)`.
+- Limitações: SQLite não comprova concorrência PostgreSQL/FOR UPDATE; reconhecimento idempotente permanece separado; indexação/recuperação do RF05 e os requisitos RF08/RF11 ainda precisam de auditoria formal.
+
+### Próximo incremento
+Auditar a integração concluída contra o requisito oficial completo de RF05, incluindo indexação/recuperação e as interfaces atribuídas em RF08/RF11, após nova consulta das branches remotas.
