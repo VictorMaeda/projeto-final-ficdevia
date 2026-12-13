@@ -35,6 +35,7 @@ from .contratos_repositorio_chunking import (
     ConflitoIdempotenciaChunking,
     EntradaPersistenciaChunking,
     IntegridadeChunkingInvalida,
+    PosseChunking,
     RepositorioPersistenciaChunking,
     ResultadoPersistenciaChunking,
     VersaoDocumentoIncompativel,
@@ -44,6 +45,7 @@ from .modelos_chunking import (
     DocumentoGeracaoChunking,
 )
 from .modelos_dados import DocumentoElemento, DocumentoVersao, FonteAcervo
+from .repositorio_chunking import LeaseRepository
 
 
 class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking):
@@ -293,8 +295,15 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
         if versao_id < 1:
             raise VersaoDocumentoIncompativel("versão documental inválida")
 
-    def validar_posse(self, posse: Any) -> Any:
-        raise NotImplementedError("validação operacional de posse será implementada depois")
+    def validar_posse(self, posse: PosseChunking) -> DocumentoGeracaoChunking:
+        """Valida na sessão do chamador, sem flush ou controle transacional.
+
+        Geração e tentativa não devem ter alterações ORM pendentes: a consulta
+        bloqueante usa populate_existing e pode substituir esses valores locais.
+        O chamador mantém a transação aberta e controla commit e rollback.
+        """
+        with self.sessao.no_autoflush:
+            return LeaseRepository(self.sessao).validar_posse(posse)
 
     def persistir_e_concluir(
         self, entrada: EntradaPersistenciaChunking

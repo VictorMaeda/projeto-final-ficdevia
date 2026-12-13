@@ -170,6 +170,24 @@ IDs técnicos e contagens. Lease, atomicidade transacional e concorrência Postg
 permanecem pendentes. A suíte atual não comprova concorrência real nem compatibilidade
 integral com PostgreSQL.
 
+## RF05 — validação de posse da geração
+
+`RepositorioPersistenciaChunkingSQLAlchemy.validar_posse()` delega a validação a
+`LeaseRepository.validar_posse()` usando a mesma instância de `Session`. Toda a
+chamada, inclusive a consulta temporal, ocorre sob `no_autoflush`; o retorno e as
+exceções originais são preservados. A delegação não executa flush, commit ou rollback.
+
+No caminho de posse válida, a ordem é bloqueio da geração, bloqueio da tentativa e
+leitura do relógio. A proteção dos locks depende de manter aberta a transação do
+chamador. Os objetos ORM de geração e tentativa não devem ter alterações locais
+pendentes: `populate_existing=True` pode substituir esses valores.
+
+Os testes atuais usam SQLite e não comprovam concorrência PostgreSQL. Os locks e a
+espera entre transações ainda exigem validação real nesse banco. A delegação ainda
+não está integrada à gravação de chunks e spans, e a comparação completa do resultado
+mapeado com a geração permanece pendente. A política para expiração da lease durante
+uma futura persistência longa também precisa ser definida.
+
 ## RF05 — persistência complementar de identidades dos elementos
 
 O modelo SQLAlchemy `DocumentoElementoIdentidade`, em

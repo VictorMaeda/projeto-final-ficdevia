@@ -1,23 +1,30 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from backend.banco.conexao import Base
 from engenharia_dados.banco.conexao_dados import criar_engine_dados, criar_fabrica_sessao_dados
 from engenharia_dados.banco.contratos_repositorio_chunking import (
     ConflitoIdempotenciaChunking,
     EntradaPersistenciaChunking,
+    EstadoGeracaoChunkingInvalido,
+    GeracaoChunkingNaoEncontrada,
     IntegridadeChunkingInvalida,
     PosseChunking,
+    PosseChunkingInvalida,
     VersaoDocumentoIncompativel,
 )
-from engenharia_dados.banco.modelos_chunking import DocumentoGeracaoChunking
+from engenharia_dados.banco.modelos_chunking import (
+    DocumentoGeracaoChunking,
+    DocumentoGeracaoChunkingTentativa,
+)
 from engenharia_dados.banco.modelos_dados import DocumentoElemento, DocumentoVersao, FonteAcervo
+from engenharia_dados.banco.repositorio_chunking import LeaseError, LeaseRepository
 from engenharia_dados.banco.repositorio_persistencia_chunking import (
     RepositorioPersistenciaChunkingSQLAlchemy,
 )
@@ -397,3 +404,131 @@ def test_formula_de_generation_id_continua_canonica(contexto):
         entrada.resultado.input_hash,
         entrada.resultado.config.config_hash,
     ) == entrada.resultado.generation_id
+
+
+@pytest.fixture
+def posse_ativa(contexto):
+    session, entrada, geracao = contexto
+    agora = datetime.now(UTC)
+    geracao.worker_id = entrada.posse.worker_id
+    geracao.fencing_token = entrada.posse.fencing_token
+    geracao.tentativa_atual = entrada.posse.numero_tentativa
+    geracao.lease_expires_at = agora + timedelta(minutes=5)
+    tentativa = DocumentoGeracaoChunkingTentativa(
+        geracao_id=geracao.id, numero=entrada.posse.numero_tentativa,
+        worker_id=entrada.posse.worker_id, fencing_token=entrada.posse.fencing_token,
+        estado="processando", iniciada_em=agora, heartbeat_em=agora,
+        lease_expires_at=agora + timedelta(minutes=5),
+    )
+    session.add(tentativa)
+    session.commit()
+    return session, entrada.posse, geracao, tentativa
+
+
+def test_delegacao_preserva_sessao_argumento_retorno_e_excecao(posse_ativa, monkeypatch):
+    session, posse, geracao, _ = posse_ativa
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    original = LeaseRepository.validar_posse
+    chamadas = []
+
+    def verificar(lease, recebido):
+        chamadas.append((lease.session, recebido, lease.session.autoflush))
+        return original(lease, recebido)
+
+    monkeypatch.setattr(LeaseRepository, "validar_posse", verificar)
+    assert repo.validar_posse(posse) is geracao
+    assert chamadas == [(session, posse, False)]
+    assert chamadas[0][1] is posse
+    erro = LeaseError("erro original")
+
+    def falhar(lease, recebido):
+        raise erro
+
+    monkeypatch.setattr(LeaseRepository, "validar_posse", falhar)
+    with pytest.raises(LeaseError) as capturado:
+        repo.validar_posse(posse)
+    assert capturado.value is erro
+
+
+@pytest.mark.parametrize("campo,valor", [
+    ("worker_id", "outro"), ("fencing_token", 2), ("numero_tentativa", 2),
+    ("generation_id", "b" * 64),
+])
+def test_delegacao_rejeita_posse_incorreta(posse_ativa, campo, valor):
+    session, posse, _, _ = posse_ativa
+    with pytest.raises(PosseChunkingInvalida):
+        RepositorioPersistenciaChunkingSQLAlchemy(session).validar_posse(replace(posse, **{campo: valor}))
+
+
+def test_delegacao_rejeita_geracao_inexistente(posse_ativa):
+    session, posse, _, _ = posse_ativa
+    with pytest.raises(GeracaoChunkingNaoEncontrada):
+        RepositorioPersistenciaChunkingSQLAlchemy(session).validar_posse(replace(posse, geracao_id=999999))
+
+
+@pytest.mark.parametrize("cenario", ["expirada", "estado_geracao", "estado_tentativa"])
+def test_delegacao_rejeita_estados_ou_lease(posse_ativa, cenario):
+    session, posse, geracao, tentativa = posse_ativa
+    if cenario == "expirada":
+        geracao.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    elif cenario == "estado_geracao":
+        geracao.estado = "pendente"
+    else:
+        tentativa.estado = "liberada"
+    session.commit()
+    esperado = EstadoGeracaoChunkingInvalido if cenario == "estado_geracao" else PosseChunkingInvalida
+    with pytest.raises(esperado):
+        RepositorioPersistenciaChunkingSQLAlchemy(session).validar_posse(posse)
+
+
+def test_delegacao_preserva_transacao_e_impede_autoflush_no_relogio(posse_ativa, monkeypatch):
+    session, posse, geracao, _ = posse_ativa
+    session.autoflush = True
+    pendente = FonteAcervo(codigo_documento="PENDENTE", titulo="Teste", orgao="SEDUC", tipo="norma", formato="txt")
+    session.add(pendente)
+    eventos = []
+    original_geracao = LeaseRepository._geracao_bloqueada
+    original_tentativa = LeaseRepository._tentativa_atual
+
+    def bloqueia_geracao(lease, *args):
+        eventos.append("geracao")
+        return original_geracao(lease, *args)
+
+    def bloqueia_tentativa(lease, *args):
+        eventos.append("tentativa")
+        return original_tentativa(lease, *args)
+
+    def relogio(lease):
+        eventos.append("relogio")
+        lease.session.scalar(select(FonteAcervo.id).limit(1))
+        return datetime.now(UTC)
+
+    consultas = []
+    transacoes = []
+
+    event.listen(session, "after_commit", lambda sessao: transacoes.append("commit"))
+    event.listen(session, "after_rollback", lambda sessao: transacoes.append("rollback"))
+
+    def capturar(execute_state):
+        if execute_state.is_select and execute_state.statement._for_update_arg is not None:
+            consultas.append(execute_state.execution_options.get("populate_existing"))
+
+    event.listen(session, "do_orm_execute", capturar)
+    monkeypatch.setattr(LeaseRepository, "_geracao_bloqueada", bloqueia_geracao)
+    monkeypatch.setattr(LeaseRepository, "_tentativa_atual", bloqueia_tentativa)
+    monkeypatch.setattr(LeaseRepository, "_agora", relogio)
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    assert repo.validar_posse(posse) is geracao
+    assert eventos == ["geracao", "tentativa", "relogio"]
+    assert consultas == [True, True]
+    assert session.autoflush is True and pendente in session.new and pendente.id is None
+    with pytest.raises(PosseChunkingInvalida):
+        repo.validar_posse(replace(posse, worker_id="outro"))
+    assert transacoes == [] and pendente in session.new
+    with session.no_autoflush:
+        assert session.scalar(select(FonteAcervo.id).where(FonteAcervo.codigo_documento == "PENDENTE")) is None
+    assert session.in_transaction()
+    session.rollback()
+    assert transacoes == ["rollback"]
+    assert pendente not in session
+    assert session.scalar(select(FonteAcervo.id).where(FonteAcervo.codigo_documento == "PENDENTE")) is None
