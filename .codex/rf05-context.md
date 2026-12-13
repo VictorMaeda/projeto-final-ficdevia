@@ -128,3 +128,15 @@ atualizada após cada incremento aprovado.
   `git diff --check` aprovados.
 - Limitações: idempotência de nova persistência, conclusão atômica e
   concorrência PostgreSQL permanecem pendentes.
+
+## Registro adicional — conclusão transacional de chunks e spans
+
+- Commit: `fbbc850db52eb51d5928300815d57c7cf487e3e0`.
+- `LeaseRepository.validar_posse_final()` exige a tentativa registrada pela validação de posse atual na mesma `Session.info`, valida o relógio após a posse inicial e não repete bloqueios ORM.
+- A conclusão interna compara a materialização pendente em memória antes de qualquer DML, preserva `quantidade_elementos`, atualiza somente contagens de chunks/spans e conclui geração/tentativa com flush direcionado aos objetos relacionados.
+- O commit/rollback permanece sob responsabilidade do chamador; objetos não relacionados permanecem pendentes e rollback externo desfaz a operação.
+- Evidência: 282 testes direcionados aprovados; Ruff, compileall e `git diff --cached --check` aprovados. Houve 5 `SADeprecationWarning` do SQLAlchemy para `Session.flush(objects)`, sem falha.
+- Limitações: o fluxo público `persistir_e_concluir()` ainda requer integração contratual final; concorrência e `FOR UPDATE` real permanecem pendentes de PostgreSQL 16; `quantidade_elementos` continua sendo preservada da geração, sem inferência pelos chunks.
+
+### Próximo incremento
+Auditar o requisito oficial completo de RF05 e o contrato de idempotência após conclusão, consultando novamente as branches remotas antes de qualquer nova alteração compartilhada.
