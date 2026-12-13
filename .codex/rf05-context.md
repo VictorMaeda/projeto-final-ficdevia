@@ -483,3 +483,15 @@ Consultar o `rf05_orchestrator` para selecionar o próximo componente funcional 
 ### Próximo incremento
 
 Consultar o `rf05_orchestrator` para a próxima melhoria funcional independente, possivelmente endurecimento de imutabilidade dos contratos de recuperação ou adaptação de revisão/apresentação, sem implementar agente, dashboard, migrations ou banco externo.
+
+## Incremento funcional RF05 — imutabilidade profunda da recuperação
+
+- Commit: `2f8a5e2ea4831d560a1bf7542cba798980049bb7` (`fix(rf05): congela metadados da recuperacao`).
+- `CitacaoRecuperada.localizacao`, `EvidenciaRecuperada.metadados` e `ResultadoRecuperacao.detalhes` agora usam cópias profundas com dicionários/listas imutáveis, preservando serialização, igualdade, tuplas como arrays e distinções de tipos JSON.
+- Adaptadores de evidência, ponte de ferramenta, seleção e resposta fundamentada permaneceram compatíveis; não houve alteração de identidade, elegibilidade ou estados.
+- Evidência: 60 testes de recuperação relacionados aprovados; Ruff, compileall e `git diff --check` aprovados; auditoria do `rf05_orchestrator` aprovada.
+- Alterações preexistentes permaneceram fora do commit.
+
+### Próximo incremento
+
+Consultar o `rf05_orchestrator` para o próximo componente funcional independente de RF05/RF08/RF11.
