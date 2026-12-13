@@ -18,13 +18,13 @@ Mauro, incluindo RF08 e RF11.
 ## Estado atual
 
 - Branch: `fabricio-mauro`
-- HEAD: `03790f5e3db94de9240f436f994e896056ccb8dc`
+- HEAD: `0f54929c6d2313be2b8cfde9b3d4e798501d5652`
 - Índice: vazio no último levantamento
 - Contexto criado em: 2026-12-13
 - Percentual RF05 completo: não estimado; a trilha de persistência está em
   desenvolvimento e não representa conclusão do RF05 completo.
-- Percentual da trilha de persistência: Etapa 5B.4.4.3 implementada e validada
-  localmente, ainda sem commit seletivo deste estado.
+- Percentual da trilha de persistência: Etapa 5B.4.4.3 implementada, validada e
+  commitada; isso não representa conclusão do RF05 completo.
 
 ## Incremento atual
 
@@ -42,19 +42,24 @@ Mauro, incluindo RF08 e RF11.
 - Limitações: SQLite não comprova `FOR UPDATE`; não há concorrência PostgreSQL;
   a leitura Core precede o bloqueio ORM; comparação integral de chunks e spans
   ainda não foi implementada.
-- Situação: pronta para auditoria final, staging seletivo e commit, sem incluir
-  alterações preexistentes.
+- Situação: aprovada e commitada em `0f54929c6d2313be2b8cfde9b3d4e798501d5652`.
+
+### Commits operacionais recentes
+
+- `5342b8739ff4a34baad56cfa3d779fdd29cf5baa` — configuração de orquestração
+  contínua em `AGENTS.md` e neste contexto.
+- `0f54929c6d2313be2b8cfde9b3d4e798501d5652` — consulta segura de geração
+  concluída para reconhecimento idempotente.
 
 ## Próximo incremento recomendado
 
-Após aprovação e commit da etapa atual:
+Após o commit da etapa atual:
 
-1. Reexecutar validações e auditar somente os dois arquivos relacionados.
-2. Fazer staging seletivo e criar o commit específico da consulta bloqueante.
-3. Atualizar este contexto com o hash real do commit.
-4. Consultar novamente as branches remotas no marco de integração.
-5. Planejar a leitura comparativa de chunks e spans para reconhecimento
+1. Consultar novamente as branches remotas no marco de integração.
+2. Invocar o `rf05_orchestrator` para auditar o commit e planejar a leitura
+   comparativa de chunks e spans para reconhecimento
    idempotente, somente leitura e sem contornar posse ativa.
+3. Implementar somente após a auditoria aprovar o próximo incremento.
 
 ## Branches remotas — linha de base
 
