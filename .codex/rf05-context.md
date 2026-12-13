@@ -1,0 +1,81 @@
+# Contexto persistente — Projeto Final SEDUC-MT
+
+Este arquivo é o registro operacional compartilhado entre o Codex principal e
+`rf05_orchestrator`. Ele cobre RF05 e as demais frentes atribuídas a Fabricio
+Mauro, incluindo RF08 e RF11.
+
+## Protocolo operacional
+
+- Um incremento por vez.
+- `rf05_orchestrator` planeja, orienta, audita e aprova.
+- O Codex principal implementa, testa, corrige e faz staging seletivo.
+- Após cada commit aprovado, atualizar este arquivo e iniciar o próximo
+  incremento automaticamente enquanto a tarefa permanecer autorizada.
+- Não fazer push, migrations, escrita em banco externo, checkout, merge, rebase,
+  cherry-pick ou operações destrutivas.
+- Preservar alterações locais preexistentes e separar hunks antes do staging.
+
+## Estado atual
+
+- Branch: `fabricio-mauro`
+- HEAD: `03790f5e3db94de9240f436f994e896056ccb8dc`
+- Índice: vazio no último levantamento
+- Contexto criado em: 2026-12-13
+- Percentual RF05 completo: não estimado; a trilha de persistência está em
+  desenvolvimento e não representa conclusão do RF05 completo.
+- Percentual da trilha de persistência: Etapa 5B.4.4.3 implementada e validada
+  localmente, ainda sem commit seletivo deste estado.
+
+## Incremento atual
+
+### RF05 — Etapa 5B.4.4.3
+
+- Escopo: consulta segura de geração concluída para reconhecimento idempotente.
+- Arquivos relacionados:
+  - `engenharia_dados/banco/repositorio_persistencia_chunking.py`
+  - `testes/test_repositorio_persistencia_chunking.py`
+- Evidências registradas: 252 testes direcionados aprovados, Ruff, compileall e
+  `git diff --check` aprovados.
+- Comportamentos cobertos: consulta por `generation_id`, `no_autoflush`,
+  `session.new`, `session.deleted`, `NO_VALUE`, identity map, estados de geração,
+  ausência de DML e preservação da transação externa.
+- Limitações: SQLite não comprova `FOR UPDATE`; não há concorrência PostgreSQL;
+  a leitura Core precede o bloqueio ORM; comparação integral de chunks e spans
+  ainda não foi implementada.
+- Situação: pronta para auditoria final, staging seletivo e commit, sem incluir
+  alterações preexistentes.
+
+## Próximo incremento recomendado
+
+Após aprovação e commit da etapa atual:
+
+1. Reexecutar validações e auditar somente os dois arquivos relacionados.
+2. Fazer staging seletivo e criar o commit específico da consulta bloqueante.
+3. Atualizar este contexto com o hash real do commit.
+4. Consultar novamente as branches remotas no marco de integração.
+5. Planejar a leitura comparativa de chunks e spans para reconhecimento
+   idempotente, somente leitura e sem contornar posse ativa.
+
+## Branches remotas — linha de base
+
+Última consulta registrada pelo orquestrador:
+
+| Branch | SHA | Relevância observada |
+|---|---|---|
+| `origin/leonardo-ramos` | `92b9540f9ad0d420a23e50316d6117dfc3707011` | Integrações amplas de banco, chunking, contratos, testes e documentação; não integrar automaticamente. |
+| `origin/victor-maeda` | `8494bf2b2268f39a534e81ee3ca15212d80f466e` | Migrations base e documentação de schemas/tabelas. |
+| `origin/gabriel-branco` | `0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191` | Migration e componentes do portal. |
+
+Nenhuma mudança remota relevante foi incorporada ao working tree. Atualizar
+esta tabela em cada auditoria de marco.
+
+## Matriz consolidada de rastreabilidade
+
+| Requisito | Escopo Fabricio | Implementação/evidência | Situação | Pendências |
+|---|---|---|---|---|
+| RF05 | Ingestão, processamento, chunking, identidade, persistência, rastreabilidade, recuperação e integrações atribuídas | Componentes RF05 existentes; etapa atual registrada acima | Em desenvolvimento | Auditoria geral e requisitos oficiais restantes |
+| RF08 | Indicadores e contratos/pontos de integração atribuídos | Ainda não auditado neste contexto | Pendente de levantamento | Consultar enunciado e divisão de responsabilidades |
+| RF11 | Interfaces, contratos, estruturas e integrações atribuídas | Ainda não auditado neste contexto | Pendente de levantamento | Não implementar lógica interna dos agentes |
+
+Esta matriz distingue requisitos oficiais de recomendações técnicas e deve ser
+atualizada após cada incremento aprovado.
