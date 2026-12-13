@@ -53,6 +53,7 @@ from .modelos_chunking import (
     DocumentoChunk,
     DocumentoChunkSpan,
     DocumentoGeracaoChunking,
+    DocumentoGeracaoChunkingTentativa,
 )
 from .modelos_dados import DocumentoElemento, DocumentoVersao, FonteAcervo
 from .repositorio_chunking import LeaseRepository
@@ -693,6 +694,70 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
             )
             self._comparar_registros_persistidos_com_resultado(
                 geracao, entrada, mapeamento
+            )
+
+    def _reconhecer_idempotente(
+        self, entrada: EntradaPersistenciaChunking
+    ) -> ResultadoPersistenciaChunking:
+        """Retorna o resultado persistido de uma repetição já concluída."""
+        if not isinstance(entrada, EntradaPersistenciaChunking):
+            raise TypeError("entrada deve ser EntradaPersistenciaChunking")
+        with self.sessao.no_autoflush:
+            geracao = self._obter_geracao_concluida_para_reconhecimento(
+                entrada.resultado.generation_id
+            )
+            mapeamento = mapear_resultado_chunking(
+                entrada.resultado,
+                geracao_id=entrada.posse.geracao_id,
+                generation_id=entrada.posse.generation_id,
+                versao_documento_id=entrada.versao_documento_id,
+            )
+            self._comparar_registros_persistidos_com_resultado(
+                geracao, entrada, mapeamento
+            )
+            for objeto in (*self.sessao.new, *self.sessao.dirty, *self.sessao.deleted):
+                if not isinstance(objeto, DocumentoGeracaoChunkingTentativa):
+                    continue
+                valor = inspect(objeto).attrs.geracao_id.loaded_value
+                if valor is NO_VALUE or valor == geracao.id:
+                    raise IntegridadeChunkingInvalida(
+                        "tentativa relacionada possui alteração pendente"
+                    )
+            tentativas = list(
+                self.sessao.execute(
+                    select(DocumentoGeracaoChunkingTentativa.__table__)
+                    .where(
+                        DocumentoGeracaoChunkingTentativa.geracao_id == geracao.id,
+                        DocumentoGeracaoChunkingTentativa.estado == "concluida",
+                    )
+                    .order_by(DocumentoGeracaoChunkingTentativa.numero)
+                ).mappings()
+            )
+            if len(tentativas) != 1:
+                raise IntegridadeChunkingInvalida(
+                    "geração concluída não possui tentativa histórica única"
+                )
+            tentativa = tentativas[0]
+            if (
+                tentativa["geracao_id"] != geracao.id
+                or tentativa["numero"] != geracao.tentativa_atual
+                or tentativa["worker_id"] != geracao.worker_id
+                or tentativa["fencing_token"] != geracao.fencing_token
+            ):
+                raise IntegridadeChunkingInvalida(
+                    "tentativa concluída diverge da geração"
+                )
+            return ResultadoPersistenciaChunking(
+                geracao_id=geracao.id,
+                generation_id=geracao.generation_id,
+                versao_documento_id=geracao.versao_documento_id,
+                chunks_persistidos=mapeamento["quantidade_chunks"],
+                spans_persistidos=mapeamento["quantidade_spans"],
+                worker_id=tentativa["worker_id"],
+                fencing_token=tentativa["fencing_token"],
+                numero_tentativa=tentativa["numero"],
+                estado_final="concluida",
+                resultado_idempotente=True,
             )
 
     def persistir_e_concluir(

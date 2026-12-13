@@ -826,6 +826,100 @@ def test_validar_reconhecimento_idempotente_preserva_ausencia_de_dml(contexto_co
     assert comandos == []
 
 
+def _preparar_reconhecimento(contexto_com_posse):
+    session, entrada, geracao, mapeamento = _mapeamento_persistido(contexto_com_posse)
+    tentativa = session.scalar(
+        select(DocumentoGeracaoChunkingTentativa).where(
+            DocumentoGeracaoChunkingTentativa.geracao_id == geracao.id
+        )
+    )
+    assert tentativa is not None
+    tentativa.estado = "concluida"
+    tentativa.finalizada_em = datetime.now(UTC)
+    session.flush()
+    return session, entrada, geracao, mapeamento, tentativa
+
+
+def test_reconhecer_idempotente_retorna_dto_historico(contexto_com_posse, monkeypatch):
+    session, entrada, geracao, _mapeamento, tentativa = _preparar_reconhecimento(
+        contexto_com_posse
+    )
+    monkeypatch.setattr(
+        LeaseRepository,
+        "validar_posse",
+        lambda *_args, **_kwargs: pytest.fail("reconhecimento não adquire lease"),
+    )
+    resultado = RepositorioPersistenciaChunkingSQLAlchemy(session)._reconhecer_idempotente(
+        entrada
+    )
+    assert resultado.resultado_idempotente is True
+    assert resultado.geracao_id == geracao.id
+    assert resultado.chunks_persistidos == 1
+    assert resultado.spans_persistidos == 1
+    assert resultado.worker_id == tentativa.worker_id
+    assert resultado.fencing_token == tentativa.fencing_token
+    assert resultado.numero_tentativa == tentativa.numero
+
+
+def test_reconhecer_idempotente_rejeita_tentativa_ausente(contexto_com_posse):
+    session, entrada, geracao, _mapeamento = _mapeamento_persistido(contexto_com_posse)
+    session.query(DocumentoGeracaoChunkingTentativa).filter_by(geracao_id=geracao.id).delete(
+        synchronize_session=False
+    )
+    session.flush()
+    with pytest.raises(IntegridadeChunkingInvalida, match="tentativa histórica"):
+        RepositorioPersistenciaChunkingSQLAlchemy(session)._reconhecer_idempotente(entrada)
+
+
+def test_reconhecer_idempotente_rejeita_tentativa_historica_divergente(
+    contexto_com_posse, monkeypatch
+):
+    session, entrada, _geracao, _mapeamento, _tentativa = _preparar_reconhecimento(
+        contexto_com_posse
+    )
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    comparar_original = repo._comparar_registros_persistidos_com_resultado
+
+    def comparar_e_adulterar(geracao_recebida, entrada_recebida, mapeamento):
+        comparar_original(geracao_recebida, entrada_recebida, mapeamento)
+        geracao_recebida.worker_id = "worker-historico-divergente"
+
+    monkeypatch.setattr(repo, "_comparar_registros_persistidos_com_resultado", comparar_e_adulterar)
+    with pytest.raises(IntegridadeChunkingInvalida, match="tentativa conclu"):
+        repo._reconhecer_idempotente(entrada)
+
+
+def test_reconhecer_idempotente_rejeita_tentativa_relacionada_pendente(contexto_com_posse):
+    session, entrada, _geracao, _mapeamento, tentativa = _preparar_reconhecimento(
+        contexto_com_posse
+    )
+    tentativa.worker_id = "worker-pendente"
+    with pytest.raises(IntegridadeChunkingInvalida, match="tentativa relacionada"):
+        RepositorioPersistenciaChunkingSQLAlchemy(session)._reconhecer_idempotente(entrada)
+
+
+def test_reconhecer_idempotente_nao_emite_dml(contexto_com_posse):
+    session, entrada, _geracao, _mapeamento, _tentativa = _preparar_reconhecimento(
+        contexto_com_posse
+    )
+    comandos = []
+
+    def observar(_conn, _cursor, statement, _parameters, _context, _executemany):
+        comando = statement.lstrip().split(None, 1)[0].upper()
+        if comando in {"INSERT", "UPDATE", "DELETE"}:
+            comandos.append(comando)
+
+    event.listen(session.get_bind(), "before_cursor_execute", observar)
+    try:
+        resultado = RepositorioPersistenciaChunkingSQLAlchemy(session)._reconhecer_idempotente(
+            entrada
+        )
+    finally:
+        event.remove(session.get_bind(), "before_cursor_execute", observar)
+    assert resultado.resultado_idempotente is True
+    assert comandos == []
+
+
 def test_persistir_valida_posse_consistencia_e_fidelidade_em_ordem(
     contexto_com_posse, monkeypatch
 ):
