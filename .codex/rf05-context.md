@@ -251,3 +251,13 @@ Definir e testar somente os DTOs/Protocolos de entrada, evidência, citação e 
 
 ### Próximo incremento
 Auditoria independente dos contratos de recuperação e, se aprovado, definição da camada pura de elegibilidade/proveniência antes de qualquer integração SQL ou pgvector.
+## Registro adicional — política pura de elegibilidade RF05
+
+- Commit: `81f7340253e74d462e7440b1db0674b7c9e74a88`.
+- Criado `SnapshotElegibilidade` sem ORM e `avaliar_elegibilidade()`, separando autorização, vigência, `nao_confiavel`, estado concluído, indexabilidade e proveniência.
+- A política rejeita ausência de informação, compara vínculos de geração/chunk/versão/generation_id e retorna motivos estáveis; `DecisaoElegibilidade` impede combinações impossíveis.
+- Evidência: 34 testes de contratos/política aprovados; Ruff, compileall e `git diff --cached --check` aprovados.
+- Limitação: a política avalia apenas snapshots fornecidos por uma camada externa; não autentica conteúdo nem carrega dados do banco.
+
+### Próximo incremento
+Auditar os contratos e planejar o adaptador puro que converterá snapshots documentais em `EvidenciaRecuperada`, mantendo SQL/pgvector e seleção de candidatos fora deste incremento.
