@@ -920,6 +920,23 @@ def test_reconhecer_idempotente_nao_emite_dml(contexto_com_posse):
     assert comandos == []
 
 
+def test_reconhecer_idempotente_publico_delega_sem_adquirir_lease(
+    contexto_com_posse, monkeypatch
+):
+    session, entrada, _geracao, _mapeamento, _tentativa = _preparar_reconhecimento(
+        contexto_com_posse
+    )
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    esperado = repo._reconhecer_idempotente(entrada)
+    monkeypatch.setattr(
+        LeaseRepository,
+        "validar_posse",
+        lambda *_args, **_kwargs: pytest.fail("reconhecimento publico nao adquire lease"),
+    )
+    monkeypatch.setattr(repo, "_reconhecer_idempotente", lambda recebido: esperado)
+    assert repo.reconhecer_idempotente(entrada) is esperado
+
+
 def test_persistir_valida_posse_consistencia_e_fidelidade_em_ordem(
     contexto_com_posse, monkeypatch
 ):

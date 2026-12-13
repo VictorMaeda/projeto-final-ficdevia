@@ -165,6 +165,16 @@ class RepositorioPersistenciaChunking(Protocol):
         """
         ...
 
+    def reconhecer_idempotente(
+        self, entrada: EntradaPersistenciaChunking
+    ) -> ResultadoPersistenciaChunking:
+        """Reconhece uma geração concluída sem posse ou qualquer escrita.
+
+        A operação somente leitura não reabre geração ou tentativa, não adquire
+        lease e deixa a transação sob controle do chamador.
+        """
+        ...
+
     def obter_geracao(self, generation_id: str) -> DocumentoGeracaoChunking | None:
         """Obtém uma geração pelo identificador lógico, sem alterar seu estado."""
         ...

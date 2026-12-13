@@ -760,6 +760,12 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
                 resultado_idempotente=True,
             )
 
+    def reconhecer_idempotente(
+        self, entrada: EntradaPersistenciaChunking
+    ) -> ResultadoPersistenciaChunking:
+        """Expõe o reconhecimento somente leitura sem duplicar sua lógica."""
+        return self._reconhecer_idempotente(entrada)
+
     def persistir_e_concluir(
         self, entrada: EntradaPersistenciaChunking
     ) -> ResultadoPersistenciaChunking:
