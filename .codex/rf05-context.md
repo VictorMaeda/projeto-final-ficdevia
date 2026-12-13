@@ -305,3 +305,15 @@ Solicitar auditoria do orquestrador e planejar a próxima frente segura de RF05/
 
 ### Próximo incremento
 Solicitar auditoria do orquestrador e planejar o próximo contrato ou integração atribuída ao estudante, mantendo RF08 calculado separado dos pipelines e RF11 sem implementação interna de agentes.
+
+## Registro adicional — adaptador puro de métricas Gold RF08
+
+- Commit: `00d08467c6a6f1fe1e4db8a4f64346f404d1960d`.
+- Criado `adaptar_metricas_gold()` em `engenharia_dados/relatorios/adaptador_metricas.py`, exportado pelo pacote.
+- O adaptador aceita somente campos reais de `FatoSolicitacaoMetrica`, rejeita desconhecidos/ausentes, preserva agregados e denominadores (inclusive zero), converte `data_ref` para ISO e ordena registros por chave documental determinística.
+- Sequência vazia produz `SnapshotIndicadores.AUSENTE` com revisão e motivo; nenhum indicador ou causalidade é inventado. A entrada não é mutada e não há Session, ORM, SQL ou pipeline.
+- Evidência: 14 testes combinados aprovados; Ruff, compileall e diff-check aprovados.
+- Ressalvas: a origem deve fornecer registros Gold já tipados; o adaptador não valida tipos escalares além de `data_ref`, aceita subclasses de `date` e não verifica se a data está dentro do período. Essas pré-condições devem ser formalizadas antes de aceitar entradas externas.
+
+### Próximo incremento
+Auditar RF08 pós-commit e planejar o contrato de ordenação/apresentação ou iniciar auditoria formal de RF11, conforme dependências oficiais, sem implementar agente interno.
