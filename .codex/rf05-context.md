@@ -328,3 +328,14 @@ Auditar RF08 pós-commit e planejar o contrato de ordenação/apresentação ou 
 
 ### Próximo incremento
 Definir, após auditoria do orquestrador, um contrato puro mínimo de ferramenta/execução RF11 ou registrar a dependência externa de `execucoes_agente`; não alterar migrations, modelos remotos ou agente.
+
+## Registro adicional — contratos puros de coordenação RF11
+
+- Commit: `f7838ab7fc3c1b5b1baf2cd0d69003410d5a67bf`.
+- Criado o pacote `engenharia_dados/agentes` com contratos puros para especificação de ferramentas, entrada correlacionada, limites de execução, resultado, erro estruturado, estados, checkpoint e `CoordenadorAgente` como `Protocol`.
+- Os DTOs validam JSON canônico e preservam cópia profundamente imutável; não importam Session, SQLAlchemy, LLM, pgvector ou ferramentas concretas.
+- Evidência: 9 testes dedicados aprovados; Ruff, compileall e `git diff --check` aprovados.
+- Ressalvas: a aplicação/coordenador deve autorizar operações segundo `EspecificacaoFerramenta` e controlar transições; compatibilidade concreta com evidências/citações RF05 ainda requer integração posterior. A infraestrutura remota `public.execucoes_agente` não foi incorporada.
+
+### Próximo incremento
+Auditar a compatibilidade dos contratos RF11 com os contratos de evidência/citação RF05 e, se aprovado pelo orquestrador, adicionar apenas adaptações de tipo ou testes de integração em memória, sem implementar o agente interno ou persistência.
