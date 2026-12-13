@@ -1,0 +1,4 @@
+# Adicione este bloco ao proxy Core e substitua pelo mesmo domínio de SUPERSET_PUBLIC_ORIGIN.
+superset.exemplo.com.br {
+	reverse_proxy superset:8088
+}
