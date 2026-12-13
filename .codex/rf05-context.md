@@ -416,3 +416,12 @@ Não iniciar novo código de banco, LLM, pgvector ou agente interno sem alinhame
 - integração do dashboard/revisão RF08 com os DTOs aprovados.
 
 Até essas decisões, os requisitos atribuídos possuem contratos puros e evidências testadas, mas não devem ser declarados integralmente concluídos.
+
+## Atualização documental compartilhada — 2026-12-13
+
+- O enunciado oficial `documentos desafio/1 - projeto_final.pdf` foi consultado; RF05 trata RAG completo (extração, chunks, embeddings, recuperação e respostas fundamentadas), RF08 trata minuta baseada em indicadores calculados e RF11 trata coordenação por agente e ferramentas.
+- A atribuição acadêmica original do Estudante 3 permanece RF05, RF08 e RF11. A redistribuição prática comunicada pela equipe atribui a Gabriel a implementação/implantação do agente central; Fabricio mantém contratos e integrações; Victor mantém banco/embeddings; Leonardo mantém ingestão/extração. Isso é divisão operacional comunicada, não alteração do PDF.
+- `git fetch origin` confirmou: Leonardo `92b9540f9ad0d420a23e50316d6117dfc3707011`, Victor `8494bf2b2268f39a534e81ee3ca15212d80f466e`, Gabriel `0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191`, `origin/dev` = `8494bf2b2268f39a534e81ee3ca15212d80f466e`.
+- Foram criados os guias compartilhados `docs/arquitetura/guia-integracao-rf05.md`, `guia-integracao-rf08.md`, `guia-integracao-rf11.md` e `decisoes-rf05-rf08-rf11.md`.
+- A documentação separa fatos verificados, decisões comunicadas e pendências. Registra `public.acervo_trechos`, `public.acervo_embeddings` e `public.modelos_embedding` nas migrations remotas de Victor, sem incorporá-las.
+- O próximo passo depende de alinhamento sobre a referência física entre DocumentoChunk e acervo_trechos, embeddings/modelos/dimensões, consulta PostgreSQL, dashboard e agente central. Não iniciar novas implementações funcionais antes dessas decisões.
