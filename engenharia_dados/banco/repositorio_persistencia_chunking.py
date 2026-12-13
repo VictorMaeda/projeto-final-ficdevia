@@ -675,6 +675,26 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
                                 f"span divergente: {campo}"
                             )
 
+    def _validar_reconhecimento_idempotente(
+        self, entrada: EntradaPersistenciaChunking
+    ) -> None:
+        """Valida uma repetição concluída sem posse ou qualquer escrita."""
+        if not isinstance(entrada, EntradaPersistenciaChunking):
+            raise TypeError("entrada deve ser EntradaPersistenciaChunking")
+        with self.sessao.no_autoflush:
+            geracao = self._obter_geracao_concluida_para_reconhecimento(
+                entrada.resultado.generation_id
+            )
+            mapeamento = mapear_resultado_chunking(
+                entrada.resultado,
+                geracao_id=entrada.posse.geracao_id,
+                generation_id=entrada.posse.generation_id,
+                versao_documento_id=entrada.versao_documento_id,
+            )
+            self._comparar_registros_persistidos_com_resultado(
+                geracao, entrada, mapeamento
+            )
+
     def persistir_e_concluir(
         self, entrada: EntradaPersistenciaChunking
     ) -> ResultadoPersistenciaChunking:

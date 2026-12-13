@@ -775,6 +775,57 @@ def test_comparador_nao_emite_dml(contexto_com_posse):
     assert comandos == []
 
 
+def test_validar_reconhecimento_idempotente_executa_consulta_mapeamento_comparacao(
+    contexto_com_posse, monkeypatch
+):
+    session, entrada, _geracao, _mapeamento = _mapeamento_persistido(contexto_com_posse)
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    eventos = []
+    consulta_original = repo._obter_geracao_concluida_para_reconhecimento
+    comparacao_original = repo._comparar_registros_persistidos_com_resultado
+
+    def consulta(generation_id):
+        eventos.append("consulta")
+        resultado = consulta_original(generation_id)
+        eventos.append(id(resultado))
+        return resultado
+
+    def comparacao(geracao_bloqueada, entrada_recebida, mapeamento):
+        eventos.append(("comparacao", id(geracao_bloqueada), entrada_recebida is entrada))
+        return comparacao_original(geracao_bloqueada, entrada_recebida, mapeamento)
+
+    monkeypatch.setattr(repo, "_obter_geracao_concluida_para_reconhecimento", consulta)
+    monkeypatch.setattr(repo, "_comparar_registros_persistidos_com_resultado", comparacao)
+    monkeypatch.setattr(
+        LeaseRepository,
+        "validar_posse",
+        lambda *_args, **_kwargs: pytest.fail("reconhecimento não adquire lease"),
+    )
+
+    repo._validar_reconhecimento_idempotente(entrada)
+
+    assert eventos[0] == "consulta"
+    assert eventos[2] == ("comparacao", eventos[1], True)
+
+
+def test_validar_reconhecimento_idempotente_preserva_ausencia_de_dml(contexto_com_posse):
+    session, entrada, _geracao, _mapeamento = _mapeamento_persistido(contexto_com_posse)
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    comandos = []
+
+    def observar(_conn, _cursor, statement, _parameters, _context, _executemany):
+        comando = statement.lstrip().split(None, 1)[0].upper()
+        if comando in {"INSERT", "UPDATE", "DELETE"}:
+            comandos.append(comando)
+
+    event.listen(session.get_bind(), "before_cursor_execute", observar)
+    try:
+        repo._validar_reconhecimento_idempotente(entrada)
+    finally:
+        event.remove(session.get_bind(), "before_cursor_execute", observar)
+    assert comandos == []
+
+
 def test_persistir_valida_posse_consistencia_e_fidelidade_em_ordem(
     contexto_com_posse, monkeypatch
 ):
