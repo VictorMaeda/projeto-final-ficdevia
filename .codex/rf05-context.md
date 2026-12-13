@@ -576,3 +576,11 @@ Os contratos e integrações em memória sob responsabilidade de Fabricio possue
 - Nenhuma identidade RF05 é inferida do trecho físico; evidências extras no mapa são ignoradas.
 - Evidências: 33 testes combinados aprovados; Ruff, `compileall` e `git diff --check` restrito aprovados.
 - Limitação: o resolvedor real do vínculo entre `acervo_trechos` e chunks/gerações ainda depende do contrato físico do banco e não foi implementado.
+
+## Incremento RF05 — recuperador vetorial em memória — 2026-12-13
+
+- Commit funcional: `7625d07c194fdc3106f5d8dd3cb7bcff0d76dbe3` (`feat(rf05): compoe recuperador vetorial`).
+- Arquivos: `engenharia_dados/recuperacao/recuperador_vetorial.py`, export em `recuperacao/__init__.py` e `testes/test_recuperador_vetorial.py`.
+- `RecuperadorVetorialMemoria` implementa o protocolo `Recuperador`, encaminha a mesma `EntradaRecuperacao` ao executor injetado, promove apenas com proveniência explícita e reutiliza `selecionar_evidencias` para políticas, filtros, serviço e limite.
+- Evidências: 49 testes combinados aprovados; Ruff, `compileall` e `git diff --check` restrito aprovados.
+- Limitação: executor físico PostgreSQL/pgvector e resolvedor de vínculo entre `acervo_trechos` e chunks ainda são dependências externas; nenhum SQL é executado por este componente.
