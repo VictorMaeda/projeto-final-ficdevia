@@ -293,3 +293,15 @@ Auditar o estado atual e consultar o `rf05_orchestrator` para planejar a próxim
 
 ### Próximo incremento
 Solicitar auditoria do orquestrador e planejar a próxima frente segura de RF05/RF08/RF11, sem iniciar implementação de agente ou banco sem contrato compartilhado comprovado.
+
+## Registro adicional — contratos puros RF08
+
+- Commit: `e0dc9ff7a26616c40edafd5092dd756e4721149c`.
+- Criado o pacote `engenharia_dados/relatorios` com `PeriodoIndicadores`, `FiltrosIndicadores`, `SnapshotIndicadores`, `EstadoIndicadores` e `MinutaGerencial`.
+- O snapshot preserva período, filtros, versão dos dados, indicadores e denominadores; valida JSON canônico, cópia profunda imutável, Unicode, tipos, ausência explícita e denominador zero sem inventar valores.
+- Snapshot completo sem indicadores é rejeitado; snapshot ausente exige revisão e motivo. A minuta referencia exatamente um snapshot, exige texto/limitações válidos e revisão quando não há dados; não contém campos para criar indicadores ou causalidade.
+- Evidência: 8 testes dedicados aprovados; Ruff, compileall e diff-check aprovados.
+- Limitação: análise semântica de alegações causais no texto livre da minuta continua dependente de revisão/camada posterior; nenhum pipeline, SQL, LLM ou agente foi integrado.
+
+### Próximo incremento
+Solicitar auditoria do orquestrador e planejar o próximo contrato ou integração atribuída ao estudante, mantendo RF08 calculado separado dos pipelines e RF11 sem implementação interna de agentes.
