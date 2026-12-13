@@ -144,6 +144,32 @@ executados nesta etapa:
 .\.venv\Scripts\python.exe -m compileall -q engenharia_dados/identidade/normalizacao.py engenharia_dados/identidade/elementos.py engenharia_dados/banco/adaptador_elementos.py testes/test_identidade_elementos.py testes/test_adaptador_elementos.py
 ```
 
+## RF05 — preparação de chunks e spans para persistência
+
+`mapear_resultado_chunking()` prepara estruturas em memória para chunks e spans a
+partir de um `ChunkingResult` concluído e de identificadores técnicos informados.
+O mapeamento preserva hashes, configuração canônica, IDs, fingerprints, metadados,
+spans e suas ordens. O hash do conteúdo usa a função canônica existente.
+
+`chunk_documento()` registra em `ChunkingResult.contrato_chunk_id` a versão da
+fórmula de ID usada, tanto para resultados com drafts quanto para resultados vazios.
+O mapeador rejeita versões ausentes ou não suportadas. Essa declaração não autentica
+o produtor: a futura persistência deverá compará-la ao contrato da geração registrada.
+Um vetor histórico de regressão fixa `input_hash`, `config_hash`, `generation_id`,
+`chunk_fingerprint` e `chunk_id` a partir do comportamento do commit `8d4b067`.
+
+Localizações de spans são convertidas de pares ordenados para objetos JSON;
+`reconstruir_localizacao()` recompõe os pares em ordem canônica. O mapeador valida
+defensivamente os valores JSON, incluindo Unicode, números finitos, limites
+conservadores de inteiros e estruturas aninhadas. Essa validação ainda não comprova
+compatibilidade integral com PostgreSQL.
+
+O mapeador não acessa banco, não persiste chunks ou spans, não conclui gerações e
+não valida leases. A futura persistência deverá validar FKs, vínculos documentais,
+IDs técnicos e contagens. Lease, atomicidade transacional e concorrência PostgreSQL
+permanecem pendentes. A suíte atual não comprova concorrência real nem compatibilidade
+integral com PostgreSQL.
+
 ## RF05 — persistência complementar de identidades dos elementos
 
 O modelo SQLAlchemy `DocumentoElementoIdentidade`, em

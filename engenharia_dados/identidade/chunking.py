@@ -375,6 +375,7 @@ def chunk_documento(entrada: ChunkingInput) -> ChunkingResult:
             EstadoChunking.CONCLUIDA,
             avisos=("entrada sem elementos; nenhum chunk criado",),
             input_hash=entrada.input_hash,
+            contrato_chunk_id=CHUNK_ID_CONTRACT_VERSION,
         )
 
     segmentos: list[_Segmento] = []
@@ -436,6 +437,7 @@ def chunk_documento(entrada: ChunkingInput) -> ChunkingResult:
         tuple(drafts),
         tuple(avisos),
         input_hash=entrada.input_hash,
+        contrato_chunk_id=CHUNK_ID_CONTRACT_VERSION,
     )
 
 

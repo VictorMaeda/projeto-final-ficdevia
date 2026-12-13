@@ -332,7 +332,11 @@ class ChunkDraft:
 
 @dataclass(frozen=True)
 class ChunkingResult:
-    """Resultado estruturado, sem publicar drafts para recuperação."""
+    """Resultado estruturado, sem publicar drafts para recuperação.
+
+    ``contrato_chunk_id`` identifica a fórmula declarada pelo produtor; None
+    indica proveniência ausente. A declaração não autentica o produtor.
+    """
 
     generation_id: str
     config: ChunkingConfig
@@ -341,6 +345,7 @@ class ChunkingResult:
     avisos: tuple[str, ...] = ()
     erros: tuple[str, ...] = ()
     input_hash: str | None = None
+    contrato_chunk_id: str | None = None
 
     def __post_init__(self) -> None:
         _exigir_texto(self.generation_id, "generation_id")
@@ -355,6 +360,8 @@ class ChunkingResult:
                 raise TypeError(f"{nome} deve ser tupla de strings")
         if self.input_hash is not None:
             _exigir_hash(self.input_hash, "input_hash")
+        if self.contrato_chunk_id is not None:
+            _exigir_texto(self.contrato_chunk_id, "contrato_chunk_id")
         for draft in self.drafts:
             if not isinstance(draft, ChunkDraft):
                 raise TypeError("drafts deve conter ChunkDraft")

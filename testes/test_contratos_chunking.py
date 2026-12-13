@@ -109,6 +109,7 @@ def test_draft_nao_tem_elegibilidade_permanente_e_resultado_valida_consistencia(
     draft = _draft(config)
     assert not hasattr(draft, "elegivel_para_recuperacao")
     resultado = ChunkingResult("geracao-1", config, EstadoChunking.CONCLUIDA, (draft,))
+    assert resultado.contrato_chunk_id is None
     assert resultado.drafts == (draft,)
     with pytest.raises(ValueError):
         ChunkingResult("outra", config, EstadoChunking.PENDENTE, (draft,))

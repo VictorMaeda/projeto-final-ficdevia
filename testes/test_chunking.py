@@ -42,6 +42,7 @@ def _entrada(elementos, **configuracao) -> ChunkingInput:
 def test_documento_curto_preserva_texto_e_rastreabilidade() -> None:
     texto = "Texto curto da seção."
     resultado = chunk_documento(_entrada([_elemento(1, texto)]))
+    assert resultado.contrato_chunk_id == CHUNK_ID_CONTRACT_VERSION
     assert len(resultado.drafts) == 1
     draft = resultado.drafts[0]
     assert draft.conteudo_indexavel == texto
@@ -49,6 +50,25 @@ def test_documento_curto_preserva_texto_e_rastreabilidade() -> None:
     assert draft.spans[0].papel is PapelSpan.CONTEUDO
     assert draft.spans[0].elemento_id == 1
     assert draft.spans[0].offset_normalizado_inicio is None
+
+
+def test_vetor_historico_identificadores_chunk_8d4b067() -> None:
+    # Valores obtidos executando os módulos de identidade do commit 8d4b067.
+    texto = "Texto curto da secao."
+    descritor = DescritorElemento(
+        tipo_elemento="paragrafo", secao_hierarquia="Secao I", pagina=1
+    )
+    elemento = ElementoChunkInput(1, identificar_elemento(descritor, texto), texto, descritor)
+    config = ChunkingConfig(tamanho_minimo=1, tamanho_alvo=10, tamanho_maximo=20, sobreposicao=0)
+    entrada = ChunkingInput(1, "a" * 64, config, (elemento,))
+    resultado = chunk_documento(entrada)
+    assert len(resultado.drafts) == 1
+    assert entrada.input_hash == "a391d8bcd5d384b0943b5baed7766d109e13aa96524ffe6c68965b933f3fefd8"
+    assert config.config_hash == "cf267e860bcc59a9e8b8dd2196b37557d5b81111f1aef82bff67c0cdea757380"
+    assert resultado.generation_id == "3491c073b1bdceff8134221971b3d108faa654306a88500c367453ceedece06e"
+    assert resultado.drafts[0].chunk_fingerprint == "2539f66a2f06eb5e305becf91672be1d9b8dfa66bcff0ed3cce6ddc5c9cc4fc3"
+    assert resultado.drafts[0].chunk_id == "5e412695a31e0a6eae931c53264a622469d4fcb637155ba3520142b6614777d5"
+    assert resultado.contrato_chunk_id == "chunk-id-v3"
 
 
 def test_multiplos_paragrafos_sao_agrupados_na_mesma_secao_ate_o_limite() -> None:
@@ -113,6 +133,7 @@ def test_elemento_grande_com_hard_split_preserva_palavras_e_offsets_normalizados
 
 def test_entrada_vazia_nao_descarta_silenciosamente() -> None:
     resultado = chunk_documento(_entrada([]))
+    assert resultado.contrato_chunk_id == CHUNK_ID_CONTRACT_VERSION
     assert resultado.drafts == ()
     assert resultado.avisos
 
