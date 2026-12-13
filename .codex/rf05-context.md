@@ -361,3 +361,14 @@ Auditar os contratos RF11/RF05 após a ponte e planejar o próximo contrato de i
 
 ### Próximo incremento
 Iniciar a frente RF08 de contrato puro de ordenação/apresentação da minuta, após auditoria do orquestrador, recebendo `SnapshotIndicadores` e `MinutaGerencial` sem LLM, SQL ou agente.
+
+## Registro adicional — apresentação determinística da minuta RF08
+
+- Commit: `65314057e76fde937525e6c8f72afdee7c405cb9`.
+- Criada `ApresentacaoMinuta` e `apresentar_minuta_gerencial()`, projeção pura que preserva período, filtros, versão dos dados, texto, denominadores e limitações, ordenando somente chaves de indicadores/denominadores.
+- Estados de ausência e revisão permanecem explícitos; nenhum indicador, valor, causalidade ou limitação é inventado. JSON aninhado é copiado e imutável.
+- Evidência: 19 testes RF08 combinados aprovados; Ruff, compileall e `git diff --check` aprovados.
+- Limitações: a camada não valida causalidade textual, tipos Gold ou período de origem; não usa LLM, agente, SQL, ORM ou pgvector.
+
+### Próximo incremento
+Auditar a frente RF08 completa e consultar novamente as branches remotas no marco de integração; depois definir, se necessário, contratos de revisão/apresentação adicionais sem implementar pipeline, LLM ou banco.
