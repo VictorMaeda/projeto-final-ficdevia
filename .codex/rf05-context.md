@@ -271,3 +271,14 @@ Auditar os contratos e planejar o adaptador puro que converterá snapshots docum
 
 ### Próximo incremento
 Auditar os contratos de recuperação, elegibilidade e adaptação; depois definir a camada de seleção/resultado somente em memória, antes de qualquer integração SQL ou pgvector.
+## Registro adicional — seleção pura de evidências RF05
+
+- Commit: `5d597d0c9591db1e916353c9ba4a34d242cf241a`.
+- Criada `selecionar_evidencias()` em `engenharia_dados/recuperacao/selecao.py`, com exportação no pacote e testes independentes em `testes/test_selecao_recuperacao.py`.
+- O seletor aplica filtros de fontes/versões, exige explicitamente as políticas de vigência/confiabilidade do contrato, rejeita filtro por serviço ainda sem campo semântico comprovado, preserva ordem e limite, deduplica por equivalência documental e retorna conflito/ausência com revisão quando necessário.
+- A equivalência de metadados usa `canonical_json_bytes`; relevância não é tratada como divergência documental. A função é pura, determinística e não acessa SQL, ORM, Session, pgvector ou agente.
+- Evidência: 55 testes direcionados aprovados; Ruff, compileall e `git diff --check` aprovados.
+- Limitação: seleção ainda opera sobre candidatos já adaptados; consulta textual, embeddings, similaridade, pgvector e integração com agente permanecem pendentes. Filtro por serviço aguarda campo semântico comprovado.
+
+### Próximo incremento
+Auditar o estado atual e consultar o `rf05_orchestrator` para planejar a próxima camada de recuperação em memória ou a frente RF08/RF11, mantendo SQL/pgvector e implementação interna de agentes fora do escopo sem contratos comprovados.
