@@ -77,3 +77,43 @@ def test_json_aninhado_e_entrada_sao_isolados():
 
 def test_coordenador_nao_define_implementacao_concreta():
     assert not hasattr(CoordenadorAgente, "__dict__") or "executar" in CoordenadorAgente.__dict__
+
+
+def test_jsons_de_todos_os_dtos_sao_profundamente_imutaveis():
+    especificacao = EspecificacaoFerramenta(
+        "ferramenta", ("consultar",), schema_entrada={"filtros": {"ativo": True}}, schema_saida={"itens": [1]}
+    )
+    erro = _erro()
+    resultado = ResultadoFerramenta(
+        StatusFerramenta.SUCESSO,
+        saida={"dados": {"ok": True}},
+        metadados={"lista": [{"valor": 1}]},
+    )
+    snapshot = SnapshotExecucaoAgente(
+        "tarefa", EstadoExecucaoAgente.EXECUTANDO, 1, 1, _limites(), {"passos": [{"id": 1}]}
+    )
+    estruturas = (
+        especificacao.schema_entrada["filtros"],
+        especificacao.schema_saida["itens"],
+        erro.detalhes,
+        resultado.saida["dados"],
+        resultado.metadados["lista"],
+        snapshot.checkpoint["passos"],
+    )
+    for estrutura in estruturas:
+        with pytest.raises(TypeError):
+            estrutura.clear()
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"max_tentativas": True},
+        {"max_chamadas": "20"},
+        {"limite_segundos": 0},
+        {"limite_segundos": 1.5},
+    ],
+)
+def test_limites_rejeitam_tipos_e_valores_sem_coercao(kwargs):
+    with pytest.raises(ValueError):
+        LimitesExecucao(**kwargs)
