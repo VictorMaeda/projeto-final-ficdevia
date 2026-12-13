@@ -495,3 +495,15 @@ Consultar o `rf05_orchestrator` para a próxima melhoria funcional independente,
 ### Próximo incremento
 
 Consultar o `rf05_orchestrator` para o próximo componente funcional independente de RF05/RF08/RF11.
+
+## Incremento funcional — composição contratual RF05/RF08/RF11
+
+- Commit: `43dcaea990581bc883a469035d3c08e87393f4a9` (`test: cobre integracao dos contratos rf05 rf08 rf11`).
+- Adicionado teste de composição em memória usando somente APIs públicas: ferramenta → recuperação → resposta fundamentada e snapshot Gold → minuta estruturada → apresentação.
+- O teste verifica preservação de `chunk_id`, versão documental, citações, período, versão de dados, indicadores, limitações, ausência e revisão; não usa Session, SQL, ORM, LLM, pgvector ou agente concreto.
+- Evidência: 24 testes de composição relacionados aprovados; Ruff, compileall e `git diff --check` aprovados; auditoria do `rf05_orchestrator` aprovada.
+- Nenhuma produção foi alterada; alterações preexistentes permaneceram fora do commit.
+
+### Estado da trilha
+
+Os contratos e integrações em memória sob responsabilidade de Fabricio possuem cobertura funcional. Implementações físicas de consulta/embeddings, dashboard/revisão semântica e agente central continuam dependentes de componentes externos e não foram simuladas como concluídas.
