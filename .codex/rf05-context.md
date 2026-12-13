@@ -282,3 +282,14 @@ Auditar os contratos de recuperação, elegibilidade e adaptação; depois defin
 
 ### Próximo incremento
 Auditar o estado atual e consultar o `rf05_orchestrator` para planejar a próxima camada de recuperação em memória ou a frente RF08/RF11, mantendo SQL/pgvector e implementação interna de agentes fora do escopo sem contratos comprovados.
+
+## Registro adicional — filtro semântico por serviço RF05
+
+- Commit: `5a17a69f8951c7672cd9fdc0654efd5e1d5ae77f`.
+- `SnapshotEvidenciaRecuperacao` e `EvidenciaRecuperada` agora carregam `servicos_relacionados` como tupla validada, sem duplicidades; o adaptador transporta o campo sem inferência.
+- `selecionar_evidencias()` aceita `EntradaRecuperacao.servico` e filtra exclusivamente pela declaração documental de serviços, combinando-a com fonte e versão. Candidatos sem o serviço são excluídos e ausência exige revisão.
+- Evidência: 61 testes direcionados aprovados; Ruff, compileall e diff-check aprovados.
+- Limitação: não há consulta, embeddings, pgvector ou integração com agente; o filtro depende de snapshots que forneçam serviços documentais explícitos.
+
+### Próximo incremento
+Solicitar auditoria do orquestrador e planejar a próxima frente segura de RF05/RF08/RF11, sem iniciar implementação de agente ou banco sem contrato compartilhado comprovado.
