@@ -507,3 +507,13 @@ Consultar o `rf05_orchestrator` para o próximo componente funcional independent
 ### Estado da trilha
 
 Os contratos e integrações em memória sob responsabilidade de Fabricio possuem cobertura funcional. Implementações físicas de consulta/embeddings, dashboard/revisão semântica e agente central continuam dependentes de componentes externos e não foram simuladas como concluídas.
+
+## Auditoria física e primeiro incremento funcional de embeddings — 2026-12-13
+
+- Estado: branch `fabricio-mauro`, HEAD após o incremento `46cdf0341f8e6b15ec9fe1c910fd9b2eff7b0b4e`; índice limpo após o commit. Alterações preexistentes do working tree permanecem fora do histórico novo.
+- Referências remotas auditadas após `git fetch origin`: Victor e `origin/dev` em `8494bf2b2268f39a534e81ee3ca15212d80f466e`, Leonardo em `92b9540f9ad0d420a23e50316d6117dfc3707011` e Gabriel em `0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191`, sem mudanças relevantes desde a auditoria anterior.
+- A migration remota de Victor cria `public.acervo_trechos`, `public.modelos_embedding` e `public.acervo_embeddings`, além da função de busca vetorial. `acervo_trechos` exige `elemento_id`, ordem, segmentação, referência de origem e SHA-256; não há chave formal para projetar automaticamente um `DocumentoChunk`, que pode abranger vários spans/elementos. Por isso não foi criada migration especulativa.
+- Incremento aprovado e commitado: `46cdf0341f8e6b15ec9fe1c910fd9b2eff7b0b4e` (`feat(rf05): adiciona contrato de embeddings`). Arquivos: `engenharia_dados/recuperacao/contratos_embeddings.py`, `engenharia_dados/recuperacao/adaptador_embeddings.py`, export em `engenharia_dados/recuperacao/__init__.py` e `testes/test_contratos_embeddings.py`.
+- Os DTOs exigem modelo e dimensão explícitos, preservam a ordem por tuplas, rejeitam quantidade/dimensão/modelo incompatíveis, valores não numéricos, `NaN` e infinitos. O adaptador valida vetores já produzidos sem SDK, SQL, Session, ORM, pgvector ou persistência.
+- Evidências: 11 testes do incremento e 71 testes de recuperação relacionados aprovados; Ruff, `compileall` e `git diff --check` aprovados. Não houve acesso a banco externo nem migration.
+- Limitação: ainda falta decidir a referência `DocumentoChunk` → `acervo_trechos`, o modelo/dimensão oficial e a integração física com `acervo_embeddings`. O próximo incremento deve definir a projeção mínima ou implementar a camada de consulta somente depois de confirmar esses campos e o ambiente PostgreSQL/pgvector.
