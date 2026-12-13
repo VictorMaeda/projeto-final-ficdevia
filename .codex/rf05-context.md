@@ -339,3 +339,15 @@ Definir, após auditoria do orquestrador, um contrato puro mínimo de ferramenta
 
 ### Próximo incremento
 Auditar a compatibilidade dos contratos RF11 com os contratos de evidência/citação RF05 e, se aprovado pelo orquestrador, adicionar apenas adaptações de tipo ou testes de integração em memória, sem implementar o agente interno ou persistência.
+
+## Registro adicional — ponte RF11/RF05 para resultados de recuperação
+
+- Commit: `c2ad203eae5d64a6e8eff5a24c7b99e40be24e1e`.
+- Criada `adaptar_resultado_ferramenta_recuperacao()`, ponte pura que aceita apenas `EvidenciaRecuperada` e `CitacaoRecuperada`, preserva ordem/proveniência/metadados, valida o vínculo de citações e mapeia sucesso, ausência, falha e revisão humana para os estados de recuperação existentes.
+- Falhas são convertidas em `NAO_CONFIAVEL` e revisões humanas em `CONFLITO`, ambas exigindo revisão; essa é uma adaptação conservadora porque RF05 ainda não possui estado específico de revisão humana.
+- Colisões entre metadados e chaves reservadas de erro são rejeitadas; nenhum dado é sobrescrito silenciosamente.
+- Evidência: 18 testes dedicados/combinados aprovados; Ruff, compileall e `git diff --check` aprovados.
+- Limitações: a ponte não consulta banco, não acessa agente concreto e não integra `public.execucoes_agente`; autorização de operações e transições de estado permanecem na aplicação/coordenador.
+
+### Próximo incremento
+Auditar os contratos RF11/RF05 após a ponte e planejar o próximo contrato de integração em memória ou a frente RF08, sem implementar agente interno, SQL, pgvector ou migrations.
