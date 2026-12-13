@@ -534,3 +534,12 @@ Os contratos e integrações em memória sob responsabilidade de Fabricio possue
 - A resposta é convertida estritamente para `RespostaMinutaEstruturada`; JSON inválido/vazio, campos ausentes ou extras e tipos incompatíveis são rejeitados. A igualdade semântica dos indicadores continua no serviço `gerar_minuta_gerencial_estruturada`, sem duplicação.
 - Evidência: 16 testes RF08 relacionados aprovados; Ruff, `compileall` e `git diff --check` aprovados. Nenhuma chamada real à API foi executada.
 - Limitações: envio do snapshot a serviço externo, política de privacidade/custo/retry/fallback e revisão semântica humana ainda precisam de decisão própria; validação estrutural não prova veracidade textual.
+
+## Incremento funcional RF11 — ferramenta de consulta vetorial — 2026-12-13
+
+- Commit: `7df54562173cf10b0cfb41905bc590c19613b49d` (`feat(rf11): adiciona ferramenta de consulta vetorial`).
+- Criada `FerramentaRecuperacaoVetorial`, que aceita apenas `recuperacao_vetorial`/`buscar_acervo_vetorial`, valida argumentos com `SolicitacaoConsultaVetorial`, usa executor injetado e adapta linhas com `AdaptadorConsultaVetorial`.
+- O resultado expõe somente os campos reais de `TrechoVetorial` (`trecho_id`, conteúdo, identificador, título, URL e distância). Não cria `EvidenciaRecuperada`, `chunk_id`, `generation_id` ou versão documental sem proveniência.
+- Evidência: 5 testes dedicados aprovados; Ruff, `compileall` e `git diff --check` aprovados. Não houve Session, SQL, pgvector, SDK ou agente central.
+- Ressalva: `TypeError`/`ValueError` levantados por um executor real ainda podem ser classificados como erro de argumentos; a separação deverá ser refinada quando o executor PostgreSQL for integrado.
+- Estado atual: contratos puros RF05/RF08/RF11 funcionais e commitados; integração física PostgreSQL/pgvector, vínculo DocumentoChunk–acervo_trechos e agente central continuam pendentes.
