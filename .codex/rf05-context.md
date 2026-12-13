@@ -558,3 +558,12 @@ Os contratos e integrações em memória sob responsabilidade de Fabricio possue
 - Evidências: 7 testes direcionados aprovados; Ruff, `compileall` e `git diff --check` aprovados.
 - Limitação: a ferramenta continua dependente de um executor injetado; a execução real contra PostgreSQL/pgvector e a integração com Agno permanecem pendentes.
 - Próximo incremento recomendado: selecionar, com auditoria do orquestrador, o próximo componente funcional independente de RF05/RF08/RF11.
+
+## Incremento RF05 — ponte conservadora de trechos vetoriais — 2026-12-13
+
+- Commit funcional: `1aa48aab59515d7d70557feb2c90025f418b15bf` (`feat(rf05): adapta trechos vetoriais ao contrato de recuperacao`).
+- Arquivos: `engenharia_dados/recuperacao/adaptador_trechos_vetoriais.py`, export em `recuperacao/__init__.py` e `testes/test_adaptador_trechos_vetoriais.py`.
+- `adaptar_trechos_vetoriais()` converte consulta vazia em `AUSENCIA` com revisão e retornos não vazios em `NAO_CONFIAVEL` com revisão; preserva os seis campos físicos em `detalhes`, mantendo evidências e citações vazias.
+- Nenhum `chunk_id`, `generation_id`, fingerprint, versão documental ou autorização é inferido de `trecho_id`/`identificador`.
+- Evidências: 32 testes combinados aprovados; Ruff, `compileall` e `git diff --check` restrito aprovados.
+- Limitação: a promoção a `EvidenciaRecuperada` continua dependente de vínculo formal entre `acervo_trechos`, geração RF05, chunk e versão documental.
