@@ -446,3 +446,12 @@ Até essas decisões, os requisitos atribuídos possuem contratos puros e evidê
 ### Próximo incremento
 
 Consultar novamente o `rf05_orchestrator` e as branches remotas antes de escolher nova implementação. RF05 físico (embeddings/consulta PostgreSQL), dashboard/revisão RF08 e agente central RF11 continuam dependências externas ou fora do escopo de Fabricio até alinhamento dos contratos compartilhados.
+
+## Auditoria remota e bloqueio de integração — 2026-12-13
+
+- `git fetch origin` confirmou novamente `origin/leonardo-ramos` = `92b9540f9ad0d420a23e50316d6117dfc3707011`, `origin/victor-maeda` = `8494bf2b2268f39a534e81ee3ca15212d80f466e` e `origin/gabriel-branco` = `0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191`; não há commits novos desde a auditoria anterior.
+- O incremento funcional mais recente é RF08 serviço de minuta, commit `27a838547e59d9ac84a89960433a6bbc7b57ca8c`, com contexto em `1e355d16f4193b891bae94698d812d57b34b987a`.
+- Inventário: RF05 possui contratos de identidade, chunking, recuperação e ponte de evidências, mas a camada física de embeddings/consulta depende de Victor e de alinhamento `DocumentoChunk`/`public.acervo_trechos`; RF08 possui indicadores, adaptação Gold, apresentação e serviço abstrato, enquanto dashboard/provedor concreto/revisão semântica são externos; RF11 possui contratos e ponte de recuperação, enquanto agente central e persistência de execução pertencem a outro componente.
+- Bloqueio técnico: não iniciar SQL, pgvector, migrations, dashboard ou agente central sem decisões compartilhadas sobre referência física de chunks, modelo/dimensão de embeddings, contrato de consulta, persistência de execuções e integração do agente.
+- Critérios de desbloqueio: contrato físico de chunks, modelo e dimensão de embeddings, consulta vetorial/textual, responsável por `execucoes_agente`, contrato do agente com RF05/RF08, dashboard/revisão e testes PostgreSQL/pgvector.
+- As alterações preexistentes do working tree permanecem fora de commits.
