@@ -18,7 +18,7 @@ Mauro, incluindo RF08 e RF11.
 ## Estado atual
 
 - Branch: `fabricio-mauro`
-- HEAD: `caa9b2851e528802ffae8d7249b8ee6b95409303`
+- HEAD: `c14225c2d88e228a832b2ca1968c1b9708b86e65`
 - Índice: vazio no último levantamento
 - Contexto criado em: 2026-12-13
 - Percentual RF05 completo: não estimado; a trilha de persistência está em
@@ -89,3 +89,17 @@ esta tabela em cada auditoria de marco.
 
 Esta matriz distingue requisitos oficiais de recomendações técnicas e deve ser
 atualizada após cada incremento aprovado.
+
+## Registro adicional - reconhecimento idempotente concluido
+
+- Commit: `c14225c2d88e228a832b2ca1968c1b9708b86e65`.
+- O metodo interno `_reconhecer_idempotente()` retorna o DTO com
+  `resultado_idempotente=True` somente apos comparar a geracao concluida,
+  chunks, spans e a tentativa historica unica.
+- A tentativa historica e conferida contra `geracao_id`, `tentativa_atual`,
+  `worker_id` e `fencing_token`; alteracoes pendentes relacionadas em
+  `session.new`, `session.dirty` ou `session.deleted` sao rejeitadas.
+- Evidencia: 267 testes direcionados aprovados; Ruff, compileall e
+  `git diff --check` aprovados.
+- Limitacoes: o caminho ainda e interno e a concorrencia/`FOR UPDATE` real
+  continuam pendentes de PostgreSQL 16.
