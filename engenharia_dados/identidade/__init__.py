@@ -27,14 +27,17 @@ from .contratos_chunking import (
 from .elementos import (
     ELEMENT_ANCHOR_VERSION,
     ELEMENT_FINGERPRINT_VERSION,
+    LEGACY_ELEMENT_ANCHOR_VERSION,
     DescritorElemento,
     IdentidadeElemento,
     NivelConfianca,
     calcular_element_anchor,
+    calcular_element_anchor_v1,
     calcular_element_content_hash,
     calcular_element_fingerprint,
     identificar_elemento,
 )
+from .normalizacao import NORMALIZACAO_ELEMENTO_VERSION, normalizar_conteudo_elemento
 from .serializacao_canonica import (
     CANONICAL_SERIALIZATION_VERSION,
     canonical_json_bytes,
@@ -50,6 +53,8 @@ __all__ = [
     "ELEMENT_FINGERPRINT_VERSION",
     "LEGACY_CHUNK_FINGERPRINT_CONTRACT_VERSION",
     "LEGACY_CHUNK_ID_CONTRACT_VERSION",
+    "LEGACY_ELEMENT_ANCHOR_VERSION",
+    "NORMALIZACAO_ELEMENTO_VERSION",
     "ChunkDraft",
     "ChunkSourceSpan",
     "ChunkingConfig",
@@ -64,6 +69,7 @@ __all__ = [
     "UnidadeChunk",
     "UnidadeOffset",
     "calcular_element_anchor",
+    "calcular_element_anchor_v1",
     "calcular_element_content_hash",
     "calcular_element_fingerprint",
     "calcular_generation_id",
@@ -71,6 +77,7 @@ __all__ = [
     "chunk_documento",
     "gerar_chunks",
     "identificar_elemento",
+    "normalizar_conteudo_elemento",
     "representar_span_para_fingerprint",
     "representar_span_para_identidade",
     "representar_span_para_proveniencia",

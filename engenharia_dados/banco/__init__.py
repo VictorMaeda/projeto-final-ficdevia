@@ -1,3 +1,10 @@
+from engenharia_dados.banco.adaptador_elementos import (
+    ElementosEstruturalmenteAmbiguos,
+    VersaoDocumentoInexistente,
+    construir_descritor_elemento,
+    construir_elemento_chunk_input,
+    construir_elementos_chunking,
+)
 from engenharia_dados.banco.conexao_dados import (
     SCHEMAS_DADOS,
     abrir_sessao_dados,
@@ -66,6 +73,7 @@ __all__ = [
     "DocumentoGeracaoChunking",
     "DocumentoGeracaoChunkingTentativa",
     "DocumentoVersao",
+    "ElementosEstruturalmenteAmbiguos",
     "EntradaPersistenciaChunking",
     "ErroPersistenciaChunking",
     "EstadoGeracaoChunkingInvalido",
@@ -94,7 +102,11 @@ __all__ = [
     "RepositorioPipelineAuditoria",
     "ResultadoPersistenciaChunking",
     "VersaoDocumentoIncompativel",
+    "VersaoDocumentoInexistente",
     "abrir_sessao_dados",
+    "construir_descritor_elemento",
+    "construir_elemento_chunk_input",
+    "construir_elementos_chunking",
     "criar_engine_dados",
     "criar_fabrica_sessao_dados",
     "criar_tabelas_dados",

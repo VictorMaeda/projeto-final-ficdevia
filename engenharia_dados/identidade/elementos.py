@@ -13,7 +13,8 @@ from typing import Any
 
 from .serializacao_canonica import canonical_json_bytes, sha256_bytes, sha256_canonical
 
-ELEMENT_ANCHOR_VERSION = "element-anchor-v1"
+LEGACY_ELEMENT_ANCHOR_VERSION = "element-anchor-v1"
+ELEMENT_ANCHOR_VERSION = "element-anchor-v2"
 ELEMENT_FINGERPRINT_VERSION = "element-fingerprint-v1"
 
 _CHAVES_NAO_ESTRUTURAIS = frozenset(
@@ -50,6 +51,7 @@ class DescritorElemento:
     linha_fim: int | None = None
     metadados_estruturais: tuple[tuple[str, Any], ...] = ()
     ocorrencia_local: int | None = None
+    metadados_operacionais: tuple[tuple[str, Any], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.tipo_elemento.strip():
@@ -83,12 +85,30 @@ class DescritorElemento:
                 raise TypeError("chaves de metadados devem ser strings")
             if chave in _CHAVES_NAO_ESTRUTURAIS:
                 raise ValueError(f"metadado não estrutural não permitido: {chave}")
+            if chave in _CHAVES_OCR:
+                raise ValueError(
+                    f"metadado operacional de OCR deve ser informado em metadados_operacionais: {chave}"
+                )
             if chave in chaves:
                 raise ValueError(f"metadado estrutural duplicado: {chave}")
             chaves.add(chave)
             canonical_json_bytes(valor)
             pares.append((chave, valor))
         object.__setattr__(self, "metadados_estruturais", tuple(sorted(pares)))
+        operacionais: list[tuple[str, Any]] = []
+        chaves_operacionais: set[str] = set()
+        for par in self.metadados_operacionais:
+            if not isinstance(par, tuple) or len(par) != 2:
+                raise TypeError("metadados_operacionais deve conter pares (chave, valor)")
+            chave, valor = par
+            if not isinstance(chave, str):
+                raise TypeError("chaves de metadados operacionais devem ser strings")
+            if chave in chaves_operacionais:
+                raise ValueError(f"metadado operacional duplicado: {chave}")
+            chaves_operacionais.add(chave)
+            canonical_json_bytes(valor)
+            operacionais.append((chave, valor))
+        object.__setattr__(self, "metadados_operacionais", tuple(sorted(operacionais)))
 
 
 @dataclass(frozen=True)
@@ -117,7 +137,8 @@ def _descritor_canonico(descritor: DescritorElemento) -> dict[str, Any]:
 
 def _classificar_confianca(descritor: DescritorElemento) -> tuple[NivelConfianca, str]:
     metadados = dict(descritor.metadados_estruturais)
-    if _CHAVES_OCR.intersection(metadados):
+    metadados_operacionais = dict(descritor.metadados_operacionais)
+    if _CHAVES_OCR.intersection(metadados_operacionais):
         return NivelConfianca.INDETERMINADA, "localização de OCR requer validação de estabilidade"
 
     tem_localizacao = any(
@@ -146,6 +167,37 @@ def calcular_element_anchor(descritor: DescritorElemento) -> str:
     if not isinstance(descritor, DescritorElemento):
         raise TypeError("descritor deve ser DescritorElemento")
     return sha256_canonical(_descritor_canonico(descritor))
+
+
+def calcular_element_anchor_v1(descritor: DescritorElemento) -> str:
+    """Reproduz a representação histórica ``element-anchor-v1``.
+
+    A versão histórica não separava metadados estruturais e operacionais, mas
+    somente os campos OCR conhecidos naquele contrato podem ser reintegrados.
+    Campos operacionais introduzidos posteriormente são rejeitados para evitar
+    uma reconstrução histórica silenciosamente incorreta.
+    """
+    if not isinstance(descritor, DescritorElemento):
+        raise TypeError("descritor deve ser DescritorElemento")
+    metadados = dict(descritor.metadados_estruturais)
+    for chave, valor in descritor.metadados_operacionais:
+        if chave not in _CHAVES_OCR:
+            raise ValueError(f"metadado operacional sem contrato histórico: {chave}")
+        if chave in metadados:
+            raise ValueError(f"metadado duplicado na reprodução v1: {chave}")
+        metadados[chave] = valor
+    return sha256_canonical(
+        {
+            "versao": LEGACY_ELEMENT_ANCHOR_VERSION,
+            "tipo_elemento": descritor.tipo_elemento,
+            "secao_hierarquia": descritor.secao_hierarquia,
+            "pagina": descritor.pagina,
+            "linha_inicio": descritor.linha_inicio,
+            "linha_fim": descritor.linha_fim,
+            "metadados_estruturais": metadados,
+            "ocorrencia_local": descritor.ocorrencia_local,
+        }
+    )
 
 
 def calcular_element_content_hash(conteudo_normalizado: str) -> str:
