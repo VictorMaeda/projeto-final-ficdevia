@@ -15,8 +15,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import inspect, select
+from sqlalchemy import DateTime, inspect, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import NO_VALUE
 
 from engenharia_dados.identidade.chunking import (
     calcular_generation_id,
@@ -39,6 +40,8 @@ from engenharia_dados.identidade.serializacao_canonica import canonical_json_byt
 from .contratos_repositorio_chunking import (
     ConflitoIdempotenciaChunking,
     EntradaPersistenciaChunking,
+    EstadoGeracaoChunkingInvalido,
+    GeracaoChunkingNaoEncontrada,
     IntegridadeChunkingInvalida,
     PosseChunking,
     RepositorioPersistenciaChunking,
@@ -431,6 +434,95 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
                 "chunk materializado não pertence à geração bloqueada"
             )
         self.sessao.add_all(materializado.chunks)
+
+    def _obter_geracao_concluida_para_reconhecimento(
+        self, generation_id: str
+    ) -> DocumentoGeracaoChunking:
+        """Obtém uma geração concluída sob lock, sem adquirir posse.
+
+        A leitura Core anterior ao ``populate_existing`` protege objetos já
+        carregados: alterações escalares ou mutações JSON que não sejam
+        reconhecidas pelo dirty tracking não podem ser descartadas. Uma
+        divergência entre a linha persistida e o objeto da sessão é rejeitada
+        de forma conservadora; o chamador deve expirar ou recarregar o objeto
+        explicitamente antes de tentar novamente.
+        """
+        if not isinstance(generation_id, str) or not generation_id.strip():
+            raise ValueError("generation_id deve ser texto não vazio")
+
+        tabela = DocumentoGeracaoChunking.__table__
+        with self.sessao.no_autoflush:
+            for objeto in (*self.sessao.new, *self.sessao.deleted):
+                if not isinstance(objeto, DocumentoGeracaoChunking):
+                    continue
+                valor_carregado = inspect(objeto).attrs.generation_id.loaded_value
+                if valor_carregado is NO_VALUE:
+                    raise IntegridadeChunkingInvalida(
+                        "geração pendente não possui generation_id carregado"
+                    )
+                if valor_carregado == generation_id:
+                    raise IntegridadeChunkingInvalida(
+                        "geração possui inserção ou exclusão pendente"
+                    )
+
+            linha = self.sessao.execute(
+                select(tabela).where(tabela.c.generation_id == generation_id)
+            ).mappings().one_or_none()
+            if linha is None:
+                raise GeracaoChunkingNaoEncontrada(
+                    "geração não encontrada para reconhecimento"
+                )
+
+            estado = inspect(DocumentoGeracaoChunking)
+            existente = next(
+                (
+                    objeto
+                    for objeto in self.sessao.identity_map.values()
+                    if isinstance(objeto, DocumentoGeracaoChunking)
+                    and inspect(objeto).identity == (linha["id"],)
+                ),
+                None,
+            )
+            if existente is not None:
+                if self.sessao.is_modified(existente, include_collections=True):
+                    raise IntegridadeChunkingInvalida(
+                        "geração possui alterações locais pendentes"
+                    )
+                for coluna in estado.columns:
+                    if isinstance(coluna.type, DateTime):
+                        continue
+                    if coluna.key in inspect(existente).unloaded:
+                        continue
+                    atual = getattr(existente, coluna.key)
+                    persistido = linha[coluna.key]
+                    if isinstance(atual, (dict, list)) or isinstance(
+                        persistido, (dict, list)
+                    ):
+                        if canonical_json_bytes(atual) != canonical_json_bytes(persistido):
+                            raise IntegridadeChunkingInvalida(
+                                f"geração diverge da linha persistida: {coluna.key}"
+                            )
+                    elif type(atual) is not type(persistido) or atual != persistido:
+                        raise IntegridadeChunkingInvalida(
+                            f"geração diverge da linha persistida: {coluna.key}"
+                        )
+
+            geracao = self.sessao.scalar(
+                select(DocumentoGeracaoChunking)
+                .where(DocumentoGeracaoChunking.generation_id == generation_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+
+        if geracao is None:
+            raise GeracaoChunkingNaoEncontrada(
+                "geração não encontrada para reconhecimento"
+            )
+        if geracao.estado != "concluida":
+            raise EstadoGeracaoChunkingInvalido(
+                "somente gerações concluídas podem ser reconhecidas"
+            )
+        return geracao
 
     def persistir_e_concluir(
         self, entrada: EntradaPersistenciaChunking

@@ -6,7 +6,9 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event, inspect, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm.attributes import NO_VALUE
 
 from backend.banco.conexao import Base
 from engenharia_dados.banco.conexao_dados import criar_engine_dados, criar_fabrica_sessao_dados
@@ -393,6 +395,257 @@ def test_adicionar_mapeamento_rollback_externo_remove_chunks_e_spans(contexto_co
     with fabrica() as outra_sessao:
         assert outra_sessao.scalar(select(DocumentoChunk.id)) is None
         assert outra_sessao.scalar(select(DocumentoChunkSpan.id)) is None
+
+
+def test_obter_geracao_concluida_para_reconhecimento(contexto):
+    session, entrada, geracao = contexto
+    geracao.estado = "concluida"
+    geracao.concluido_em = datetime.now(UTC)
+    session.flush()
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+
+    obtida = repo._obter_geracao_concluida_para_reconhecimento(
+        entrada.posse.generation_id
+    )
+
+    assert obtida is geracao
+    assert obtida.estado == "concluida"
+
+
+def test_obter_geracao_para_reconhecimento_rejeita_inexistente(contexto):
+    session, _, _ = contexto
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+
+    with pytest.raises(GeracaoChunkingNaoEncontrada):
+        repo._obter_geracao_concluida_para_reconhecimento("f" * 64)
+
+
+@pytest.mark.parametrize("estado", ["pendente", "processando", "falha", "cancelada"])
+def test_obter_geracao_para_reconhecimento_rejeita_estado_nao_concluido(contexto, estado):
+    session, entrada, geracao = contexto
+    geracao.estado = estado
+    if estado == "cancelada":
+        geracao.cancelado_em = datetime.now(UTC)
+        geracao.motivo_cancelamento = "teste"
+    session.flush()
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+
+    with pytest.raises(EstadoGeracaoChunkingInvalido):
+        repo._obter_geracao_concluida_para_reconhecimento(
+            entrada.posse.generation_id
+        )
+
+
+def test_obter_geracao_preserva_alteracao_local_e_nao_emite_dml(contexto):
+    session, entrada, geracao = contexto
+    geracao.metadados_auditoria["local"] = {"valor": 1}
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    comandos = []
+
+    def observar(_conn, _cursor, statement, _parameters, _context, _executemany):
+        comando = statement.lstrip().split(None, 1)[0].upper()
+        if comando in {"INSERT", "UPDATE", "DELETE"}:
+            comandos.append(comando)
+
+    event.listen(session.get_bind(), "before_cursor_execute", observar)
+    try:
+        with pytest.raises(IntegridadeChunkingInvalida):
+            repo._obter_geracao_concluida_para_reconhecimento(
+                entrada.posse.generation_id
+            )
+    finally:
+        event.remove(session.get_bind(), "before_cursor_execute", observar)
+
+    assert geracao.metadados_auditoria == {"local": {"valor": 1}}
+    assert comandos == []
+
+
+def test_obter_geracao_nao_adquire_lease_nem_controla_transacao(contexto, monkeypatch):
+    session, entrada, geracao = contexto
+    geracao.estado = "concluida"
+    geracao.concluido_em = datetime.now(UTC)
+    session.flush()
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+
+    for nome in ("commit", "rollback", "flush"):
+        monkeypatch.setattr(
+            session,
+            nome,
+            lambda *args, **kwargs: pytest.fail(
+                "operação transacional interna inesperada"
+            ),
+        )
+
+    obtida = repo._obter_geracao_concluida_para_reconhecimento(
+        entrada.posse.generation_id
+    )
+    assert obtida is geracao
+    assert not any(
+        isinstance(objeto, (DocumentoChunk, DocumentoChunkSpan))
+        for objeto in session.new
+    )
+
+
+def test_obter_geracao_rejeita_instancia_pendente_em_session_new(contexto):
+    session, entrada, geracao = contexto
+    pendente = DocumentoGeracaoChunking(
+        generation_id=geracao.generation_id,
+        versao_documento_id=geracao.versao_documento_id,
+        estrategia_versao=geracao.estrategia_versao,
+        versao_algoritmo=geracao.versao_algoritmo,
+        config_canonica=deepcopy(geracao.config_canonica),
+        config_hash=geracao.config_hash,
+        input_hash=geracao.input_hash,
+        versao_serializacao=geracao.versao_serializacao,
+        contrato_identidade=geracao.contrato_identidade,
+        estado="concluida",
+    )
+    session.add(pendente)
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+
+    with pytest.raises(IntegridadeChunkingInvalida):
+        repo._obter_geracao_concluida_para_reconhecimento(
+            entrada.posse.generation_id
+        )
+
+    assert pendente in session.new
+
+
+def test_obter_geracao_rejeita_instancia_marcada_para_exclusao(contexto):
+    session, entrada, geracao = contexto
+    session.delete(geracao)
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+
+    with pytest.raises(IntegridadeChunkingInvalida):
+        repo._obter_geracao_concluida_para_reconhecimento(
+            entrada.posse.generation_id
+        )
+
+    assert geracao in session.deleted
+
+
+def test_obter_geracao_rejeita_generation_id_expirado_sem_select(contexto):
+    session, entrada, geracao = contexto
+    session.expire(geracao, ["generation_id"])
+    assert inspect(geracao).attrs.generation_id.loaded_value is NO_VALUE
+    session.delete(geracao)
+    comandos = []
+
+    def observar(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            comandos.append(statement)
+
+    event.listen(session.get_bind(), "before_cursor_execute", observar)
+    try:
+        with pytest.raises(IntegridadeChunkingInvalida) as erro:
+            RepositorioPersistenciaChunkingSQLAlchemy(
+                session
+            )._obter_geracao_concluida_para_reconhecimento(
+                entrada.posse.generation_id
+            )
+    finally:
+        event.remove(session.get_bind(), "before_cursor_execute", observar)
+
+    assert comandos == []
+    assert geracao in session.deleted
+    assert "generation_id carregado" in str(erro.value)
+    assert inspect(geracao).attrs.generation_id.loaded_value is NO_VALUE
+
+
+def test_obter_geracao_permite_outra_geracao_pendente(contexto):
+    session, entrada, geracao = contexto
+    geracao.estado = "concluida"
+    geracao.concluido_em = datetime.now(UTC)
+    session.flush()
+    outra = DocumentoGeracaoChunking(
+        generation_id=sha256(f"outra:{geracao.generation_id}".encode()).hexdigest(),
+        versao_documento_id=geracao.versao_documento_id,
+        estrategia_versao=geracao.estrategia_versao,
+        versao_algoritmo=geracao.versao_algoritmo,
+        config_canonica=deepcopy(geracao.config_canonica),
+        config_hash=geracao.config_hash,
+        input_hash=geracao.input_hash,
+        versao_serializacao=geracao.versao_serializacao,
+        contrato_identidade=geracao.contrato_identidade,
+        estado="pendente",
+    )
+    session.add(outra)
+    comandos = []
+
+    def observar(_conn, _cursor, statement, _parameters, _context, _executemany):
+        comando = statement.lstrip().split(None, 1)[0].upper()
+        if comando in {"INSERT", "UPDATE", "DELETE"}:
+            comandos.append(comando)
+
+    event.listen(session.get_bind(), "before_cursor_execute", observar)
+    try:
+        obtida = RepositorioPersistenciaChunkingSQLAlchemy(
+            session
+        )._obter_geracao_concluida_para_reconhecimento(
+            entrada.posse.generation_id
+        )
+    finally:
+        event.remove(session.get_bind(), "before_cursor_execute", observar)
+
+    assert obtida is geracao
+    assert outra in session.new
+    assert outra.estado == "pendente"
+    assert comandos == []
+
+
+def test_obter_geracao_nao_dispara_autoflush_de_objetos_nao_relacionados(contexto):
+    session, entrada, geracao = contexto
+    fabrica = sessionmaker(bind=session.get_bind(), autoflush=True, expire_on_commit=False)
+
+    with fabrica() as sessao_autoflush:
+        geracao = sessao_autoflush.get(DocumentoGeracaoChunking, geracao.id)
+        geracao.estado = "concluida"
+        geracao.concluido_em = datetime.now(UTC)
+        sessao_autoflush.flush()
+
+        fonte_existente = sessao_autoflush.scalar(select(FonteAcervo))
+        fonte_excluida = FonteAcervo(
+            codigo_documento="DOC-PENDENTE-DELETE",
+            titulo="excluir",
+            orgao="SEDUC",
+            tipo="norma",
+            formato="txt",
+        )
+        sessao_autoflush.add(fonte_excluida)
+        sessao_autoflush.flush()
+        sessao_autoflush.delete(fonte_excluida)
+        fonte_nova = FonteAcervo(
+            codigo_documento="DOC-PENDENTE-INSERT",
+            titulo="inserir",
+            orgao="SEDUC",
+            tipo="norma",
+            formato="txt",
+        )
+        sessao_autoflush.add(fonte_nova)
+        fonte_existente.titulo = "alteração pendente"
+
+        comandos = []
+
+        def observar(_conn, _cursor, statement, _parameters, _context, _executemany):
+            comando = statement.lstrip().split(None, 1)[0].upper()
+            if comando in {"INSERT", "UPDATE", "DELETE"}:
+                comandos.append(comando)
+
+        event.listen(sessao_autoflush.get_bind(), "before_cursor_execute", observar)
+        try:
+            obtida = RepositorioPersistenciaChunkingSQLAlchemy(
+                sessao_autoflush
+            )._obter_geracao_concluida_para_reconhecimento(
+                entrada.posse.generation_id
+            )
+        finally:
+            event.remove(sessao_autoflush.get_bind(), "before_cursor_execute", observar)
+
+        assert obtida is geracao
+        assert comandos == []
+        assert fonte_nova in sessao_autoflush.new
+        assert fonte_excluida in sessao_autoflush.deleted
+        assert sessao_autoflush.is_modified(fonte_existente)
 
 
 def test_persistir_valida_posse_consistencia_e_fidelidade_em_ordem(
