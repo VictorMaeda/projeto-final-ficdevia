@@ -526,3 +526,11 @@ Os contratos e integrações em memória sob responsabilidade de Fabricio possue
 - Nenhum `generation_id`, `chunk_id` ou versão documental é inventado: o retorno físico não fornece esses campos. A conversão em `EvidenciaRecuperada` permanece pendente de vínculo formal de proveniência.
 - Evidência: 18 testes combinados de consulta vetorial e embeddings aprovados, além de Ruff, `compileall` e `git diff --check`. Não houve migration nem acesso a banco externo.
 - Próximo passo condicionado: definir e implementar a integração real com PostgreSQL/pgvector somente após confirmar modelo/dimensão, filtros da função e a relação formal entre `DocumentoChunk` e `public.acervo_trechos`.
+
+## Incremento funcional RF08 — provedor estruturado OpenAI — 2026-12-13
+
+- Commit: `3b7b43fe38f13c884500dbc7ee807a5c8d628ebb` (`feat(rf08): adiciona provedor estruturado OpenAI`).
+- Criado `ProvedorOpenAIMinuta`, com cliente injetável e modelo explícito. A chamada usa `chat.completions`, temperatura zero e `response_format={"type": "json_object"}`; não cria configuração paralela nem exige API em testes.
+- A resposta é convertida estritamente para `RespostaMinutaEstruturada`; JSON inválido/vazio, campos ausentes ou extras e tipos incompatíveis são rejeitados. A igualdade semântica dos indicadores continua no serviço `gerar_minuta_gerencial_estruturada`, sem duplicação.
+- Evidência: 16 testes RF08 relacionados aprovados; Ruff, `compileall` e `git diff --check` aprovados. Nenhuma chamada real à API foi executada.
+- Limitações: envio do snapshot a serviço externo, política de privacidade/custo/retry/fallback e revisão semântica humana ainda precisam de decisão própria; validação estrutural não prova veracidade textual.
