@@ -18,14 +18,14 @@ Mauro, incluindo RF08 e RF11.
 ## Estado atual
 
 - Branch: `fabricio-mauro`
-- HEAD: `5a9a155a3891c05fd57b1683d976845ae3ba202c`
+- HEAD: `caa9b2851e528802ffae8d7249b8ee6b95409303`
 - Índice: vazio no último levantamento
 - Contexto criado em: 2026-12-13
 - Percentual RF05 completo: não estimado; a trilha de persistência está em
   desenvolvimento e não representa conclusão do RF05 completo.
-- Percentual da trilha de persistência: consulta bloqueante e comparação
-  somente leitura de chunks/spans implementadas, validadas e commitadas; isso
-  não representa conclusão do RF05 completo.
+- Percentual da trilha de persistência: consulta bloqueante, comparação
+  somente leitura e integração preparatória implementadas, validadas e
+  commitadas; isso não representa conclusão do RF05 completo.
 
 ## Incremento atual
 
@@ -53,15 +53,18 @@ Mauro, incluindo RF08 e RF11.
   concluída para reconhecimento idempotente.
 - `5a9a155a3891c05fd57b1683d976845ae3ba202c` — comparação somente leitura da
   raiz, chunks e spans persistidos com o resultado mapeado.
+- `caa9b2851e528802ffae8d7249b8ee6b95409303` — integração preparatória da
+  consulta, mapeamento e comparação no caminho interno de reconhecimento.
 
 ## Próximo incremento recomendado
 
 Após o commit da etapa atual:
 
 1. Consultar novamente as branches remotas no marco de integração.
-2. Invocar o `rf05_orchestrator` para auditar o commit e planejar a integração
-   das comparações ao caminho de reconhecimento idempotente.
-3. Implementar somente após a auditoria aprovar o próximo incremento.
+2. Invocar o `rf05_orchestrator` para definir o contrato de retorno do
+   reconhecimento idempotente.
+3. Implementar o retorno somente após auditoria, sem reabrir gerações nem
+   contornar posse ativa.
 
 ## Branches remotas — linha de base
 
