@@ -51,6 +51,7 @@ from .contratos_repositorio_chunking import (
 from .materializacao_chunking import materializar_resultado_mapeado
 from .modelos_chunking import (
     DocumentoChunk,
+    DocumentoChunkSpan,
     DocumentoGeracaoChunking,
 )
 from .modelos_dados import DocumentoElemento, DocumentoVersao, FonteAcervo
@@ -523,6 +524,156 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
                 "somente gerações concluídas podem ser reconhecidas"
             )
         return geracao
+
+    @staticmethod
+    def _valores_persistidos_iguais(esquerdo: Any, direito: Any) -> bool:
+        """Compara valores preservando tipos JSON e ordem de listas."""
+        if isinstance(esquerdo, (dict, list)) or isinstance(direito, (dict, list)):
+            try:
+                return canonical_json_bytes(esquerdo) == canonical_json_bytes(direito)
+            except (TypeError, ValueError):
+                return False
+        return type(esquerdo) is type(direito) and esquerdo == direito
+
+    def _comparar_registros_persistidos_com_resultado(
+        self,
+        geracao_bloqueada: DocumentoGeracaoChunking,
+        entrada: EntradaPersistenciaChunking,
+        mapeamento: ResultadoMapeado,
+    ) -> None:
+        """Compara filhos persistidos com o resultado, sem qualquer escrita."""
+        if not isinstance(geracao_bloqueada, DocumentoGeracaoChunking):
+            raise TypeError("geracao_bloqueada deve ser DocumentoGeracaoChunking")
+        if not isinstance(entrada, EntradaPersistenciaChunking):
+            raise TypeError("entrada deve ser EntradaPersistenciaChunking")
+        if not isinstance(mapeamento, dict):
+            raise TypeError("mapeamento deve ser ResultadoMapeado")
+
+        def exigir(condicao: bool, campo: str) -> None:
+            if not condicao:
+                raise IntegridadeChunkingInvalida(f"{campo} divergente")
+
+        with self.sessao.no_autoflush:
+            exigir(geracao_bloqueada.id == entrada.posse.geracao_id, "geracao_id")
+            exigir(
+                geracao_bloqueada.generation_id
+                == entrada.posse.generation_id
+                == mapeamento["generation_id"],
+                "generation_id",
+            )
+            if geracao_bloqueada.versao_documento_id != entrada.versao_documento_id:
+                raise VersaoDocumentoIncompativel("versão documental divergente")
+            exigir(geracao_bloqueada.input_hash == mapeamento["input_hash"], "input_hash")
+            exigir(geracao_bloqueada.config_hash == mapeamento["config_hash"], "config_hash")
+            exigir(
+                self._valores_persistidos_iguais(
+                    geracao_bloqueada.config_canonica, mapeamento["config_canonica"]
+                ),
+                "config_canonica",
+            )
+            exigir(
+                geracao_bloqueada.estrategia_versao == mapeamento["estrategia_versao"],
+                "estrategia_versao",
+            )
+            exigir(
+                geracao_bloqueada.versao_algoritmo == mapeamento["versao_algoritmo"],
+                "versao_algoritmo",
+            )
+            exigir(
+                geracao_bloqueada.estado == "concluida",
+                "estado da geração",
+            )
+            for objeto in (*self.sessao.new, *self.sessao.dirty, *self.sessao.deleted):
+                if not isinstance(objeto, DocumentoChunk):
+                    continue
+                valor = inspect(objeto).attrs.geracao_id.loaded_value
+                if valor is NO_VALUE or valor == geracao_bloqueada.id:
+                    raise IntegridadeChunkingInvalida(
+                        "chunk relacionado possui alteração pendente"
+                    )
+
+            chunks_persistidos = list(
+                self.sessao.execute(
+                    select(DocumentoChunk.__table__)
+                    .where(DocumentoChunk.geracao_id == geracao_bloqueada.id)
+                    .order_by(DocumentoChunk.ordem_apresentacao)
+                ).mappings()
+            )
+            if len(chunks_persistidos) != mapeamento["quantidade_chunks"]:
+                raise IntegridadeChunkingInvalida("quantidade de chunks divergente")
+
+            spans_persistidos: list[DocumentoChunkSpan] = []
+            if chunks_persistidos:
+                ids_tecnicos = [chunk["id"] for chunk in chunks_persistidos]
+                for objeto in (*self.sessao.new, *self.sessao.dirty, *self.sessao.deleted):
+                    if not isinstance(objeto, DocumentoChunkSpan):
+                        continue
+                    valor = inspect(objeto).attrs.documento_chunk_id.loaded_value
+                    if valor is NO_VALUE or valor in ids_tecnicos:
+                        raise IntegridadeChunkingInvalida(
+                            "span relacionado possui alteração pendente"
+                        )
+                spans_persistidos = list(
+                    self.sessao.execute(
+                        select(DocumentoChunkSpan.__table__)
+                        .where(DocumentoChunkSpan.documento_chunk_id.in_(ids_tecnicos))
+                        .order_by(
+                            DocumentoChunkSpan.documento_chunk_id,
+                            DocumentoChunkSpan.ordem_span,
+                        )
+                    ).mappings()
+                )
+            if len(spans_persistidos) != mapeamento["quantidade_spans"]:
+                raise IntegridadeChunkingInvalida("quantidade de spans divergente")
+
+            esperados = mapeamento["chunks"]
+            if len(esperados) != len(chunks_persistidos):
+                raise IntegridadeChunkingInvalida("lista de chunks divergente")
+            spans_por_chunk: dict[int, list[DocumentoChunkSpan]] = {}
+            for span in spans_persistidos:
+                spans_por_chunk.setdefault(span["documento_chunk_id"], []).append(span)
+
+            campos_chunk = (
+                "geracao_id", "versao_documento_id", "chunk_id", "chunk_fingerprint",
+                "conteudo_indexavel", "conteudo_hash", "config_hash",
+                "ordem_apresentacao", "tipo_semantico", "secao", "contrato_identidade",
+                "metadados",
+            )
+            campos_span = (
+                "versao_documento_id", "ordem_span", "papel", "elemento_id",
+                "element_anchor", "localizacao", "offset_original_inicio",
+                "offset_original_fim", "offset_normalizado_inicio", "offset_normalizado_fim",
+                "unidade_offset", "hash_segmento_origem", "hash_conteudo_normalizado",
+                "parcial", "offsets_mapeados", "metadados_mapeamento",
+            )
+            for esperado, persistido in zip(esperados, chunks_persistidos, strict=True):
+                valores_esperados = {
+                    "geracao_id": esperado["geracao_id"],
+                    "versao_documento_id": esperado["versao_documento_id"],
+                    **{campo: esperado[campo] for campo in campos_chunk if campo not in {"geracao_id", "versao_documento_id", "metadados"}},
+                    "metadados": esperado["metadados"],
+                }
+                for campo in campos_chunk:
+                    if not self._valores_persistidos_iguais(
+                        persistido[campo], valores_esperados[campo]
+                    ):
+                        raise IntegridadeChunkingInvalida(
+                            f"chunk divergente: {campo}"
+                        )
+                esperados_spans = esperado["spans"]
+                persistidos_spans = spans_por_chunk.get(persistido["id"], [])
+                if len(esperados_spans) != len(persistidos_spans):
+                    raise IntegridadeChunkingInvalida("spans do chunk divergentes")
+                for esperado_span, persistido_span in zip(
+                    esperados_spans, persistidos_spans, strict=True
+                ):
+                    for campo in campos_span:
+                        if not self._valores_persistidos_iguais(
+                            persistido_span[campo], esperado_span[campo]
+                        ):
+                            raise IntegridadeChunkingInvalida(
+                                f"span divergente: {campo}"
+                            )
 
     def persistir_e_concluir(
         self, entrada: EntradaPersistenciaChunking

@@ -648,6 +648,133 @@ def test_obter_geracao_nao_dispara_autoflush_de_objetos_nao_relacionados(context
         assert sessao_autoflush.is_modified(fonte_existente)
 
 
+def _mapeamento_persistido(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    geracao.estado = "concluida"
+    geracao.concluido_em = datetime.now(UTC)
+    mapeamento = mapear_resultado_chunking(
+        entrada.resultado,
+        geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id,
+        versao_documento_id=entrada.versao_documento_id,
+    )
+    RepositorioPersistenciaChunkingSQLAlchemy(session)._adicionar_mapeamento_materializado(
+        geracao, mapeamento
+    )
+    session.flush()
+    return session, entrada, geracao, mapeamento
+
+
+def test_compara_chunks_e_spans_persistidos_integralmente(contexto_com_posse):
+    session, _entrada, geracao, mapeamento = _mapeamento_persistido(contexto_com_posse)
+
+    RepositorioPersistenciaChunkingSQLAlchemy(
+        session
+    )._comparar_registros_persistidos_com_resultado(geracao, _entrada, mapeamento)
+
+
+def test_comparador_rejeita_conteudo_divergente_mesmo_chunk_id(contexto_com_posse):
+    session, _entrada, geracao, mapeamento = _mapeamento_persistido(contexto_com_posse)
+    chunk = session.scalar(select(DocumentoChunk).where(DocumentoChunk.geracao_id == geracao.id))
+    assert chunk is not None
+    chunk.conteudo_indexavel = "conteúdo adulterado"
+    session.flush()
+    with pytest.raises(IntegridadeChunkingInvalida, match="conteudo_indexavel"):
+        RepositorioPersistenciaChunkingSQLAlchemy(
+            session
+        )._comparar_registros_persistidos_com_resultado(geracao, _entrada, mapeamento)
+
+
+def test_comparador_rejeita_span_divergente(contexto_com_posse):
+    session, _entrada, geracao, mapeamento = _mapeamento_persistido(contexto_com_posse)
+    span = session.scalar(select(DocumentoChunkSpan))
+    assert span is not None
+    span.hash_segmento_origem = HASH_A
+    session.flush()
+    with pytest.raises(IntegridadeChunkingInvalida, match="hash_segmento_origem"):
+        RepositorioPersistenciaChunkingSQLAlchemy(
+            session
+        )._comparar_registros_persistidos_com_resultado(geracao, _entrada, mapeamento)
+
+
+def test_comparador_aceita_geracao_vazia(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    geracao.estado = "concluida"
+    geracao.concluido_em = datetime.now(UTC)
+    session.flush()
+    resultado_vazio = replace(entrada.resultado, drafts=())
+    entrada = replace(entrada, resultado=resultado_vazio)
+    mapeamento = mapear_resultado_chunking(
+        entrada.resultado,
+        geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id,
+        versao_documento_id=entrada.versao_documento_id,
+    )
+    RepositorioPersistenciaChunkingSQLAlchemy(
+        session
+    )._comparar_registros_persistidos_com_resultado(geracao, entrada, mapeamento)
+
+
+def test_comparador_rejeita_raiz_divergente_em_geracao_vazia(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    geracao.estado = "concluida"
+    geracao.concluido_em = datetime.now(UTC)
+    session.flush()
+    entrada = replace(entrada, resultado=replace(entrada.resultado, drafts=()))
+    mapeamento = mapear_resultado_chunking(
+        entrada.resultado,
+        geracao_id=entrada.posse.geracao_id,
+        generation_id=entrada.posse.generation_id,
+        versao_documento_id=entrada.versao_documento_id,
+    )
+    mapeamento["generation_id"] = "f" * 64
+    with pytest.raises(IntegridadeChunkingInvalida, match="generation_id"):
+        RepositorioPersistenciaChunkingSQLAlchemy(
+            session
+        )._comparar_registros_persistidos_com_resultado(geracao, entrada, mapeamento)
+
+
+def test_comparador_rejeita_tipo_json_divergente(contexto_com_posse):
+    session, entrada, geracao, mapeamento = _mapeamento_persistido(contexto_com_posse)
+    mapeamento["config_canonica"] = deepcopy(mapeamento["config_canonica"])
+    chave = next(iter(mapeamento["config_canonica"]))
+    mapeamento["config_canonica"][chave] = 1
+    with pytest.raises(IntegridadeChunkingInvalida, match="config_canonica"):
+        RepositorioPersistenciaChunkingSQLAlchemy(
+            session
+        )._comparar_registros_persistidos_com_resultado(geracao, entrada, mapeamento)
+
+
+def test_comparador_rejeita_chunk_relacionado_pendente(contexto_com_posse):
+    session, entrada, geracao, mapeamento = _mapeamento_persistido(contexto_com_posse)
+    chunk = session.scalar(select(DocumentoChunk).where(DocumentoChunk.geracao_id == geracao.id))
+    assert chunk is not None
+    chunk.secao = "alteração local"
+    with pytest.raises(IntegridadeChunkingInvalida, match="chunk relacionado"):
+        RepositorioPersistenciaChunkingSQLAlchemy(
+            session
+        )._comparar_registros_persistidos_com_resultado(geracao, entrada, mapeamento)
+
+
+def test_comparador_nao_emite_dml(contexto_com_posse):
+    session, _entrada, geracao, mapeamento = _mapeamento_persistido(contexto_com_posse)
+    comandos = []
+
+    def observar(_conn, _cursor, statement, _parameters, _context, _executemany):
+        comando = statement.lstrip().split(None, 1)[0].upper()
+        if comando in {"INSERT", "UPDATE", "DELETE"}:
+            comandos.append(comando)
+
+    event.listen(session.get_bind(), "before_cursor_execute", observar)
+    try:
+        RepositorioPersistenciaChunkingSQLAlchemy(
+            session
+        )._comparar_registros_persistidos_com_resultado(geracao, _entrada, mapeamento)
+    finally:
+        event.remove(session.get_bind(), "before_cursor_execute", observar)
+    assert comandos == []
+
+
 def test_persistir_valida_posse_consistencia_e_fidelidade_em_ordem(
     contexto_com_posse, monkeypatch
 ):
