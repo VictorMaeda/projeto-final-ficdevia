@@ -18,7 +18,7 @@ Mauro, incluindo RF08 e RF11.
 ## Estado atual
 
 - Branch: `fabricio-mauro`
-- HEAD: `0f54929c6d2313be2b8cfde9b3d4e798501d5652`
+- HEAD: `1f59381cc6e62d70a2e11803a9962eaef809f55e`
 - Índice: vazio no último levantamento
 - Contexto criado em: 2026-12-13
 - Percentual RF05 completo: não estimado; a trilha de persistência está em
