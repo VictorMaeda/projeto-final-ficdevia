@@ -181,3 +181,61 @@ Auditar a integração concluída contra o requisito oficial completo de RF05, i
 
 ### Próximo incremento recomendado
 Investigar e especificar, sem alterar produção, o contrato de recuperação RF05: entrada de consulta, filtros de fonte/serviço/vigência, seleção de chunks, metadados de origem, citações, ausência de evidência e encaminhamento para revisão. Depois da auditoria do contrato, consultar novamente o `rf05_orchestrator` antes de qualquer implementação de recuperação ou embeddings.
+## Auditoria investigativa — contrato de recuperação RF05
+
+- Data: 2026-12-13. O estado permaneceu em `fabricio-mauro`, HEAD `44c1ecf0ad2579566ba444e86d10505f08393198`, índice vazio; alterações preexistentes continuam fora dos commits.
+- Nova consulta remota confirmou os mesmos SHAs de Leonardo (`92b9540f9ad0d420a23e50316d6117dfc3707011`), Victor (`8494bf2b2268f39a534e81ee3ca15212d80f466e`) e Gabriel (`0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191`).
+
+### Contratos e fontes comprovadas
+
+- `FonteAcervo` é o catálogo documental e possui `autorizado`, `status_vigencia`, `vigencia_inicio`, `vigencia_fim`, `servicos_relacionados` e `codigo_documento`.
+- `DocumentoVersao` referencia a fonte, possui `sha256`, `vigente`, `nao_confiavel`, caminho do silo e elementos extraídos.
+- `DocumentoChunk` é a fonte canônica do texto indexável e da proveniência técnica: `chunk_id`, fingerprint, `conteudo_indexavel`, hash, `config_hash`, ordem, tipo, seção e metadados; relaciona-se à geração e à versão documental.
+- `DocumentoChunkSpan` preserva elemento, âncora, ordem, localização, offsets, hashes de origem e indicadores de mapeamento. É a base para citações precisas, mas não substitui a política de autorização da fonte.
+- `RepositorioPersistenciaChunking.listar_chunks_concluidos()` declara explicitamente que conclusão técnica não equivale a vigência, autorização ou elegibilidade de recuperação. Portanto, a camada de recuperação precisa aplicar esses filtros antes da seleção final.
+- Não há modelo ou contrato atual para vetor/embedding, consulta semântica, citação agregada ou conflito entre fontes. `deploy/postgres/02-pgvector.sql` apenas habilita a extensão; isso não comprova indexação.
+
+### Interface conceitual mínima (ainda não implementada)
+
+Entrada: texto de consulta, código de serviço opcional, conjunto de fontes/versões opcional, limite positivo e parâmetros de ordenação/relevância. A entrada deve ser imutável e não conter SQL ou Session.
+
+Saída: coleção ordenada de evidências, cada uma com `chunk_id`, fingerprint, `geracao_id`/`generation_id`, `versao_documento_id`, código/título da fonte, seção, spans/citações disponíveis e metadados de autorização/vigência. O resultado também deve carregar estado explícito (`evidencia`, `vazio`, `conflito` ou `revisao_necessaria`) e razões estruturadas; a camada de geração deve consumir essa saída, nunca repetir a busca.
+
+Elegibilidade obrigatória: fonte autorizada e vigente, versão documental vigente e confiável conforme política acordada, geração `concluida`, chunks tecnicamente concluídos e contrato de serviço compatível. A ordem exata entre `vigente` e `nao_confiavel` ainda exige decisão de produto; não deve ser inferida silenciosamente.
+
+Citação mínima: código da fonte, título, versão/SHA documental, `chunk_id`, seção e spans com elemento/âncora/localização/offsets quando disponíveis. Ausência de spans não autoriza inventar página ou offset.
+
+Ausência e conflito: resultado vazio deve ser explícito e impedir resposta factual automática; conflito entre fontes ou versões deve retornar `revisao_necessaria` com evidências concorrentes e não escolher uma fonte silenciosamente.
+
+Atualização: a geração e o chunk permanecem históricos e imutáveis após conclusão; uma nova versão/configuração cria geração distinta. A futura camada vetorial deve referenciar `DocumentoChunk` e versão, com chave natural que impeça duplicação do mesmo conteúdo/proveniência, sem substituir o registro canônico.
+
+### Matriz de decisão
+
+| Dimensão | Evidência atual | Situação |
+|---|---|---|
+| Consulta textual e limite | Nenhum DTO RF05 | pendente |
+| Filtros por serviço/fonte | Campos de catálogo existem; nenhum contrato de recuperação | parcial |
+| Autorização/vigência | Campos em `FonteAcervo`/`DocumentoVersao`; lista de chunks não aplica política | parcial |
+| Geração concluída | Estado e relação com chunks existem | comprovável |
+| Seleção vetorial | Apenas extensão pgvector, sem índice/modelo | pendente |
+| Proveniência | `DocumentoChunk` + `DocumentoChunkSpan` | comprovado |
+| Citações | Spans disponíveis, DTO inexistente | parcial |
+| Ausência/conflito | Exceções de persistência não são contrato de recuperação | pendente |
+| Ordenação determinística | Ordem do chunk existe; relevância não definida | parcial |
+| Atualização sem duplicação | idempotência da geração, sem camada vetorial | parcial |
+| Integração RF11 | Nenhuma interface de ferramenta de recuperação | pendente |
+
+### Testes a exigir no próximo incremento funcional
+
+- rejeição/filtro de fontes não autorizadas e versões não vigentes;
+- somente gerações concluídas e chunks elegíveis;
+- preservação de `chunk_id`, fingerprint, versão, origem e spans na evidência;
+- citações determinísticas e ausência explícita;
+- conflito entre fontes/versões sem escolha silenciosa;
+- filtros de serviço e ordenação com desempate estável;
+- reprocessamento sem duplicação;
+- contrato independente do agente e comportamento sem pgvector.
+SQLite pode validar DTOs e filtragem sequencial; PostgreSQL 16/pgvector será necessário para similaridade, índice, concorrência e planos reais.
+
+### Próximo incremento
+Definir e testar somente os DTOs/Protocolos de entrada, evidência, citação e resultado da recuperação, sem implementar embeddings, SQL, índice vetorial ou agente. A decisão de política para `nao_confiavel` e o contrato de conflito deve ser registrada antes da implementação.
