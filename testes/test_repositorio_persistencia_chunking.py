@@ -255,29 +255,34 @@ def test_rejeita_input_hash_ausente(contexto):
         repo.validar_entrada(replace(entrada, resultado=resultado))
 
 
-def test_persistir_e_concluir_sem_efeitos_colaterais(contexto_com_posse):
+def test_persistir_e_concluir_publico_conclui_sem_controlar_commit(contexto_com_posse):
     session, entrada, geracao = contexto_com_posse
     repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
-    comandos = []
+    eventos = []
+    event.listen(session, "after_commit", lambda _session: eventos.append("commit"))
+    event.listen(session, "after_rollback", lambda _session: eventos.append("rollback"))
+    resultado = repo.persistir_e_concluir(entrada)
+    assert resultado.resultado_idempotente is False
+    assert resultado.estado_final == "concluida"
+    assert geracao.estado == "concluida"
+    assert eventos == []
+    session.commit()
+    assert session.scalar(select(DocumentoChunk.id)) is not None
+    assert session.scalar(select(DocumentoChunkSpan.id)) is not None
 
-    def observar(_conn, _cursor, statement, _parameters, _context, _executemany):
-        comando = statement.lstrip().split(None, 1)[0].upper()
-        if comando in {"INSERT", "UPDATE", "DELETE"}:
-            comandos.append(comando)
 
-    event.listen(session.get_bind(), "before_cursor_execute", observar)
-    try:
-        with pytest.raises(NotImplementedError):
-            repo.persistir_e_concluir(entrada)
-        session.flush()
-    finally:
-        event.remove(session.get_bind(), "before_cursor_execute", observar)
-
-    assert geracao.estado == "processando"
-    assert not any(isinstance(objeto, (DocumentoChunk, DocumentoChunkSpan)) for objeto in session.new)
-    assert comandos == []
+def test_persistir_e_concluir_publico_rollback_externo_desfaz_tudo(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    resultado = RepositorioPersistenciaChunkingSQLAlchemy(session).persistir_e_concluir(
+        entrada
+    )
+    assert resultado.estado_final == "concluida"
+    session.rollback()
     assert session.scalar(select(DocumentoChunk.id)) is None
     assert session.scalar(select(DocumentoChunkSpan.id)) is None
+    geracao_atualizada = session.get(DocumentoGeracaoChunking, geracao.id)
+    assert geracao_atualizada is not None
+    assert geracao_atualizada.estado == "processando"
 
 
 def test_persistir_materializa_varios_chunks_e_spans(contexto_com_posse):
@@ -344,9 +349,10 @@ def test_persistir_resultado_vazio_nao_adiciona_objetos(contexto_com_posse):
     entrada = replace(entrada, resultado=replace(entrada.resultado, drafts=()))
     repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
 
-    with pytest.raises(NotImplementedError):
-        repo.persistir_e_concluir(entrada)
-
+    resultado = repo.persistir_e_concluir(entrada)
+    assert resultado.estado_final == "concluida"
+    assert resultado.chunks_persistidos == 0
+    assert resultado.spans_persistidos == 0
     assert not any(isinstance(objeto, (DocumentoChunk, DocumentoChunkSpan)) for objeto in session.new)
 
 
@@ -1207,16 +1213,12 @@ def test_persistir_valida_posse_consistencia_e_fidelidade_em_ordem(
     monkeypatch.setattr(repo, "validar_posse", posse)
     monkeypatch.setattr(repo, "_validar_consistencia_geracao", consistencia)
     monkeypatch.setattr(repo, "_validar_fidelidade_mapeamento", fidelidade)
-    for nome in ("flush", "commit", "rollback"):
-        monkeypatch.setattr(
-            session,
-            nome,
-            lambda *args, **kwargs: pytest.fail("operação transacional interna inesperada"),
-        )
-    with pytest.raises(NotImplementedError):
-        repo.persistir_e_concluir(entrada)
-    assert eventos == ["posse", "consistencia", "fidelidade"]
+    def concluir(*args):
+        eventos.append("conclusao")
 
+    monkeypatch.setattr(repo, "_concluir_persistencia_materializada", concluir)
+    repo.persistir_e_concluir(entrada)
+    assert eventos == ["posse", "consistencia", "fidelidade", "conclusao"]
 
 def test_persistir_nao_consulta_geracao_novamente(contexto_com_posse, monkeypatch):
     session, entrada, _geracao = contexto_com_posse
@@ -1229,8 +1231,7 @@ def test_persistir_nao_consulta_geracao_novamente(contexto_com_posse, monkeypatc
         return original_get(entidade, identidade, **kwargs)
 
     monkeypatch.setattr(session, "get", get)
-    with pytest.raises(NotImplementedError):
-        repo.persistir_e_concluir(entrada)
+    repo.persistir_e_concluir(entrada)
     assert DocumentoGeracaoChunking not in gets
     assert DocumentoVersao in gets
 

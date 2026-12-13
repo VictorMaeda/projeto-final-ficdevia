@@ -937,8 +937,32 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
         self._validar_consistencia_geracao(geracao_bloqueada, entrada, mapeamento)
         self._validar_fidelidade_mapeamento(entrada, mapeamento)
         self.validar_entrada(entrada, geracao_bloqueada=geracao_bloqueada)
-        raise NotImplementedError(
-            "persistência de chunks, spans e conclusão será implementada depois"
+        with self.sessao.no_autoflush:
+            for objeto in (*self.sessao.new, *self.sessao.dirty, *self.sessao.deleted):
+                if isinstance(objeto, DocumentoChunk):
+                    valor = inspect(objeto).attrs.geracao_id.loaded_value
+                    if valor is NO_VALUE or valor == geracao_bloqueada.id:
+                        raise IntegridadeChunkingInvalida(
+                            "chunk relacionado possui alteração pendente"
+                        )
+                elif isinstance(objeto, DocumentoChunkSpan):
+                    valor = inspect(objeto).attrs.documento_chunk_id.loaded_value
+                    if valor is NO_VALUE:
+                        raise IntegridadeChunkingInvalida(
+                            "span pendente não possui chunk carregado"
+                        )
+            existente = self.sessao.execute(
+                select(DocumentoChunk.id)
+                .where(DocumentoChunk.geracao_id == geracao_bloqueada.id)
+                .limit(1)
+            ).scalar_one_or_none()
+            if existente is not None:
+                raise ConflitoIdempotenciaChunking(
+                    "a geração já possui chunks persistidos"
+                )
+            self._adicionar_mapeamento_materializado(geracao_bloqueada, mapeamento)
+        return self._concluir_persistencia_materializada(
+            geracao_bloqueada, entrada, mapeamento
         )
 
     def obter_geracao(self, generation_id: str) -> DocumentoGeracaoChunking | None:
