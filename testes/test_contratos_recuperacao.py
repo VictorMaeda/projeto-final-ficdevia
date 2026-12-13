@@ -141,3 +141,34 @@ def test_tipos_json_booleano_e_inteiro_sao_preservados():
 def test_tuplas_aninhadas_sao_normalizadas_para_arrays_json():
     evidencia = _evidencia(metadados={"itens": (1, 2)})
     assert evidencia.metadados["itens"] == [1, 2]
+
+
+def test_json_aninhado_permanece_imutavel_em_citacao_evidencia_e_resultado():
+    citacao = _citacao()
+    evidencia = _evidencia(metadados={"origem": {"paginas": [1, 2]}})
+    resultado = ResultadoRecuperacao(
+        EstadoRecuperacao.AUSENCIA,
+        revisao_necessaria=True,
+        motivo="sem evidencia",
+        detalhes={"fontes": {"ids": [1, 2]}},
+    )
+    for valor, chave in (
+        (citacao.localizacao, "pagina"),
+        (evidencia.metadados["origem"], "paginas"),
+        (resultado.detalhes["fontes"], "ids"),
+    ):
+        with pytest.raises(TypeError):
+            valor[chave] = []
+    with pytest.raises(TypeError):
+        evidencia.metadados["origem"]["paginas"].append(3)
+    with pytest.raises(TypeError):
+        resultado.detalhes["fontes"]["ids"].append(3)
+
+
+def test_json_externo_nao_altera_valor_congelado():
+    detalhes = {"origem": {"ids": [1]}}
+    resultado = ResultadoRecuperacao(
+        EstadoRecuperacao.AUSENCIA, revisao_necessaria=True, motivo="sem evidencia", detalhes=detalhes
+    )
+    detalhes["origem"]["ids"].append(2)
+    assert resultado.detalhes == {"origem": {"ids": [1]}}

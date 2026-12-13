@@ -19,6 +19,20 @@ _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 _LIMITE_MAXIMO = 100
 
 
+class _ImmutableDict(dict):
+    def _blocked(self, *args: Any, **kwargs: Any) -> None:
+        raise TypeError("estrutura JSON imutavel")
+
+    __setitem__ = __delitem__ = clear = pop = popitem = setdefault = update = __ior__ = _blocked
+
+
+class _ImmutableList(list):
+    def _blocked(self, *args: Any, **kwargs: Any) -> None:
+        raise TypeError("estrutura JSON imutavel")
+
+    __setitem__ = __delitem__ = append = clear = extend = insert = pop = remove = reverse = sort = __iadd__ = __imul__ = _blocked
+
+
 class EstadoRecuperacao(StrEnum):
     EVIDENCIA = "evidencia"
     AUSENCIA = "ausencia"
@@ -64,11 +78,11 @@ def _validar_json(valor: Any, caminho: str = "$", ancestrais: set[int] | None = 
 
 def _normalizar_json(valor: Any) -> JSONValue:
     if isinstance(valor, tuple):
-        return [_normalizar_json(item) for item in valor]
+        return _ImmutableList(_normalizar_json(item) for item in valor)
     if isinstance(valor, list):
-        return [_normalizar_json(item) for item in valor]
+        return _ImmutableList(_normalizar_json(item) for item in valor)
     if isinstance(valor, dict):
-        return {chave: _normalizar_json(item) for chave, item in valor.items()}
+        return _ImmutableDict({chave: _normalizar_json(item) for chave, item in valor.items()})
     return valor
 
 
@@ -76,7 +90,7 @@ def _json_copiado(valor: dict[str, JSONValue], nome: str) -> dict[str, JSONValue
     if not isinstance(valor, dict):
         raise TypeError(f"{nome} deve ser um objeto JSON")
     _validar_json(valor, nome)
-    return deepcopy(_normalizar_json(valor))
+    return _normalizar_json(deepcopy(valor))
 
 
 def _id_positivo(valor: int, nome: str) -> None:
