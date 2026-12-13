@@ -45,6 +45,7 @@ from .contratos_repositorio_chunking import (
     ResultadoPersistenciaChunking,
     VersaoDocumentoIncompativel,
 )
+from .materializacao_chunking import materializar_resultado_mapeado
 from .modelos_chunking import (
     DocumentoChunk,
     DocumentoGeracaoChunking,
@@ -409,6 +410,27 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
             raise IntegridadeChunkingInvalida("mapeamento inválido para verificação de fidelidade") from exc
         if not corresponde:
             raise IntegridadeChunkingInvalida("mapeamento diverge do resultado original")
+
+    def _adicionar_mapeamento_materializado(
+        self,
+        geracao_bloqueada: DocumentoGeracaoChunking,
+        mapeamento: ResultadoMapeado,
+    ) -> None:
+        """Adiciona chunks e spans à unidade de trabalho do chamador.
+
+        A materialização integral acontece antes de qualquer ``add``. Os spans
+        são incluídos pelo cascade da relação ``DocumentoChunk.spans``. Esta
+        operação não executa flush, commit ou rollback.
+        """
+        materializado = materializar_resultado_mapeado(mapeamento)
+        if any(
+            chunk.geracao_id != geracao_bloqueada.id
+            for chunk in materializado.chunks
+        ):
+            raise IntegridadeChunkingInvalida(
+                "chunk materializado não pertence à geração bloqueada"
+            )
+        self.sessao.add_all(materializado.chunks)
 
     def persistir_e_concluir(
         self, entrada: EntradaPersistenciaChunking
