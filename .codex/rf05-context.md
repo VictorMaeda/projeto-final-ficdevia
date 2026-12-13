@@ -517,3 +517,12 @@ Os contratos e integrações em memória sob responsabilidade de Fabricio possue
 - Os DTOs exigem modelo e dimensão explícitos, preservam a ordem por tuplas, rejeitam quantidade/dimensão/modelo incompatíveis, valores não numéricos, `NaN` e infinitos. O adaptador valida vetores já produzidos sem SDK, SQL, Session, ORM, pgvector ou persistência.
 - Evidências: 11 testes do incremento e 71 testes de recuperação relacionados aprovados; Ruff, `compileall` e `git diff --check` aprovados. Não houve acesso a banco externo nem migration.
 - Limitação: ainda falta decidir a referência `DocumentoChunk` → `acervo_trechos`, o modelo/dimensão oficial e a integração física com `acervo_embeddings`. O próximo incremento deve definir a projeção mínima ou implementar a camada de consulta somente depois de confirmar esses campos e o ambiente PostgreSQL/pgvector.
+
+## Incremento funcional — fronteira de consulta vetorial — 2026-12-13
+
+- Commit: `0bc3415f1658acde6eba7102a9b3630b621ccf38` (`feat(rf05): adiciona contrato de consulta vetorial`).
+- A assinatura da função remota `public.buscar_acervo_vetorial` foi confirmada na migration de Victor: recebe modelo, vetor e limite; retorna `trecho_id`, `conteudo`, `identificador`, `titulo`, `url_origem` e `distancia`.
+- Criados `SolicitacaoConsultaVetorial`, `TrechoVetorial` e `AdaptadorConsultaVetorial`. O adaptador valida linhas já materializadas, preserva a ordem e aceita resposta vazia, sem SQL, Session, ORM, SDK ou pgvector.
+- Nenhum `generation_id`, `chunk_id` ou versão documental é inventado: o retorno físico não fornece esses campos. A conversão em `EvidenciaRecuperada` permanece pendente de vínculo formal de proveniência.
+- Evidência: 18 testes combinados de consulta vetorial e embeddings aprovados, além de Ruff, `compileall` e `git diff --check`. Não houve migration nem acesso a banco externo.
+- Próximo passo condicionado: definir e implementar a integração real com PostgreSQL/pgvector somente após confirmar modelo/dimensão, filtros da função e a relação formal entre `DocumentoChunk` e `public.acervo_trechos`.
