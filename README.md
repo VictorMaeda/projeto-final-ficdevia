@@ -143,3 +143,58 @@ executados nesta etapa:
 .\.venv\Scripts\ruff.exe check engenharia_dados/identidade/normalizacao.py engenharia_dados/identidade/elementos.py engenharia_dados/banco/adaptador_elementos.py testes/test_identidade_elementos.py testes/test_adaptador_elementos.py
 .\.venv\Scripts\python.exe -m compileall -q engenharia_dados/identidade/normalizacao.py engenharia_dados/identidade/elementos.py engenharia_dados/banco/adaptador_elementos.py testes/test_identidade_elementos.py testes/test_adaptador_elementos.py
 ```
+
+## RF05 — persistência complementar de identidades dos elementos
+
+O modelo SQLAlchemy `DocumentoElementoIdentidade`, em
+`engenharia_dados/banco/modelos_identidade_elementos.py`, acrescenta um registro
+histórico à fonte documental `DocumentoElemento`. A descrição anterior das etapas
+3C a 3F, que aponta a tabela complementar como futura, registra o estado daquela etapa;
+o modelo complementar e seu repositório estão agora implementados. A migração de
+produção ainda não foi criada nem aplicada.
+
+Uma FK composta associa `(elemento_id, versao_documento_id)` ao elemento da mesma
+versão documental. A chave natural única é `(elemento_id, versao_documento_id,
+versao_ancora, versao_fingerprint, versao_normalizacao)`. O registro mantém essas
+versões, a âncora, `element_content_hash`, fingerprint, conteúdo normalizado,
+descritor canônico e SHA-256 documental como snapshots, além da avaliação de
+confiança, metadados operacionais e proveniência observados na criação.
+
+As versões de identidade são independentes: `element-anchor-v1` permite reproduzir
+a âncora histórica quando seus dados originais estão disponíveis;
+`element-anchor-v2` exclui os metadados operacionais de OCR da âncora.
+`element_content_hash` é o SHA-256 dos bytes UTF-8 do conteúdo normalizado, e
+`element-fingerprint-v1` combina a âncora e esse hash por `canonical-json-v1`.
+O suporte operacional atual utiliza somente `normalization-v1`; a chave permite
+coexistência estrutural de versões, sem implementar normalizadores futuros.
+
+`RepositorioIdentidadeElementosSQLAlchemy.criar_ou_obter()` valida o elemento e a
+versão documental, compara os snapshots de identidade e rejeita divergências sem
+sobrescrever o histórico. Chamadas idênticas reutilizam tanto uma identidade
+pendente na mesma sessão quanto uma identidade persistida em sessão anterior.
+Diferenças apenas em metadados operacionais não substituem a observação histórica.
+
+`construir_elementos_chunking()` continua sendo uma operação de leitura.
+`construir_e_persistir_identidades_chunking()` solicita explicitamente a criação ou
+recuperação das identidades; uma identidade nova é adicionada à sessão e permanece
+pendente, sem ID técnico até o flush. O chamador controla `flush()`, `commit()` e
+`rollback()`; a função e o repositório não confirmam a transação automaticamente.
+
+O modelo possui unicidade da chave natural e eventos ORM que impedem atualização
+ou exclusão das identidades já persistidas. Antes de atualizar objetos carregados,
+o repositório compara seus JSONs com os valores do banco e rejeita divergências
+para evitar perda de alterações locais, inclusive quando elas não são rastreadas
+pelo ORM. Uma diferença confirmada por outra sessão também pode causar rejeição:
+o chamador deve resolver a divergência antes de tentar novamente. Essa proteção ORM
+não impede DML direto e não constitui validação de concorrência PostgreSQL. A
+comparação e o refresh são consultas separadas, sem locks de concorrência. Não há
+migração PostgreSQL para a entidade nesta etapa, e a localização física definitiva
+do schema permanece para a consolidação das migrações compartilhadas.
+
+Na validação direcionada anterior, **166 testes passaram** usando SQLite local,
+incluindo sessões independentes para idempotência. Esse resultado não valida
+concorrência nem comportamento de produção no PostgreSQL. O comando executado foi:
+
+```powershell
+.\.venv\Scripts\pytest.exe -q -p no:cacheprovider --tb=short testes/test_repositorio_identidade_elementos.py testes/test_adaptador_elementos.py testes/test_identidade_elementos.py testes/test_contratos_chunking.py testes/test_chunking.py testes/test_modelos_chunking.py
+```

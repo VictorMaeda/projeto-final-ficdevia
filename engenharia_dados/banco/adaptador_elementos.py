@@ -15,6 +15,7 @@ from engenharia_dados.identidade.normalizacao import (
 )
 
 from .modelos_dados import DocumentoElemento, DocumentoVersao
+from .modelos_identidade_elementos import DocumentoElementoIdentidade
 
 
 class VersaoDocumentoInexistente(LookupError):
@@ -153,3 +154,36 @@ def construir_elementos_chunking(
                 "elementos distintos compartilham a mesma âncora estrutural"
             )
     return resultado
+
+
+def construir_e_persistir_identidades_chunking(
+    sessao: Session,
+    versao_documento_id: int,
+    *,
+    config: ChunkingConfig,
+    documento_sha256: str,
+    metadados_operacionais: dict[str, Any] | None = None,
+    proveniencia: dict[str, Any] | None = None,
+) -> tuple[DocumentoElementoIdentidade, ...]:
+    """Constrói entradas e persiste identidades pela interface explícita.
+
+    ``construir_elementos_chunking`` continua sendo somente leitura. Esta função
+    torna a escrita opt-in e deixa commit/rollback sob responsabilidade do chamador.
+    """
+    from .repositorio_identidade_elementos import RepositorioIdentidadeElementosSQLAlchemy
+
+    entradas = construir_elementos_chunking(
+        sessao, versao_documento_id, config=config
+    )
+    repositorio = RepositorioIdentidadeElementosSQLAlchemy(sessao)
+    return tuple(
+        repositorio.criar_ou_obter(
+            entrada,
+            versao_documento_id=versao_documento_id,
+            documento_sha256=documento_sha256,
+            config=config,
+            metadados_operacionais=metadados_operacionais,
+            proveniencia=proveniencia,
+        )
+        for entrada in entradas
+    )

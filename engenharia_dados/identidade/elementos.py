@@ -122,17 +122,38 @@ class IdentidadeElemento:
     justificativa_confianca: str
 
 
-def _descritor_canonico(descritor: DescritorElemento) -> dict[str, Any]:
+def representar_descritor_canonico(
+    descritor: DescritorElemento, *, versao: str = ELEMENT_ANCHOR_VERSION
+) -> dict[str, Any]:
+    """Retorna o descritor exato usado pelo contrato de âncora solicitado."""
+    if not isinstance(descritor, DescritorElemento):
+        raise TypeError("descritor deve ser DescritorElemento")
+    if versao == LEGACY_ELEMENT_ANCHOR_VERSION:
+        metadados = dict(descritor.metadados_estruturais)
+        for chave, valor in descritor.metadados_operacionais:
+            if chave not in _CHAVES_OCR:
+                raise ValueError(f"metadado operacional sem contrato histórico: {chave}")
+            if chave in metadados:
+                raise ValueError(f"metadado duplicado na representação v1: {chave}")
+            metadados[chave] = valor
+    elif versao == ELEMENT_ANCHOR_VERSION:
+        metadados = dict(descritor.metadados_estruturais)
+    else:
+        raise ValueError(f"versão de âncora não suportada: {versao}")
     return {
-        "versao": ELEMENT_ANCHOR_VERSION,
+        "versao": versao,
         "tipo_elemento": descritor.tipo_elemento,
         "secao_hierarquia": descritor.secao_hierarquia,
         "pagina": descritor.pagina,
         "linha_inicio": descritor.linha_inicio,
         "linha_fim": descritor.linha_fim,
-        "metadados_estruturais": dict(descritor.metadados_estruturais),
+        "metadados_estruturais": metadados,
         "ocorrencia_local": descritor.ocorrencia_local,
     }
+
+
+def _descritor_canonico(descritor: DescritorElemento) -> dict[str, Any]:
+    return representar_descritor_canonico(descritor)
 
 
 def _classificar_confianca(descritor: DescritorElemento) -> tuple[NivelConfianca, str]:
@@ -179,24 +200,10 @@ def calcular_element_anchor_v1(descritor: DescritorElemento) -> str:
     """
     if not isinstance(descritor, DescritorElemento):
         raise TypeError("descritor deve ser DescritorElemento")
-    metadados = dict(descritor.metadados_estruturais)
-    for chave, valor in descritor.metadados_operacionais:
-        if chave not in _CHAVES_OCR:
-            raise ValueError(f"metadado operacional sem contrato histórico: {chave}")
-        if chave in metadados:
-            raise ValueError(f"metadado duplicado na reprodução v1: {chave}")
-        metadados[chave] = valor
     return sha256_canonical(
-        {
-            "versao": LEGACY_ELEMENT_ANCHOR_VERSION,
-            "tipo_elemento": descritor.tipo_elemento,
-            "secao_hierarquia": descritor.secao_hierarquia,
-            "pagina": descritor.pagina,
-            "linha_inicio": descritor.linha_inicio,
-            "linha_fim": descritor.linha_fim,
-            "metadados_estruturais": metadados,
-            "ocorrencia_local": descritor.ocorrencia_local,
-        }
+        representar_descritor_canonico(
+            descritor, versao=LEGACY_ELEMENT_ANCHOR_VERSION
+        )
     )
 
 

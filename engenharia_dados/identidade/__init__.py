@@ -36,6 +36,7 @@ from .elementos import (
     calcular_element_content_hash,
     calcular_element_fingerprint,
     identificar_elemento,
+    representar_descritor_canonico,
 )
 from .normalizacao import NORMALIZACAO_ELEMENTO_VERSION, normalizar_conteudo_elemento
 from .serializacao_canonica import (
@@ -78,6 +79,7 @@ __all__ = [
     "gerar_chunks",
     "identificar_elemento",
     "normalizar_conteudo_elemento",
+    "representar_descritor_canonico",
     "representar_span_para_fingerprint",
     "representar_span_para_identidade",
     "representar_span_para_proveniencia",

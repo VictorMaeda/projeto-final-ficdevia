@@ -2,6 +2,7 @@ from engenharia_dados.banco.adaptador_elementos import (
     ElementosEstruturalmenteAmbiguos,
     VersaoDocumentoInexistente,
     construir_descritor_elemento,
+    construir_e_persistir_identidades_chunking,
     construir_elemento_chunk_input,
     construir_elementos_chunking,
 )
@@ -50,7 +51,13 @@ from engenharia_dados.banco.modelos_dados import (
     PipelineExecucao,
     RegistroDLQ,
 )
+from engenharia_dados.banco.modelos_identidade_elementos import DocumentoElementoIdentidade
 from engenharia_dados.banco.repositorio_chunking import LeaseError, LeaseRepository
+from engenharia_dados.banco.repositorio_identidade_elementos import (
+    ConflitoIdentidadeElemento,
+    ElementoIdentidadeInvalido,
+    RepositorioIdentidadeElementosSQLAlchemy,
+)
 from engenharia_dados.banco.repositorio_persistencia_chunking import (
     RepositorioPersistenciaChunkingSQLAlchemy,
 )
@@ -64,15 +71,18 @@ from engenharia_dados.banco.repositorios_dados import (
 __all__ = [
     "SCHEMAS_DADOS",
     "ConflitoIdempotenciaChunking",
+    "ConflitoIdentidadeElemento",
     "DimDre",
     "DimEscolaMt",
     "DimServicoSeduc",
     "DocumentoChunk",
     "DocumentoChunkSpan",
     "DocumentoElemento",
+    "DocumentoElementoIdentidade",
     "DocumentoGeracaoChunking",
     "DocumentoGeracaoChunkingTentativa",
     "DocumentoVersao",
+    "ElementoIdentidadeInvalido",
     "ElementosEstruturalmenteAmbiguos",
     "EntradaPersistenciaChunking",
     "ErroPersistenciaChunking",
@@ -97,6 +107,7 @@ __all__ = [
     "RepositorioAcervoEstruturado",
     "RepositorioCatalogo",
     "RepositorioGold",
+    "RepositorioIdentidadeElementosSQLAlchemy",
     "RepositorioPersistenciaChunking",
     "RepositorioPersistenciaChunkingSQLAlchemy",
     "RepositorioPipelineAuditoria",
@@ -105,6 +116,7 @@ __all__ = [
     "VersaoDocumentoInexistente",
     "abrir_sessao_dados",
     "construir_descritor_elemento",
+    "construir_e_persistir_identidades_chunking",
     "construir_elemento_chunk_input",
     "construir_elementos_chunking",
     "criar_engine_dados",
