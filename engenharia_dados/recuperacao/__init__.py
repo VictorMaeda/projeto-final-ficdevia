@@ -5,6 +5,7 @@ from .adaptador_evidencia import (
     SnapshotEvidenciaRecuperacao,
     adaptar_snapshot_evidencia,
 )
+from .adaptador_ferramenta import adaptar_resultado_ferramenta_recuperacao
 from .contratos_recuperacao import (
     CitacaoRecuperada,
     EntradaRecuperacao,
@@ -33,6 +34,7 @@ __all__ = [
     "ResultadoRecuperacao",
     "SnapshotElegibilidade",
     "SnapshotEvidenciaRecuperacao",
+    "adaptar_resultado_ferramenta_recuperacao",
     "adaptar_snapshot_evidencia",
     "avaliar_elegibilidade",
     "selecionar_evidencias",
