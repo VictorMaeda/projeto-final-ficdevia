@@ -665,6 +665,84 @@ def _mapeamento_persistido(contexto_com_posse):
     return session, entrada, geracao, mapeamento
 
 
+def test_persistir_chunks_adiciona_chunks_e_spans_sem_concluir(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    antes = (geracao.estado, geracao.quantidade_chunks, geracao.quantidade_spans)
+    RepositorioPersistenciaChunkingSQLAlchemy(session).persistir_chunks(entrada)
+    novos_chunks = [obj for obj in session.new if isinstance(obj, DocumentoChunk)]
+    novos_spans = [obj for obj in session.new if isinstance(obj, DocumentoChunkSpan)]
+    assert len(novos_chunks) == 1
+    assert len(novos_spans) == 1
+    assert novos_chunks[0].spans == novos_spans
+    assert novos_chunks[0].geracao_id == geracao.id
+    assert (geracao.estado, geracao.quantidade_chunks, geracao.quantidade_spans) == antes
+
+
+def test_persistir_chunks_geracao_vazia_e_noop(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    entrada = replace(entrada, resultado=replace(entrada.resultado, drafts=()))
+    RepositorioPersistenciaChunkingSQLAlchemy(session).persistir_chunks(entrada)
+    assert not any(isinstance(obj, (DocumentoChunk, DocumentoChunkSpan)) for obj in session.new)
+    assert geracao.estado == "processando"
+
+
+def test_persistir_chunks_preserva_ordem_e_vinculos(contexto_com_posse):
+    session, entrada, geracao = contexto_com_posse
+    RepositorioPersistenciaChunkingSQLAlchemy(session).persistir_chunks(entrada)
+    chunks = sorted(
+        (obj for obj in session.new if isinstance(obj, DocumentoChunk)),
+        key=lambda obj: obj.ordem_apresentacao,
+    )
+    assert [chunk.ordem_apresentacao for chunk in chunks] == [0]
+    assert all(span.chunk is chunks[0] for span in chunks[0].spans)
+    assert chunks[0].spans[0].ordem_span == 0
+    assert chunks[0].spans[0].documento_chunk_id is None
+    assert all(chunk.geracao_id == geracao.id for chunk in chunks)
+
+
+def test_persistir_chunks_nao_emite_dml_nem_controla_transacao(contexto_com_posse):
+    session, entrada, _geracao = contexto_com_posse
+    comandos = []
+    transacoes = []
+
+    def observar(_conn, _cursor, statement, _parameters, _context, _executemany):
+        comando = statement.lstrip().split(None, 1)[0].upper()
+        if comando in {"INSERT", "UPDATE", "DELETE"}:
+            comandos.append(comando)
+
+    event.listen(session.get_bind(), "before_cursor_execute", observar)
+    event.listen(session, "after_commit", lambda _session: transacoes.append("commit"))
+    event.listen(session, "after_rollback", lambda _session: transacoes.append("rollback"))
+    try:
+        RepositorioPersistenciaChunkingSQLAlchemy(session).persistir_chunks(entrada)
+    finally:
+        event.remove(session.get_bind(), "before_cursor_execute", observar)
+    assert comandos == []
+    assert transacoes == []
+
+
+def test_persistir_chunks_falha_de_materializacao_antes_de_add(contexto_com_posse, monkeypatch):
+    session, entrada, _geracao = contexto_com_posse
+    import engenharia_dados.banco.repositorio_persistencia_chunking as modulo
+
+    def falhar(_mapeamento):
+        raise IntegridadeChunkingInvalida("materializacao invalida")
+
+    monkeypatch.setattr(modulo, "materializar_resultado_mapeado", falhar)
+    with pytest.raises(IntegridadeChunkingInvalida, match="materializacao"):
+        RepositorioPersistenciaChunkingSQLAlchemy(session).persistir_chunks(entrada)
+    assert not any(isinstance(obj, (DocumentoChunk, DocumentoChunkSpan)) for obj in session.new)
+
+
+def test_persistir_chunks_rejeita_geracao_com_filhos(contexto_com_posse):
+    session, entrada, _geracao = contexto_com_posse
+    repo = RepositorioPersistenciaChunkingSQLAlchemy(session)
+    repo.persistir_chunks(entrada)
+    session.flush()
+    with pytest.raises(ConflitoIdempotenciaChunking, match="já possui chunks"):
+        repo.persistir_chunks(entrada)
+
+
 def test_compara_chunks_e_spans_persistidos_integralmente(contexto_com_posse):
     session, _entrada, geracao, mapeamento = _mapeamento_persistido(contexto_com_posse)
 

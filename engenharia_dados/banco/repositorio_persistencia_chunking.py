@@ -766,6 +766,51 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
         """Expõe o reconhecimento somente leitura sem duplicar sua lógica."""
         return self._reconhecer_idempotente(entrada)
 
+    def persistir_chunks(self, entrada: EntradaPersistenciaChunking) -> None:
+        """Prepara chunks e spans na unidade de trabalho do chamador."""
+        if not isinstance(entrada, EntradaPersistenciaChunking):
+            raise TypeError("entrada deve ser EntradaPersistenciaChunking")
+        geracao_bloqueada = self.validar_posse(entrada.posse)
+        if geracao_bloqueada.estado != "processando":
+            raise EstadoGeracaoChunkingInvalido(
+                "somente gerações em processamento podem receber chunks"
+            )
+        self.validar_entrada(entrada, geracao_bloqueada=geracao_bloqueada)
+        mapeamento = mapear_resultado_chunking(
+            entrada.resultado,
+            geracao_id=entrada.posse.geracao_id,
+            generation_id=entrada.posse.generation_id,
+            versao_documento_id=entrada.versao_documento_id,
+        )
+        self._validar_consistencia_geracao(
+            geracao_bloqueada, entrada, mapeamento
+        )
+        self._validar_fidelidade_mapeamento(entrada, mapeamento)
+        with self.sessao.no_autoflush:
+            for objeto in (*self.sessao.new, *self.sessao.dirty, *self.sessao.deleted):
+                if isinstance(objeto, DocumentoChunk):
+                    valor = inspect(objeto).attrs.geracao_id.loaded_value
+                    if valor is NO_VALUE or valor == geracao_bloqueada.id:
+                        raise IntegridadeChunkingInvalida(
+                            "chunk relacionado possui alteração pendente"
+                        )
+                elif isinstance(objeto, DocumentoChunkSpan):
+                    valor = inspect(objeto).attrs.documento_chunk_id.loaded_value
+                    if valor is NO_VALUE:
+                        raise IntegridadeChunkingInvalida(
+                            "span pendente não possui chunk carregado"
+                        )
+            existente = self.sessao.execute(
+                select(DocumentoChunk.id)
+                .where(DocumentoChunk.geracao_id == geracao_bloqueada.id)
+                .limit(1)
+            ).scalar_one_or_none()
+            if existente is not None:
+                raise ConflitoIdempotenciaChunking(
+                    "a geração já possui chunks persistidos"
+                )
+            self._adicionar_mapeamento_materializado(geracao_bloqueada, mapeamento)
+
     def persistir_e_concluir(
         self, entrada: EntradaPersistenciaChunking
     ) -> ResultadoPersistenciaChunking:

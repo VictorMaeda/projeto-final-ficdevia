@@ -175,6 +175,14 @@ class RepositorioPersistenciaChunking(Protocol):
         """
         ...
 
+    def persistir_chunks(self, entrada: EntradaPersistenciaChunking) -> None:
+        """Adiciona chunks e spans à unidade de trabalho sem concluir a geração.
+
+        A operação valida posse e proveniência, não executa flush ou commit e
+        deixa a transação sob controle do chamador.
+        """
+        ...
+
     def obter_geracao(self, generation_id: str) -> DocumentoGeracaoChunking | None:
         """Obtém uma geração pelo identificador lógico, sem alterar seu estado."""
         ...
