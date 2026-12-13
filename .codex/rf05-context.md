@@ -150,3 +150,34 @@ Auditar o requisito oficial completo de RF05 e o contrato de idempotência após
 
 ### Próximo incremento
 Auditar a integração concluída contra o requisito oficial completo de RF05, incluindo indexação/recuperação e as interfaces atribuídas em RF08/RF11, após nova consulta das branches remotas.
+## Auditoria consolidada — RF05, RF08 e RF11
+
+- Data: 2026-12-13. Auditoria orientada pelo `rf05_orchestrator`; referências remotas confirmadas sem novos commits:
+  - `origin/leonardo-ramos` = `92b9540f9ad0d420a23e50316d6117dfc3707011`;
+  - `origin/victor-maeda` = `8494bf2b2268f39a534e81ee3ca15212d80f466e`;
+  - `origin/gabriel-branco` = `0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191`.
+- Fonte oficial consultada: `documentos desafio/1 - projeto_final.pdf`, seções RF05, RF08 e RF11.
+
+### Matriz de rastreabilidade atual
+
+| Requisito | Escopo de Fabricio | Código/evidência | Testes | Situação | Lacunas/dependências |
+|---|---|---|---|---|---|
+| RF05 ingestão/autorização | Contratos de origem e vigência para uso no RAG | `FonteAcervo`, `DocumentoVersao`, catálogos; ingestão implementada nas branches remotas | testes de catálogo/extração | parcial | política de elegibilidade de fonte ainda não integrada ao contrato de recuperação |
+| RF05 extração/chunking | identidade, proveniência e ciclo transacional | módulos `identidade/*`, `modelos_chunking.py`, `repositorio_persistencia_chunking.py` | suíte RF05 com 283 testes na última validação | comprovado para a trilha de chunks | extração é componente separado; integração ponta a ponta ainda não demonstrada |
+| RF05 embeddings/indexação | interfaces e integração, sem duplicar implementação de terceiros | pgvector/configuração Docker presentes; nenhum produtor de embeddings ou índice RF05 localizado | `test_pgvector_config.py` cobre configuração | pendente | definir camada canônica, contrato do vetor e metadados |
+| RF05 recuperação/citações | contrato de consulta contextual e evidências | `consultar_projetos_seduc()` faz busca textual em elementos/projetos, mas não é contrato RAG vetorial | testes de projetos/integração existentes | parcial | falta interface explícita de recuperação, filtros autorizados e citações por chunk/span |
+| RF05 atualização/conflitos | idempotência e rejeição de divergência | reconhecimento idempotente e comparação integral de chunks/spans no repositório | testes de idempotência e persistência | parcial | ainda falta conectar atualização do índice vetorial e política de revisão |
+| RF08 indicadores | consumir indicadores calculados e preservar período/filtros/versão | `consolidar_metricas_solicitacoes()` calcula métricas Gold com denominadores e ausências | `test_hop_orquestracao.py` e testes de métricas | parcial | não há contrato comprovado de minuta gerencial a partir do snapshot de indicadores |
+| RF08 minuta | interfaces/contratos de geração e revisão | `DicionarioResposta` cobre minuta por solicitação individual; não é minuta do dashboard | testes de esquema/repositório de resposta | pendente | definir DTO de indicadores, metadados da execução e saída de minuta sem causalidade inventada |
+| RF11 contratos | interfaces de ferramentas e pontos de integração | não há implementação própria de agente; contratos de dados/serviços existem | testes de componentes, sem agente | fora do escopo de implementação interna; interface pendente | alinhar contratos de ferramenta, estados, erros e revisão com responsável pelo agente |
+
+### Decisões e limites
+
+- O RF05 oficial inclui ingestão autorizada, extração, chunks, embeddings, indexação vetorial, recuperação contextual, metadados/citações, atualização sem duplicação e encaminhamento de conflitos. A trilha atual comprova principalmente identidade, chunking, persistência, conclusão e reconhecimento idempotente.
+- `FonteAcervo.autorizado`, `status_vigencia`, `DocumentoVersao.vigente` e `nao_confiavel` são fontes de política documental, mas a interface `listar_chunks_concluidos()` explicitamente não decide elegibilidade de recuperação.
+- Não foi localizada uma implementação pronta de embeddings/RAG vetorial nas branches remotas auditadas. Leonardo possui ingestão/sanitização e preparação de PostgreSQL/pgvector; Victor possui migrations/documentação; Gabriel possui portal/migration. Nenhuma dessas referências deve ser incorporada automaticamente.
+- RF08 possui cálculo operacional de indicadores, mas falta contrato independente para snapshot, filtros, período, versão dos dados, limitações e minuta gerencial.
+- RF11 deve receber apenas interfaces, contratos e pontos de integração atribuídos a Fabricio; prompts, ferramentas e arquitetura interna do agente permanecem com o outro estudante.
+
+### Próximo incremento recomendado
+Investigar e especificar, sem alterar produção, o contrato de recuperação RF05: entrada de consulta, filtros de fonte/serviço/vigência, seleção de chunks, metadados de origem, citações, ausência de evidência e encaminhamento para revisão. Depois da auditoria do contrato, consultar novamente o `rf05_orchestrator` antes de qualquer implementação de recuperação ou embeddings.
