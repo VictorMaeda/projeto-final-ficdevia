@@ -584,3 +584,11 @@ Os contratos e integrações em memória sob responsabilidade de Fabricio possue
 - `RecuperadorVetorialMemoria` implementa o protocolo `Recuperador`, encaminha a mesma `EntradaRecuperacao` ao executor injetado, promove apenas com proveniência explícita e reutiliza `selecionar_evidencias` para políticas, filtros, serviço e limite.
 - Evidências: 49 testes combinados aprovados; Ruff, `compileall` e `git diff --check` restrito aprovados.
 - Limitação: executor físico PostgreSQL/pgvector e resolvedor de vínculo entre `acervo_trechos` e chunks ainda são dependências externas; nenhum SQL é executado por este componente.
+
+## Incremento RF05/RF11 — integração em memória — 2026-12-13
+
+- Commit: `8eff406ca9bf9e8b56be92e49d70241a78a12cc2` (`test(rf05): comprova composicao vetorial em memoria`).
+- Arquivo: `testes/test_integracao_rag_memoria.py`.
+- O teste compõe `FerramentaRecuperacaoVetorial`, adaptação para `TrechoVetorial` e `RecuperadorVetorialMemoria`, comprovando os estados `EVIDENCIA`, `AUSENCIA` e `CONFLITO` sem banco, pgvector, SDK ou agente central.
+- Evidências: 19 testes combinados aprovados; Ruff, `compileall` e `git diff --check` aprovados.
+- Limitação: a composição física continua pendente de executor PostgreSQL e vínculo oficial entre `acervo_trechos` e evidências RF05.
