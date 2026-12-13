@@ -10,7 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
 
 from engenharia_dados.identidade.serializacao_canonica import canonical_json_bytes
 
@@ -132,3 +132,26 @@ class MinutaGerencial:
             raise TypeError("revisao_necessaria deve ser booleana")
         if self.snapshot.estado is EstadoIndicadores.AUSENTE and not self.revisao_necessaria:
             raise ValueError("minuta de snapshot ausente exige revisao")
+
+
+@dataclass(frozen=True)
+class RespostaMinutaEstruturada:
+    """Resposta do provedor com referências factuais aos indicadores."""
+
+    texto: str
+    indicadores_referenciados: dict[str, JSONValue]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.texto, str) or not self.texto.strip():
+            raise ValueError("texto deve ser nao vazio")
+        object.__setattr__(
+            self,
+            "indicadores_referenciados",
+            _objeto_json(self.indicadores_referenciados, "indicadores_referenciados"),
+        )
+
+
+class ProvedorMinutaEstruturada(Protocol):
+    def gerar_minuta(self, instrucao: str) -> RespostaMinutaEstruturada:
+        """Gera texto e referências estruturadas sem conhecer o snapshot."""
+        ...

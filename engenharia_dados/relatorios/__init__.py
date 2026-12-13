@@ -7,9 +7,15 @@ from .contratos_indicadores import (
     FiltrosIndicadores,
     MinutaGerencial,
     PeriodoIndicadores,
+    ProvedorMinutaEstruturada,
+    RespostaMinutaEstruturada,
     SnapshotIndicadores,
 )
-from .servico_minuta import ProvedorTexto, gerar_minuta_gerencial
+from .servico_minuta import (
+    ProvedorTexto,
+    gerar_minuta_gerencial,
+    gerar_minuta_gerencial_estruturada,
+)
 
 __all__ = [
     "ApresentacaoMinuta",
@@ -17,9 +23,12 @@ __all__ = [
     "FiltrosIndicadores",
     "MinutaGerencial",
     "PeriodoIndicadores",
+    "ProvedorMinutaEstruturada",
     "ProvedorTexto",
+    "RespostaMinutaEstruturada",
     "SnapshotIndicadores",
     "adaptar_metricas_gold",
     "apresentar_minuta_gerencial",
     "gerar_minuta_gerencial",
+    "gerar_minuta_gerencial_estruturada",
 ]

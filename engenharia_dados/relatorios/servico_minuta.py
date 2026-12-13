@@ -6,7 +6,13 @@ from typing import Protocol
 
 from engenharia_dados.identidade.serializacao_canonica import canonical_json_bytes
 
-from .contratos_indicadores import EstadoIndicadores, MinutaGerencial, SnapshotIndicadores
+from .contratos_indicadores import (
+    EstadoIndicadores,
+    MinutaGerencial,
+    ProvedorMinutaEstruturada,
+    RespostaMinutaEstruturada,
+    SnapshotIndicadores,
+)
 
 
 class ProvedorTexto(Protocol):
@@ -57,6 +63,43 @@ def gerar_minuta_gerencial(
     return MinutaGerencial(
         snapshot=snapshot,
         texto=texto,
+        limitacoes=limitacoes,
+        revisao_necessaria=snapshot.revisao_necessaria or snapshot.estado is EstadoIndicadores.AUSENTE,
+    )
+
+
+def gerar_minuta_gerencial_estruturada(
+    snapshot: SnapshotIndicadores,
+    provedor: ProvedorMinutaEstruturada,
+    *,
+    limitacoes: tuple[str, ...] = (),
+) -> MinutaGerencial:
+    """Valida referências estruturadas antes de construir uma minuta textual."""
+    if not isinstance(snapshot, SnapshotIndicadores):
+        raise TypeError("snapshot deve ser SnapshotIndicadores")
+    if not isinstance(limitacoes, tuple):
+        raise TypeError("limitacoes deve ser tupla")
+    instrucao = (
+        "Gere uma minuta e informe indicadores_referenciados usando exclusivamente o snapshot JSON. "
+        "Nao invente numeros, tendencias ou causalidade. Snapshot: "
+        + _json_snapshot(snapshot, limitacoes)
+    )
+    resposta = provedor.gerar_minuta(instrucao)
+    if not isinstance(resposta, RespostaMinutaEstruturada):
+        raise TypeError("provedor deve retornar RespostaMinutaEstruturada")
+    esperados = snapshot.indicadores
+    referenciados = resposta.indicadores_referenciados
+    if snapshot.estado is EstadoIndicadores.AUSENTE:
+        if referenciados:
+            raise ValueError("snapshot ausente nao pode referenciar indicadores")
+    elif set(referenciados) != set(esperados):
+        raise ValueError("indicadores referenciados devem corresponder ao snapshot")
+    for chave, valor in referenciados.items():
+        if canonical_json_bytes(valor) != canonical_json_bytes(esperados[chave]):
+            raise ValueError(f"indicador divergente: {chave}")
+    return MinutaGerencial(
+        snapshot=snapshot,
+        texto=resposta.texto,
         limitacoes=limitacoes,
         revisao_necessaria=snapshot.revisao_necessaria or snapshot.estado is EstadoIndicadores.AUSENTE,
     )
