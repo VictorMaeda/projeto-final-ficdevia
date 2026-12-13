@@ -19,6 +19,7 @@ from .politica_elegibilidade import (
     SnapshotElegibilidade,
     avaliar_elegibilidade,
 )
+from .selecao import selecionar_evidencias
 
 __all__ = [
     "CandidatoInelegivel",
@@ -34,4 +35,5 @@ __all__ = [
     "SnapshotEvidenciaRecuperacao",
     "adaptar_snapshot_evidencia",
     "avaliar_elegibilidade",
+    "selecionar_evidencias",
 ]
