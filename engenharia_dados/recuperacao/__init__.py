@@ -7,6 +7,7 @@ from .adaptador_evidencia import (
     adaptar_snapshot_evidencia,
 )
 from .adaptador_ferramenta import adaptar_resultado_ferramenta_recuperacao
+from .adaptador_trechos_vetoriais import adaptar_trechos_vetoriais
 from .consulta_vetorial import (
     AdaptadorConsultaVetorial,
     SolicitacaoConsultaVetorial,
@@ -52,6 +53,7 @@ __all__ = [
     "TrechoVetorial",
     "adaptar_resultado_ferramenta_recuperacao",
     "adaptar_snapshot_evidencia",
+    "adaptar_trechos_vetoriais",
     "avaliar_elegibilidade",
     "construir_resposta_fundamentada",
     "selecionar_evidencias",
