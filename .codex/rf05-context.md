@@ -389,3 +389,30 @@ Auditar a frente RF08 completa e consultar novamente as branches remotas no marc
 
 ### Próximo incremento
 Executar auditoria consolidada de rastreabilidade dos requisitos atribuídos (RF05, RF08 e RF11), confrontando requisito oficial, implementação, testes, commits, dependências remotas e limitações antes de decidir se há novo incremento seguro.
+
+## Auditoria consolidada de rastreabilidade — RF05/RF08/RF11
+
+- Data: 2026-12-13; HEAD de trabalho após composição: `88213efdd0d1cc4e737101f3ae79f53a6a4b5aa0`.
+- Branches remotas permanecem sem mudanças: Leonardo `92b9540f9ad0d420a23e50316d6117dfc3707011`, Victor `8494bf2b2268f39a534e81ee3ca15212d80f466e`, Gabriel `0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191`.
+
+### Matriz atualizada
+
+| Requisito | Escopo Fabricio | Evidência | Situação | Dependências/limitações |
+|---|---|---|---|---|
+| RF05 chunking/persistência | identidade, proveniência, materialização, posse, consistência, fidelidade, transação e idempotência | série 5B.1–5B.4 e testes direcionados | parcial | indexação/embeddings, recuperação física e PostgreSQL real ainda pendentes |
+| RF05 recuperação | contratos, elegibilidade, adaptação, seleção, citações e ponte RF11 | série `3569826`–`fa34394` | contratos concluídos; física pendente | consulta, pgvector e integração externa não acordadas |
+| RF08 indicadores/minuta | DTOs, adaptação Gold e apresentação determinística | `e0dc9ff`, `00d0846`, `6531405` | contratos/projeção concluídos | dashboard, revisão semântica e persistência externas |
+| RF11 coordenação | interfaces de ferramenta, resultado, erro, estados, limites e checkpoint | `f7838ab`, `c21f02d`, `c2ad203` | interfaces concluídas | agente interno e persistência `execucoes_agente` pertencem a outro componente |
+
+### Bloqueio técnico atual
+
+Não iniciar novo código de banco, LLM, pgvector ou agente interno sem alinhamento com os responsáveis pelas branches remotas e definição dos contratos compartilhados. A migration Victor `public.execucoes_agente` e `relatorios_gerenciais` permanece dependência externa, não contrato local integrado.
+
+### Critérios para retomada
+
+- acordo sobre camada canônica de embeddings/índice e schema físico;
+- contrato de consulta e concorrência PostgreSQL validado;
+- definição do responsável pela persistência de execuções e integração RF11;
+- integração do dashboard/revisão RF08 com os DTOs aprovados.
+
+Até essas decisões, os requisitos atribuídos possuem contratos puros e evidências testadas, mas não devem ser declarados integralmente concluídos.
