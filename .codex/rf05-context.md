@@ -317,3 +317,14 @@ Solicitar auditoria do orquestrador e planejar o próximo contrato ou integraç�
 
 ### Próximo incremento
 Auditar RF08 pós-commit e planejar o contrato de ordenação/apresentação ou iniciar auditoria formal de RF11, conforme dependências oficiais, sem implementar agente interno.
+
+## Auditoria investigativa — RF11 e integrações remotas
+
+- Data: 2026-12-13. `git fetch origin` confirmou os SHAs: Leonardo `92b9540f9ad0d420a23e50316d6117dfc3707011`, Victor `8494bf2b2268f39a534e81ee3ca15212d80f466e`, Gabriel `0e9a50bb7927da23dfa6c8d36ce2f6e8ce3a4191`.
+- O requisito oficial RF11 exige coordenação por ferramentas/fluxos, seleção de ferramentas permitidas, interpretação de resultados, acompanhamento de estado e encaminhamento para revisão humana; contratos de entrada/saída devem ser independentes e cálculos/permissões/transições/liberação pertencem à aplicação.
+- Não há agente, protocolo de ferramenta ou workflow interno pronto na branch atual ou nas referências remotas. Leonardo e Gabriel não apresentam implementação de agente; Victor possui somente infraestrutura SQL remota em `public.execucoes_agente` e `public.relatorios_gerenciais`, sem modelos/serviços integrados à branch atual.
+- `public.execucoes_agente` registra chave de idempotência, tarefa, estado, tentativas/chamadas, limites, checkpoint, erro e tempos; não será duplicado nem incorporado sem alinhamento de schema/responsabilidades.
+- Interfaces atribuíveis a Fabricio devem limitar-se a contratos puros de ferramenta, resultado, estado, erro e revisão humana, compatíveis com RF05/RF08. Prompts, seleção interna, planejamento, chamadas de modelo e arquitetura do agente permanecem com o outro estudante.
+
+### Próximo incremento
+Definir, após auditoria do orquestrador, um contrato puro mínimo de ferramenta/execução RF11 ou registrar a dependência externa de `execucoes_agente`; não alterar migrations, modelos remotos ou agente.
