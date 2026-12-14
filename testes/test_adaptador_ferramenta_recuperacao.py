@@ -44,6 +44,19 @@ def test_sucesso_sem_evidencia_vira_ausencia_explicita():
     assert convertido.motivo == "ferramenta_sem_evidencia"
 
 
+@pytest.mark.parametrize("metadados", [{"motivo": "sem resultados no periodo", "origem": "consulta"}, {"motivo": "  "}, {"motivo": 42}, {}])
+def test_ausencia_preserva_motivo_estruturado_com_fallback(metadados):
+    convertido = adaptar_resultado_ferramenta_recuperacao(
+        ResultadoFerramenta(StatusFerramenta.SUCESSO, metadados=metadados)
+    )
+    assert convertido.estado is EstadoRecuperacao.AUSENCIA
+    esperado = metadados.get("motivo")
+    if not isinstance(esperado, str) or not esperado.strip():
+        esperado = "ferramenta_sem_evidencia"
+    assert convertido.motivo == esperado
+    assert convertido.detalhes == metadados
+
+
 def test_sucesso_sem_evidencia_nao_pode_conter_citacao():
     with pytest.raises(ValueError):
         adaptar_resultado_ferramenta_recuperacao(ResultadoFerramenta(StatusFerramenta.SUCESSO, citacoes=(_citacao(),)))

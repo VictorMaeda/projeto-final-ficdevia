@@ -65,10 +65,13 @@ def adaptar_resultado_ferramenta_recuperacao(
         if not resultado.evidencias:
             if resultado.citacoes:
                 raise ValueError("sucesso sem evidencias nao pode conter citacoes")
+            motivo = resultado.metadados.get("motivo")
+            if not isinstance(motivo, str) or not motivo.strip():
+                motivo = "ferramenta_sem_evidencia"
             return ResultadoRecuperacao(
                 EstadoRecuperacao.AUSENCIA,
                 revisao_necessaria=True,
-                motivo="ferramenta_sem_evidencia",
+                motivo=motivo,
                 detalhes=_detalhes(resultado),
             )
         return ResultadoRecuperacao(

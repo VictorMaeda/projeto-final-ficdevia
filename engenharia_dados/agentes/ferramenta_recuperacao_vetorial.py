@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from engenharia_dados.recuperacao.consulta_vetorial import (
     AdaptadorConsultaVetorial,
     SolicitacaoConsultaVetorial,
+)
+from engenharia_dados.recuperacao.contratos_recuperacao import (
+    EstadoRecuperacao,
+    ResultadoRecuperacao,
 )
 
 from .contratos_coordenacao import (
@@ -25,8 +29,84 @@ class FerramentaRecuperacaoVetorial:
     nome = "recuperacao_vetorial"
     operacao = "buscar_acervo_vetorial"
 
-    def __init__(self, executor: Callable[[SolicitacaoConsultaVetorial], Sequence[Any]]) -> None:
+    def __init__(
+        self,
+        executor: Callable[[SolicitacaoConsultaVetorial], ResultadoRecuperacao | Sequence[Any]],
+    ) -> None:
         self.executor = executor
+
+    @staticmethod
+    def _json_plano(valor: Any) -> Any:
+        if isinstance(valor, Mapping):
+            return {chave: FerramentaRecuperacaoVetorial._json_plano(item) for chave, item in valor.items()}
+        if isinstance(valor, (list, tuple)):
+            return [FerramentaRecuperacaoVetorial._json_plano(item) for item in valor]
+        return valor
+
+    @staticmethod
+    def _adaptar_resultado_recuperacao(resultado: ResultadoRecuperacao) -> ResultadoFerramenta:
+        estado = resultado.estado
+        detalhes = FerramentaRecuperacaoVetorial._json_plano(resultado.detalhes)
+        saida = {
+            "estado": estado.value,
+            "motivo": resultado.motivo,
+            "detalhes": detalhes,
+        }
+        metadados = {
+            "estado_recuperacao": estado.value,
+            "motivo": resultado.motivo,
+            "detalhes": detalhes,
+        }
+        if estado is EstadoRecuperacao.EVIDENCIA:
+            return ResultadoFerramenta(
+                status=StatusFerramenta.SUCESSO,
+                saida=saida,
+                evidencias=resultado.evidencias,
+                citacoes=resultado.citacoes,
+                metadados=metadados,
+            )
+        if estado is EstadoRecuperacao.REVISAO_NECESSARIA:
+            return ResultadoFerramenta(
+                status=StatusFerramenta.REVISAO_HUMANA,
+                saida=saida,
+                evidencias=resultado.evidencias,
+                citacoes=resultado.citacoes,
+                candidatas_revisao=resultado.candidatas_revisao,
+                erro=ErroFerramenta(
+                    "revisao_necessaria",
+                    resultado.motivo or "revisao humana necessaria",
+                    detalhes=detalhes,
+                ),
+                metadados=metadados,
+            )
+        if estado is EstadoRecuperacao.AUSENCIA:
+            return ResultadoFerramenta(
+                status=StatusFerramenta.SUCESSO,
+                saida=saida,
+                metadados=metadados,
+            )
+        if estado is EstadoRecuperacao.CONFLITO:
+            return ResultadoFerramenta(
+                status=StatusFerramenta.REVISAO_HUMANA,
+                saida=saida,
+                erro=ErroFerramenta(
+                    "conflito_proveniencia",
+                    resultado.motivo or "conflito de proveniencia",
+                    detalhes=detalhes,
+                ),
+                metadados=metadados,
+            )
+        return ResultadoFerramenta(
+            status=StatusFerramenta.FALHA,
+            saida=saida,
+            erro=ErroFerramenta(
+                "recuperacao_nao_confiavel",
+                resultado.motivo or "recuperacao nao confiavel",
+                recuperavel=False,
+                detalhes=detalhes,
+            ),
+            metadados=metadados,
+        )
 
     def especificacao(self) -> EspecificacaoFerramenta:
         return EspecificacaoFerramenta(
@@ -40,6 +120,12 @@ class FerramentaRecuperacaoVetorial:
                 "limite": {"tipo": "integer", "minimo": 1, "maximo": 100},
             },
             schema_saida={
+                "estado": "string",
+                "motivo": ["string", "null"],
+                "detalhes": "object",
+                "evidencias": "array",
+                "citacoes": "array",
+                "candidatas_revisao": "array",
                 "trechos": {
                     "tipo": "array",
                     "itens": {
@@ -74,6 +160,8 @@ class FerramentaRecuperacaoVetorial:
                 limite=argumentos.get("limite", 5),
             )
             linhas = self.executor(solicitacao)
+            if isinstance(linhas, ResultadoRecuperacao):
+                return self._adaptar_resultado_recuperacao(linhas)
             trechos = AdaptadorConsultaVetorial.adaptar(linhas)
         except (KeyError, TypeError, ValueError) as exc:
             return ResultadoFerramenta(
