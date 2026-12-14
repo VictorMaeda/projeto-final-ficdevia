@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gráficos SEDUC</title>
+<style>body{margin:0}iframe{display:block;width:100%;height:100dvh;border:0}</style>
+<main id="dashboard"></main>
+<script src="https://cdn.jsdelivr.net/npm/@superset-ui/embedded-sdk@0.4.0/bundle/index.js"></script>
+<script type="module">
+  const supersetDomain = 'http://127.0.0.1:8088';
+  const guest = async () => (await fetch(supersetDomain + '/seduc/guest')).json();
+
+  await supersetEmbeddedSdk.embedDashboard({
+    id: (await guest()).embedId,
+    supersetDomain,
+    mountPoint: document.getElementById('dashboard'),
+    fetchGuestToken: async () => (await guest()).token,
+    dashboardUiConfig: { hideTitle: true, hideChartControls: true, filters: { visible: false } },
+  });
+</script>
+</html>

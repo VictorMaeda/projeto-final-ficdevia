@@ -1,0 +1,125 @@
+table_name: Indicadores gerenciais SEDUC
+main_dttm_col: dia_recebimento
+description: null
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: seduc_dados
+schema: public
+sql: "WITH faixas(ordem, rotulo) AS (\n    VALUES (1, '1 · Até 24 h'), (2, '2 · De\
+  \ 24 a 48 h'), (3, '3 · De 48 a 72 h'),\n           (4, '4 · De 72 h a 7 dias'),\
+  \ (5, '5 · Mais de 7 dias')\n), pedidos AS (\n    SELECT\n        CASE v.situacao\n\
+  \            WHEN 'recebida' THEN 'Recebida'\n            WHEN 'em_processamento'\
+  \ THEN 'Em processamento'\n            WHEN 'aguardando_revisao' THEN 'Aguardando\
+  \ revisão'\n            WHEN 'aguardando_complementacao' THEN 'Aguardando complementação'\n\
+  \            WHEN 'erro_processamento' THEN 'Erro de processamento'\n          \
+  \  WHEN 'aprovada' THEN 'Aprovada'\n            WHEN 'reprovada' THEN 'Reprovada'\n\
+  \            WHEN 'em_correcao' THEN 'Em correção'\n            WHEN 'respondida'\
+  \ THEN 'Respondida'\n            ELSE COALESCE(NULLIF(v.situacao, ''), 'Sem situação')\n\
+  \        END AS situacao_atual,\n        COALESCE(NULLIF(v.servico_codigo, ''),\
+  \ 'Sem serviço vinculado') AS servico,\n        (v.criado_em AT TIME ZONE 'America/Cuiaba')::date\
+  \ AS dia_recebimento,\n        EXTRACT(EPOCH FROM COALESCE(\n            CASE WHEN\
+  \ v.primeira_entrega_em >= v.criado_em THEN v.primeira_entrega_em END,\n       \
+  \     historico.respondida_em\n        ) - v.criado_em) / 3600 AS horas_ate_entrega\n\
+  \    FROM public.vw_indicadores_base v\n    LEFT JOIN LATERAL (\n        SELECT\
+  \ MIN(h.criado_em) AS respondida_em\n        FROM public.historico_estados h\n \
+  \       WHERE h.solicitacao_id = v.id AND h.situacao_nova = 'respondida'\n     \
+  \         AND h.criado_em >= v.criado_em\n    ) historico ON v.situacao = 'respondida'\
+  \ AND\n                   (v.primeira_entrega_em IS NULL OR v.primeira_entrega_em\
+  \ < v.criado_em)\n), contagens AS (\n    SELECT situacao_atual, servico, dia_recebimento,\n\
+  \           CASE\n               WHEN horas_ate_entrega BETWEEN 0 AND 24 THEN 1\n\
+  \               WHEN horas_ate_entrega > 24 AND horas_ate_entrega <= 48 THEN 2\n\
+  \               WHEN horas_ate_entrega > 48 AND horas_ate_entrega <= 72 THEN 3\n\
+  \               WHEN horas_ate_entrega > 72 AND horas_ate_entrega <= 168 THEN 4\n\
+  \               WHEN horas_ate_entrega > 168 THEN 5\n           END AS faixa,\n\
+  \           COUNT(*) AS quantidade\n    FROM pedidos\n    GROUP BY 1, 2, 3, 4\n\
+  ), grupos AS (\n    SELECT DISTINCT situacao_atual, servico, dia_recebimento FROM\
+  \ contagens\n)\nSELECT g.situacao_atual, g.servico, g.dia_recebimento, f.rotulo\
+  \ AS faixa_tempo,\n       COALESCE(c.quantidade, 0) AS quantidade\nFROM grupos g\
+  \ CROSS JOIN faixas f\nLEFT JOIN contagens c ON c.situacao_atual = g.situacao_atual\
+  \ AND c.servico = g.servico\n                      AND c.dia_recebimento IS NOT\
+  \ DISTINCT FROM g.dia_recebimento AND c.faixa = f.ordem\nUNION ALL\nSELECT situacao_atual,\
+  \ servico, dia_recebimento, NULL AS faixa_tempo, quantidade\nFROM contagens WHERE\
+  \ faixa IS NULL"
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: 6228b025-7f75-47dc-9a73-958e53fe473c
+metrics:
+- metric_name: count
+  verbose_name: COUNT(*)
+  metric_type: count
+  expression: COUNT(*)
+  description: null
+  d3format: null
+  currency: null
+  extra: null
+  warning_text: null
+columns:
+- column_name: dia_recebimento
+  verbose_name: null
+  is_dttm: true
+  is_active: true
+  type: DATE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: quantidade
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: situacao_atual
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: faixa_tempo
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: servico
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 3ee539e2-4305-40a7-ba83-b2835c94edd0

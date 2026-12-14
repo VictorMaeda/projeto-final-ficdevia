@@ -29,6 +29,7 @@ from engenharia_dados.pipelines.coleta.coletores import (
 from engenharia_dados.pipelines.spark.job_metricas_solicitacoes import (
     consolidar_metricas_solicitacoes,
 )
+from engenharia_dados.rag.gerar_embeddings import gerar_trechos_e_embeddings
 from engenharia_dados.storage.silo_cliente import ClienteSilo
 
 
@@ -80,6 +81,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("preparar-convenios", help="Normaliza CSV de convenios CKAN na Bronze para o Spark")
     sub.add_parser("seed-demonstracao", help="Cria solicitacoes ficticias e consolida metricas Gold")
     sub.add_parser("consolidar-gold", help="Consolida metricas operacionais na Gold")
+    sub.add_parser(
+        "gerar-embeddings",
+        help="Segmenta acervo em trechos e gera embeddings OpenAI no pgvector (RF05)",
+    )
 
     args = parser.parse_args(argv)
     config = carregar_configuracao_dados()
@@ -212,6 +217,18 @@ def main(argv: list[str] | None = None) -> int:
         with abrir_sessao_dados(fabrica) as sessao:
             res = consolidar_metricas_solicitacoes(sessao)
         print(json.dumps(res, ensure_ascii=False))
+        return 0
+
+    if args.comando == "gerar-embeddings":
+        import os
+
+        api_key = os.getenv("OPENAI_API_KEY", "").strip()
+        if not api_key and config.openai_api_key is not None:
+            api_key = config.openai_api_key.get_secret_value().strip()
+        if not api_key:
+            raise RuntimeError("OPENAI_API_KEY nao definida.")
+        res = gerar_trechos_e_embeddings(config.url_banco_dados, api_key)
+        print(json.dumps(res.__dict__, ensure_ascii=False))
         return 0
 
     return 1

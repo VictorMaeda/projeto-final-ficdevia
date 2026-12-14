@@ -1,0 +1,53 @@
+slice_name: Solicitações por serviço
+description: ''
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  datasource: 1__table
+  viz_type: echarts_timeseries_bar
+  x_axis: servico
+  metrics:
+  - expressionType: SIMPLE
+    column:
+      column_name: quantidade
+      type: BIGINT
+    aggregate: SUM
+    label: Solicitações
+    hasCustomLabel: true
+    optionName: metric_solicitacoes
+    sqlExpression: null
+  groupby: []
+  row_limit: 50
+  time_range: No filter
+  orientation: horizontal
+  show_value: true
+  show_legend: false
+  color_scheme: supersetColors
+  x_axis_sort: value
+  x_axis_sort_asc: false
+  xAxisLabelRotation: 0
+  y_axis_format: ',d'
+  truncateYAxis: false
+  adhoc_filters: []
+query_context: '{"datasource": {"id": 1, "type": "table"}, "force": false, "result_format":
+  "json", "result_type": "full", "form_data": {"datasource": "1__table", "viz_type":
+  "echarts_timeseries_bar", "x_axis": "servico", "metrics": [{"expressionType": "SIMPLE",
+  "column": {"column_name": "quantidade", "type": "BIGINT"}, "aggregate": "SUM", "label":
+  "Solicita\u00e7\u00f5es", "hasCustomLabel": true, "optionName": "metric_solicitacoes",
+  "sqlExpression": null}], "groupby": [], "row_limit": 50, "time_range": "No filter",
+  "orientation": "horizontal", "show_value": true, "show_legend": false, "color_scheme":
+  "supersetColors", "x_axis_sort": "value", "x_axis_sort_asc": false, "xAxisLabelRotation":
+  0, "y_axis_format": ",d", "truncateYAxis": false, "adhoc_filters": []}, "queries":
+  [{"columns": ["servico"], "metrics": [{"expressionType": "SIMPLE", "column": {"column_name":
+  "quantidade", "type": "BIGINT"}, "aggregate": "SUM", "label": "Solicita\u00e7\u00f5es",
+  "hasCustomLabel": true, "optionName": "metric_solicitacoes", "sqlExpression": null}],
+  "filters": [], "orderby": [[{"expressionType": "SIMPLE", "column": {"column_name":
+  "quantidade", "type": "BIGINT"}, "aggregate": "SUM", "label": "Solicita\u00e7\u00f5es",
+  "hasCustomLabel": true, "optionName": "metric_solicitacoes", "sqlExpression": null},
+  false]], "extras": {"having": "", "where": ""}, "row_limit": 50, "order_desc": true,
+  "time_range": "No filter", "post_processing": []}]}'
+cache_timeout: null
+uuid: f1dfcca3-055f-445e-b909-0b17d6523442
+version: 1.0.0
+dataset_uuid: 6228b025-7f75-47dc-9a73-958e53fe473c

@@ -1,0 +1,45 @@
+name: seduc-superset
+
+services:
+  metadata:
+    image: postgres:16.11-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: superset
+      POSTGRES_PASSWORD: ${SUPERSET_METADATA_PASSWORD:?Defina SUPERSET_METADATA_PASSWORD}
+      POSTGRES_DB: superset
+    volumes:
+      - metadata:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, superset, -d, superset]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  superset:
+    image: seduc-superset:${SUPERSET_IMAGE_TAG:-local}
+    build:
+      context: ../superset
+    env_file: ${SUPERSET_ENV_FILE:-/etc/seduc/superset.env}
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${SUPERSET_BIND_PORT:-8088}:8088'
+    depends_on:
+      metadata:
+        condition: service_healthy
+    networks:
+      - default
+      - core
+    healthcheck:
+      test: [CMD, curl, -fsS, 'http://127.0.0.1:8088/health']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+networks:
+  core:
+    name: ${SUPERSET_CORE_NETWORK:-seduc-core_seduc-core-net}
+    external: true
+
+volumes:
+  metadata:
