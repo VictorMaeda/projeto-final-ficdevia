@@ -271,6 +271,89 @@ Os comandos direcionados, sem chamadas reais à OpenAI, são:
 .\.venv\Scripts\pytest.exe -q -p no:cacheprovider testes/test_repositorio_embeddings_postgres.py
 ```
 
+### Execução ponta a ponta em ambiente local
+
+O pipeline local pode ser executado por outro integrante sem alterar o código:
+
+`ingestão do arquivo -> elementos -> chunks -> trechos físicos -> embeddings -> PostgreSQL/pgvector -> consulta textual`
+
+Antes de executar, confirme:
+
+- `.venv` criado e dependências sincronizadas; para PDFs digitalizados, instale o extra de extração (`uv sync --locked --group dev --extra extracao`);
+- PostgreSQL 16 com pgvector contendo as migrations necessárias e a função `public.buscar_acervo_vetorial()`;
+- Silo compatível com S3 em execução, com os buckets configurados;
+- uma chave válida em `OPENAI_API_KEY`, mantida somente no `.env` local ou no ambiente do processo;
+- `DATABASE_URL` apontando para o banco de teste isolado. O nome do banco é obtido dessa URL.
+
+Exemplo mínimo de `.env` local (substitua os valores; não use este bloco em produção):
+
+```dotenv
+AMBIENTE=desenvolvimento
+DATABASE_URL=postgresql+psycopg://usuario:senha@localhost:55434/rf05_embeddings_validation_005_20261213
+SILO_ENDPOINT=http://localhost:59000
+SILO_ACCESS_KEY=chave-local
+SILO_SECRET_KEY=segredo-local
+SILO_REGION=us-east-1
+SILO_BUCKET_LANDING=rf05-landing
+SILO_BUCKET_BRONZE=rf05-bronze
+SILO_BUCKET_SILVER=rf05-silver
+SILO_BUCKET_ANEXOS=rf05-anexos
+SILO_BUCKET_QUARENTENA=rf05-quarentena
+OPENAI_API_KEY=chave-openai-local
+OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+OPENAI_EMBEDDING_DIMENSIONS=1536
+```
+
+Prepare um diretório temporário com um `MANIFEST.json` e os arquivos que serão ingeridos:
+
+```powershell
+$acervo = Join-Path $env:TEMP "rf05-acervo-local"
+New-Item -ItemType Directory -Force $acervo | Out-Null
+Copy-Item "C:\caminho\para\documento.pdf" (Join-Path $acervo "documento.pdf")
+$manifesto = '[{"arquivo":"documento.pdf","coletado":"2026-12-14","obs":"teste local RF05"}]'
+[System.IO.File]::WriteAllText(
+  (Join-Path $acervo "MANIFEST.json"),
+  $manifesto,
+  (New-Object System.Text.UTF8Encoding($false))
+)
+```
+
+Esse formato evita o BOM que pode ser rejeitado pelo leitor JSON. Execute a ingestão somente local:
+
+```powershell
+& ".\.venv\Scripts\python.exe" -m engenharia_dados.cli sincronizar-acervo `
+  --acervo $acervo `
+  --apenas-local
+```
+
+Recupere o ID da versão no mesmo banco e indexe-a (ajuste usuário, container e banco ao seu ambiente):
+
+```powershell
+$versaoId = docker exec rf05-pgvector16-test psql `
+  -U rf05_test `
+  -d rf05_embeddings_validation_005_20261213 `
+  -Atc "SELECT id FROM acervo_estruturado.documentos_versoes ORDER BY id DESC LIMIT 1;"
+
+& ".\.venv\Scripts\python.exe" -m engenharia_dados.cli indexar-versao `
+  --versao-documento-id $versaoId `
+  --modelo text-embedding-3-small `
+  --dimensoes 1536
+```
+
+Faça uma pergunta relacionada ao documento:
+
+```powershell
+& ".\.venv\Scripts\python.exe" -m engenharia_dados.cli consultar-acervo `
+  --pergunta "Escreva aqui uma pergunta respondida pelo documento" `
+  --limite 5
+```
+
+A saída JSON contém `estado`, `evidencias`, `citacoes`, `candidatas_revisao` e `revisao_necessaria`. `evidencia` confirma recuperação aceita; `ausencia`, `conflito` e `nao_confiavel` não devem ser tratados como resposta confirmada. Versões novas entram com `nao_confiavel=true` até revisão humana. A CLI retorna evidências e citações, não uma síntese narrativa; a composição da resposta final pertence à camada de coordenação/RF11.
+
+Se retornar `nao_confiavel`, verifique proveniência, vigência e PII antes de qualquer promoção. Não altere essa flag manualmente em produção. PDFs digitalizados também podem exigir `Pillow`, `pytesseract` e o executável Tesseract.
+
+O teste ponta a ponta usa a API de embeddings da OpenAI e pode gerar custo. Testes unitários não fazem chamadas externas; o banco e o Silo devem ser isolados e nunca apontar para produção.
+
 ## RF08 — indicadores e minuta gerencial
 
 O RF08 define contratos para snapshots determinísticos de indicadores Gold,
