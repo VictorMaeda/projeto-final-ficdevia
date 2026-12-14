@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
 
 
 class ErroContratoEmbedding(ValueError):
@@ -68,3 +69,12 @@ class RespostaEmbeddings:
             raise ErroContratoEmbedding("vetores deve ser tupla não vazia")
         for vetor in self.vetores:
             _vetor(vetor, self.dimensoes)
+
+
+@runtime_checkable
+class ProvedorEmbeddings(Protocol):
+    """Fronteira injetável para provedores de embeddings."""
+
+    def gerar(self, solicitacao: SolicitacaoEmbedding) -> RespostaEmbeddings:
+        """Gera vetores na mesma ordem dos textos solicitados."""
+        ...

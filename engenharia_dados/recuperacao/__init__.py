@@ -14,7 +14,12 @@ from .consulta_vetorial import (
     SolicitacaoConsultaVetorial,
     TrechoVetorial,
 )
-from .contratos_embeddings import ErroContratoEmbedding, RespostaEmbeddings, SolicitacaoEmbedding
+from .contratos_embeddings import (
+    ErroContratoEmbedding,
+    ProvedorEmbeddings,
+    RespostaEmbeddings,
+    SolicitacaoEmbedding,
+)
 from .contratos_recuperacao import (
     CandidataRevisao,
     CitacaoRecuperada,
@@ -32,9 +37,11 @@ from .politica_elegibilidade import (
     SnapshotElegibilidade,
     avaliar_elegibilidade,
 )
+from .provedor_embeddings import ProvedorOpenAIEmbeddings
 from .recuperador_vetorial import RecuperadorVetorialMemoria
 from .resposta_fundamentada import RespostaFundamentada, construir_resposta_fundamentada
 from .selecao import selecionar_evidencias
+from .servico_embeddings import EmbeddingChunk, gerar_embeddings_chunks
 
 __all__ = [
     "AdaptadorConsultaVetorial",
@@ -43,6 +50,7 @@ __all__ = [
     "CandidatoInelegivel",
     "CitacaoRecuperada",
     "DecisaoElegibilidade",
+    "EmbeddingChunk",
     "EntradaRecuperacao",
     "ErroContratoEmbedding",
     "EstadoRecuperacao",
@@ -50,6 +58,8 @@ __all__ = [
     "ExecutorRecuperacaoPostgreSQL",
     "MotivoElegibilidade",
     "MotivoRevisao",
+    "ProvedorEmbeddings",
+    "ProvedorOpenAIEmbeddings",
     "Recuperador",
     "RecuperadorVetorialMemoria",
     "RespostaEmbeddings",
@@ -65,6 +75,7 @@ __all__ = [
     "adaptar_trechos_vetoriais",
     "avaliar_elegibilidade",
     "construir_resposta_fundamentada",
+    "gerar_embeddings_chunks",
     "promover_trechos_com_proveniencia",
     "selecionar_evidencias",
 ]
