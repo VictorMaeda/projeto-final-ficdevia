@@ -14,7 +14,7 @@ from engenharia_dados.banco.contratos_repositorio_chunking import (
 
 def test_posse_chunking_e_entrada_sao_imutaveis() -> None:
     posse = PosseChunking(
-        geracao_id=1, worker_id="worker-a", fencing_token=2, numero_tentativa=1
+        geracao_id=1, generation_id="a" * 64, worker_id="worker-a", fencing_token=2, numero_tentativa=1
     )
     with pytest.raises(FrozenInstanceError):
         posse.worker_id = "worker-b"  # type: ignore[misc]
@@ -32,6 +32,7 @@ def test_posse_chunking_e_entrada_sao_imutaveis() -> None:
 def test_posse_rejeita_identificadores_invalidos(campo: str, valor: object) -> None:
     valores: dict[str, object] = {
         "geracao_id": 1,
+        "generation_id": "a" * 64,
         "worker_id": "worker-a",
         "fencing_token": 1,
         "numero_tentativa": 1,
@@ -96,7 +97,7 @@ def test_protocolo_expoe_operacao_atomica_sem_metodos_separados() -> None:
 
 def test_entrada_exige_resultado_de_chunking() -> None:
     posse = PosseChunking(
-        geracao_id=1, worker_id="worker-a", fencing_token=1, numero_tentativa=1
+        geracao_id=1, generation_id="a" * 64, worker_id="worker-a", fencing_token=1, numero_tentativa=1
     )
     with pytest.raises(TypeError, match="ChunkingResult"):
         EntradaPersistenciaChunking(
