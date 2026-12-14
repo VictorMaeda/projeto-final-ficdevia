@@ -30,10 +30,12 @@ from engenharia_dados.banco.contratos_repositorio_chunking import (
 from engenharia_dados.banco.modelos_chunking import (
     DocumentoChunk,
     DocumentoChunkSpan,
+    DocumentoChunkSpanTrecho,
     DocumentoGeracaoChunking,
     DocumentoGeracaoChunkingTentativa,
 )
 from engenharia_dados.banco.modelos_dados import (
+    AcervoTrecho,
     DimDre,
     DimEscolaMt,
     DimServicoSeduc,
@@ -61,6 +63,10 @@ from engenharia_dados.banco.repositorio_identidade_elementos import (
 from engenharia_dados.banco.repositorio_persistencia_chunking import (
     RepositorioPersistenciaChunkingSQLAlchemy,
 )
+from engenharia_dados.banco.projecao_trechos_chunking import (
+    ResultadoProjecaoTrechos,
+    projetar_spans_em_trechos,
+)
 from engenharia_dados.banco.repositorios_dados import (
     RepositorioAcervoEstruturado,
     RepositorioCatalogo,
@@ -77,7 +83,9 @@ __all__ = [
     "DimServicoSeduc",
     "DocumentoChunk",
     "DocumentoChunkSpan",
+    "DocumentoChunkSpanTrecho",
     "DocumentoElemento",
+    "AcervoTrecho",
     "DocumentoElementoIdentidade",
     "DocumentoGeracaoChunking",
     "DocumentoGeracaoChunkingTentativa",
@@ -110,6 +118,8 @@ __all__ = [
     "RepositorioIdentidadeElementosSQLAlchemy",
     "RepositorioPersistenciaChunking",
     "RepositorioPersistenciaChunkingSQLAlchemy",
+    "ResultadoProjecaoTrechos",
+    "projetar_spans_em_trechos",
     "RepositorioPipelineAuditoria",
     "ResultadoPersistenciaChunking",
     "VersaoDocumentoIncompativel",

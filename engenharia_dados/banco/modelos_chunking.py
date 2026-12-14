@@ -32,7 +32,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.banco.conexao import Base
 
-from .modelos_dados import DocumentoElemento, DocumentoVersao
+from .modelos_dados import AcervoTrecho, DocumentoElemento, DocumentoVersao
 
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 _TECHNICAL_ID = BigInteger().with_variant(Integer, "sqlite")
@@ -493,6 +493,9 @@ class DocumentoChunkSpan(Base):
     elemento: Mapped[DocumentoElemento] = relationship(
         foreign_keys=lambda: [DocumentoChunkSpan.elemento_id, DocumentoChunkSpan.versao_documento_id]
     )
+    trechos_acervo: Mapped[list[DocumentoChunkSpanTrecho]] = relationship(
+        back_populates="span", cascade="all, delete-orphan"
+    )
 
 
 def _validar_span(mapper: Any, connection: Any, target: DocumentoChunkSpan) -> None:
@@ -539,3 +542,27 @@ def _validar_span(mapper: Any, connection: Any, target: DocumentoChunkSpan) -> N
 
 event.listen(DocumentoChunkSpan, "before_insert", _validar_span)
 event.listen(DocumentoChunkSpan, "before_update", _validar_span)
+
+
+class DocumentoChunkSpanTrecho(Base):
+    """Associação explícita entre proveniência canônica e trecho físico."""
+
+    __tablename__ = "documentos_chunks_spans_trechos"
+    __table_args__ = (
+        UniqueConstraint("documento_chunk_span_id", name="uq_span_trecho_unico"),
+        Index("ix_span_trecho_trecho_id", "trecho_id"),
+        {"schema": "acervo_estruturado"},
+    )
+
+    id: Mapped[int] = mapped_column(_TECHNICAL_ID, primary_key=True, autoincrement=True)
+    documento_chunk_span_id: Mapped[int] = mapped_column(
+        ForeignKey("acervo_estruturado.documentos_chunks_spans.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    trecho_id: Mapped[int] = mapped_column(
+        ForeignKey("public.acervo_trechos.id", ondelete="RESTRICT"), nullable=False
+    )
+    ordem_projecao: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    span: Mapped[DocumentoChunkSpan] = relationship(back_populates="trechos_acervo")
+    trecho: Mapped[AcervoTrecho] = relationship()

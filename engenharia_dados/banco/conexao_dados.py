@@ -16,7 +16,9 @@ SCHEMAS_DADOS = (
     "catalogo_local",
 )
 
-MAPA_SCHEMAS_SQLITE: dict[str, str | None] = {schema: None for schema in SCHEMAS_DADOS}
+MAPA_SCHEMAS_SQLITE: dict[str, str | None] = {
+    schema: None for schema in (*SCHEMAS_DADOS, "public")
+}
 
 
 def criar_engine_dados(url_banco: str | None = None, *, exibir_sql: bool | None = None) -> Engine:
