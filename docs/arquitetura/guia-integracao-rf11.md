@@ -18,7 +18,7 @@ Os DTOs são imutáveis, validam JSON canônico e não importam Session, SQLAlch
 
 ## Ponte com RF05
 
-`adaptar_resultado_ferramenta_recuperacao()` aceita somente `EvidenciaRecuperada` e `CitacaoRecuperada`. Sucesso com evidências produz `ResultadoRecuperacao.EVIDENCIA`; sucesso sem evidências produz ausência explícita com revisão. Falha é mapeada conservadoramente para `NAO_CONFIAVEL`; revisão humana é mapeada para `CONFLITO`, pois RF05 ainda não possui estado específico de revisão humana. Nenhuma dessas situações expõe evidência factual indevida.
+`adaptar_resultado_ferramenta_recuperacao()` aceita somente `EvidenciaRecuperada` e `CitacaoRecuperada`. Sucesso com evidências produz `ResultadoRecuperacao.EVIDENCIA`; sucesso sem evidências produz ausência explícita com revisão. Falha é mapeada conservadoramente para `NAO_CONFIAVEL`; revisão humana preserva o estado `REVISAO_NECESSARIA` de RF05. Nenhuma dessas situações expõe evidência factual indevida.
 
 O vínculo entre citações e evidências é validado pelo contrato de `ResultadoRecuperacao`. Metadados são copiados; colisões com chaves reservadas de erro são rejeitadas em vez de sobrescritas.
 
