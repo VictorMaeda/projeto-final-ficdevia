@@ -1,0 +1,158 @@
+dashboard_title: Painel de atendimento SEDUC
+description: null
+css: null
+slug: seduc-atendimento-gestor
+certified_by: null
+certification_details: null
+published: true
+uuid: 3f8c6ff1-9e2e-4c80-bda4-c25d767a1edb
+position:
+  DASHBOARD_VERSION_KEY: v2
+  ROOT_ID:
+    id: ROOT_ID
+    type: ROOT
+    children:
+    - GRID_ID
+  GRID_ID:
+    id: GRID_ID
+    type: GRID
+    children:
+    - ROW-top
+    - ROW-bottom
+    parents:
+    - ROOT_ID
+  HEADER_ID:
+    id: HEADER_ID
+    type: HEADER
+    meta:
+      text: Painel de atendimento SEDUC
+  ROW-top:
+    id: ROW-top
+    type: ROW
+    children:
+    - CHART-1
+    - CHART-2
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-1:
+    id: CHART-1
+    type: CHART
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-top
+    meta:
+      chartId: 1
+      width: 6
+      height: 50
+      sliceName: Solicitações por situação atual
+      uuid: 809e34f0-0d5d-4745-b099-5f3c0c19dd0b
+  CHART-2:
+    id: CHART-2
+    type: CHART
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-top
+    meta:
+      chartId: 2
+      width: 6
+      height: 50
+      sliceName: Solicitações por serviço
+      uuid: f1dfcca3-055f-445e-b909-0b17d6523442
+  ROW-bottom:
+    id: ROW-bottom
+    type: ROW
+    children:
+    - CHART-3
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-3:
+    id: CHART-3
+    type: CHART
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-bottom
+    meta:
+      chartId: 3
+      width: 12
+      height: 45
+      sliceName: Tempo até a resolução
+      uuid: 9453d04d-5f99-4b0f-a7be-c999271e5608
+metadata:
+  native_filter_configuration:
+  - id: NATIVE_FILTER-situacao_atual
+    name: Situação
+    filterType: filter_select
+    type: NATIVE_FILTER
+    targets:
+    - column:
+        name: situacao_atual
+      datasetUuid: 6228b025-7f75-47dc-9a73-958e53fe473c
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    cascadeParentIds: []
+    controlValues:
+      multiSelect: true
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+  - id: NATIVE_FILTER-servico
+    name: Serviço
+    filterType: filter_select
+    type: NATIVE_FILTER
+    targets:
+    - column:
+        name: servico
+      datasetUuid: 6228b025-7f75-47dc-9a73-958e53fe473c
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    cascadeParentIds: []
+    controlValues:
+      multiSelect: true
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+  - id: NATIVE_FILTER-periodo
+    name: Período de recebimento
+    filterType: filter_time
+    type: NATIVE_FILTER
+    targets:
+    - {}
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    cascadeParentIds: []
+    controlValues: {}
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+  chart_configuration: {}
+  color_scheme: supersetColors
+  timed_refresh_immune_slices: []
+  expanded_slices: {}
+  refresh_frequency: 0
+  label_colors: {}
+  shared_label_colors: []
+  map_label_colors: {}
+  color_scheme_domain: []
+  cross_filters_enabled: true
+version: 1.0.0

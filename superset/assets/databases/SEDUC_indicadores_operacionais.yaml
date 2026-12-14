@@ -1,0 +1,13 @@
+database_name: SEDUC · indicadores operacionais
+sqlalchemy_uri: postgresql+psycopg2://placeholder@database.invalid/seduc_dados
+cache_timeout: null
+expose_in_sqllab: false
+allow_run_async: false
+allow_ctas: false
+allow_cvas: false
+allow_dml: false
+allow_file_upload: false
+extra: {}
+impersonate_user: false
+uuid: 3ee539e2-4305-40a7-ba83-b2835c94edd0
+version: 1.0.0

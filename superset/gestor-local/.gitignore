@@ -1,0 +1,4 @@
+.env.local
+dashboard.json
+*.log
+__pycache__/

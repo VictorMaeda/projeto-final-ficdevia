@@ -1,1 +1,2 @@
-# Metadados dos assets a serem definidos na integracao com o Superset.
+version: 1.0.0
+type: Dashboard
