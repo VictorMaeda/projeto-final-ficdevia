@@ -16,7 +16,9 @@ SCHEMAS_DADOS = (
     "catalogo_local",
 )
 
-MAPA_SCHEMAS_SQLITE: dict[str, str | None] = {schema: None for schema in SCHEMAS_DADOS}
+MAPA_SCHEMAS_SQLITE: dict[str, str | None] = {
+    schema: None for schema in (*SCHEMAS_DADOS, "public")
+}
 
 
 def criar_engine_dados(url_banco: str | None = None, *, exibir_sql: bool | None = None) -> Engine:
@@ -42,7 +44,9 @@ def garantir_schemas_postgres(engine: Engine) -> None:
 def criar_tabelas_dados(engine: Engine) -> None:
     """Garante schemas (em Postgres) e cria todas as tabelas registradas no Base."""
     import backend.banco.modelos  # noqa: F401
-    import engenharia_dados.banco.modelos_dados  # noqa: F401
+    import engenharia_dados.banco.modelos_chunking
+    import engenharia_dados.banco.modelos_dados
+    import engenharia_dados.banco.modelos_identidade_elementos  # noqa: F401
 
     garantir_schemas_postgres(engine)
     Base.metadata.create_all(engine)

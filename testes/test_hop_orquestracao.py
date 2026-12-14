@@ -55,7 +55,7 @@ def _criar_engine_memoria():
     return engine
 
 
-def test_workflows_hop_xml_valido_e_rotas_worker_existentes() -> None:
+def test_workflows_hop_xml_valido_e_rotas_worker_existentes(tmp_path: Path) -> None:
     arquivos_hop = list(PASTA_HOP.rglob("*.hwf")) + list(PASTA_HOP.rglob("*.hpl"))
     assert len(arquivos_hop) >= 4
 
@@ -106,7 +106,7 @@ def test_workflows_hop_xml_valido_e_rotas_worker_existentes() -> None:
         patch.object(
             servidor_worker,
             "ClienteSilo",
-            side_effect=lambda cfg: ClienteStorageLocal(Path("/tmp/seduc_hop_test_silo")),
+            side_effect=lambda cfg: ClienteStorageLocal(tmp_path / "silo"),
         ),
     ):
         for etapa in etapas_chamadas:

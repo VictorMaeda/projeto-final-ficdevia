@@ -4,7 +4,9 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Float,
@@ -98,6 +100,9 @@ class DocumentoElemento(Base):
     __tablename__ = "documentos_elementos"
     __table_args__ = (
         UniqueConstraint("versao_documento_id", "ordem", name="uq_elemento_versao_ordem"),
+        UniqueConstraint(
+            "id", "versao_documento_id", name="uq_elemento_id_versao_documento"
+        ),
         Index("ix_elemento_hash", "elemento_hash"),
         {"schema": "acervo_estruturado"},
     )
@@ -122,6 +127,37 @@ class DocumentoElemento(Base):
     metadados_origem: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
 
     versao_documento: Mapped[DocumentoVersao] = relationship(back_populates="elementos")
+
+
+class AcervoTrecho(Base):
+    """Trecho físico do acervo, indexável independentemente do chunk canônico."""
+
+    __tablename__ = "acervo_trechos"
+    __table_args__ = (
+        CheckConstraint("ordem >= 0", name="ck_acervo_trecho_ordem_nao_negativa"),
+        CheckConstraint("length(trim(conteudo)) > 0", name="ck_acervo_trecho_conteudo"),
+        CheckConstraint("pagina IS NULL OR pagina > 0", name="ck_acervo_trecho_pagina"),
+        CheckConstraint("length(sha256) = 64", name="ck_acervo_trecho_sha256"),
+        UniqueConstraint(
+            "elemento_id", "ordem", "versao_segmentacao",
+            name="uq_acervo_trecho_elemento_ordem_segmentacao",
+        ),
+        {"schema": "public"},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    elemento_id: Mapped[int] = mapped_column(
+        ForeignKey("acervo_estruturado.documentos_elementos.id"), nullable=False, index=True
+    )
+    ordem: Mapped[int] = mapped_column(Integer, nullable=False)
+    conteudo: Mapped[str] = mapped_column(Text, nullable=False)
+    pagina: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    referencia_origem: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    versao_segmentacao: Mapped[str] = mapped_column(Text, nullable=False)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_agora_utc)
 
 
 class PipelineExecucao(Base):

@@ -1,3 +1,11 @@
+from engenharia_dados.banco.adaptador_elementos import (
+    ElementosEstruturalmenteAmbiguos,
+    VersaoDocumentoInexistente,
+    construir_descritor_elemento,
+    construir_e_persistir_identidades_chunking,
+    construir_elemento_chunk_input,
+    construir_elementos_chunking,
+)
 from engenharia_dados.banco.conexao_dados import (
     SCHEMAS_DADOS,
     abrir_sessao_dados,
@@ -6,7 +14,28 @@ from engenharia_dados.banco.conexao_dados import (
     criar_tabelas_dados,
     garantir_schemas_postgres,
 )
+from engenharia_dados.banco.contratos_repositorio_chunking import (
+    ConflitoIdempotenciaChunking,
+    EntradaPersistenciaChunking,
+    ErroPersistenciaChunking,
+    EstadoGeracaoChunkingInvalido,
+    GeracaoChunkingNaoEncontrada,
+    IntegridadeChunkingInvalida,
+    PosseChunking,
+    PosseChunkingInvalida,
+    RepositorioPersistenciaChunking,
+    ResultadoPersistenciaChunking,
+    VersaoDocumentoIncompativel,
+)
+from engenharia_dados.banco.modelos_chunking import (
+    DocumentoChunk,
+    DocumentoChunkSpan,
+    DocumentoChunkSpanTrecho,
+    DocumentoGeracaoChunking,
+    DocumentoGeracaoChunkingTentativa,
+)
 from engenharia_dados.banco.modelos_dados import (
+    AcervoTrecho,
     DimDre,
     DimEscolaMt,
     DimServicoSeduc,
@@ -24,6 +53,20 @@ from engenharia_dados.banco.modelos_dados import (
     PipelineExecucao,
     RegistroDLQ,
 )
+from engenharia_dados.banco.modelos_identidade_elementos import DocumentoElementoIdentidade
+from engenharia_dados.banco.repositorio_chunking import LeaseError, LeaseRepository
+from engenharia_dados.banco.repositorio_identidade_elementos import (
+    ConflitoIdentidadeElemento,
+    ElementoIdentidadeInvalido,
+    RepositorioIdentidadeElementosSQLAlchemy,
+)
+from engenharia_dados.banco.repositorio_persistencia_chunking import (
+    RepositorioPersistenciaChunkingSQLAlchemy,
+)
+from engenharia_dados.banco.projecao_trechos_chunking import (
+    ResultadoProjecaoTrechos,
+    projetar_spans_em_trechos,
+)
 from engenharia_dados.banco.repositorios_dados import (
     RepositorioAcervoEstruturado,
     RepositorioCatalogo,
@@ -33,11 +76,25 @@ from engenharia_dados.banco.repositorios_dados import (
 
 __all__ = [
     "SCHEMAS_DADOS",
+    "ConflitoIdempotenciaChunking",
+    "ConflitoIdentidadeElemento",
     "DimDre",
     "DimEscolaMt",
     "DimServicoSeduc",
+    "DocumentoChunk",
+    "DocumentoChunkSpan",
+    "DocumentoChunkSpanTrecho",
     "DocumentoElemento",
+    "AcervoTrecho",
+    "DocumentoElementoIdentidade",
+    "DocumentoGeracaoChunking",
+    "DocumentoGeracaoChunkingTentativa",
     "DocumentoVersao",
+    "ElementoIdentidadeInvalido",
+    "ElementosEstruturalmenteAmbiguos",
+    "EntradaPersistenciaChunking",
+    "ErroPersistenciaChunking",
+    "EstadoGeracaoChunkingInvalido",
     "FatoAgendaSecretario",
     "FatoCensoEscolarMt",
     "FatoContratacaoPncp",
@@ -47,13 +104,31 @@ __all__ = [
     "FatoOrcamentoSeduc",
     "FatoSolicitacaoMetrica",
     "FonteAcervo",
+    "GeracaoChunkingNaoEncontrada",
+    "IntegridadeChunkingInvalida",
+    "LeaseError",
+    "LeaseRepository",
     "PipelineExecucao",
+    "PosseChunking",
+    "PosseChunkingInvalida",
     "RegistroDLQ",
     "RepositorioAcervoEstruturado",
     "RepositorioCatalogo",
     "RepositorioGold",
+    "RepositorioIdentidadeElementosSQLAlchemy",
+    "RepositorioPersistenciaChunking",
+    "RepositorioPersistenciaChunkingSQLAlchemy",
+    "ResultadoProjecaoTrechos",
+    "projetar_spans_em_trechos",
     "RepositorioPipelineAuditoria",
+    "ResultadoPersistenciaChunking",
+    "VersaoDocumentoIncompativel",
+    "VersaoDocumentoInexistente",
     "abrir_sessao_dados",
+    "construir_descritor_elemento",
+    "construir_e_persistir_identidades_chunking",
+    "construir_elemento_chunk_input",
+    "construir_elementos_chunking",
     "criar_engine_dados",
     "criar_fabrica_sessao_dados",
     "criar_tabelas_dados",

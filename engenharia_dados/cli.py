@@ -3,6 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
+from sqlalchemy.engine import make_url
+
 from engenharia_dados.banco.conexao_dados import (
     abrir_sessao_dados,
     criar_engine_dados,
@@ -29,7 +31,13 @@ from engenharia_dados.pipelines.coleta.coletores import (
 from engenharia_dados.pipelines.spark.job_metricas_solicitacoes import (
     consolidar_metricas_solicitacoes,
 )
-from engenharia_dados.rag.gerar_embeddings import gerar_trechos_e_embeddings
+from engenharia_dados.recuperacao.pipeline_local import (
+    consultar_acervo,
+    criar_provedor_openai,
+    indexar_versao,
+    resultado_para_json,
+    validar_banco_postgres,
+)
 from engenharia_dados.storage.silo_cliente import ClienteSilo
 
 
@@ -42,6 +50,32 @@ def main(argv: list[str] | None = None) -> int:
 
     p_acervo = sub.add_parser("sincronizar-acervo", help="Sincroniza acervo/MANIFEST.json")
     p_acervo.add_argument("--acervo", default="../../acervo", help="Diretorio do acervo")
+    p_acervo.add_argument(
+        "--apenas-local",
+        action="store_true",
+        help="Processa somente o manifesto local, sem tentar fontes web",
+    )
+
+    p_indexar = sub.add_parser(
+        "indexar-versao",
+        help="Gera chunks, trechos e embeddings para uma versao documental ja ingerida",
+    )
+    p_indexar.add_argument("--versao-documento-id", type=int, required=True)
+    p_indexar.add_argument("--modelo", dest="modelo_codigo")
+    p_indexar.add_argument("--dimensoes", type=int)
+    p_indexar.add_argument("--database-url")
+    p_indexar.add_argument("--database-name")
+
+    p_consultar = sub.add_parser(
+        "consultar-acervo",
+        help="Consulta o acervo por texto usando embeddings e recuperacao PostgreSQL",
+    )
+    p_consultar.add_argument("--pergunta", required=True)
+    p_consultar.add_argument("--modelo", dest="modelo_codigo")
+    p_consultar.add_argument("--dimensoes", type=int)
+    p_consultar.add_argument("--limite", type=int, default=5)
+    p_consultar.add_argument("--database-url")
+    p_consultar.add_argument("--database-name")
 
     p_proj = sub.add_parser(
         "sincronizar-projetos",
@@ -81,13 +115,50 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("preparar-convenios", help="Normaliza CSV de convenios CKAN na Bronze para o Spark")
     sub.add_parser("seed-demonstracao", help="Cria solicitacoes ficticias e consolida metricas Gold")
     sub.add_parser("consolidar-gold", help="Consolida metricas operacionais na Gold")
-    sub.add_parser(
-        "gerar-embeddings",
-        help="Segmenta acervo em trechos e gera embeddings OpenAI no pgvector (RF05)",
-    )
 
     args = parser.parse_args(argv)
     config = carregar_configuracao_dados()
+
+    if args.comando in {"indexar-versao", "consultar-acervo"}:
+        modelo_codigo = (
+            args.modelo_codigo
+            if args.modelo_codigo is not None
+            else config.openai_embedding_model
+        )
+        dimensoes = (
+            args.dimensoes
+            if args.dimensoes is not None
+            else config.openai_embedding_dimensions
+        )
+        database_url = args.database_url or config.url_banco
+        database_name = args.database_name or make_url(database_url).database
+        if not database_name:
+            raise RuntimeError("DATABASE_URL deve informar o nome do banco")
+        engine = criar_engine_dados(database_url)
+        fabrica = criar_fabrica_sessao_dados(engine)
+        provedor = criar_provedor_openai()
+        with abrir_sessao_dados(fabrica) as sessao:
+            validar_banco_postgres(sessao, database_name)
+            if args.comando == "indexar-versao":
+                saida = indexar_versao(
+                    sessao,
+                    args.versao_documento_id,
+                    modelo_codigo=modelo_codigo,
+                    dimensoes=dimensoes,
+                    provedor=provedor,
+                )
+            else:
+                resultado = consultar_acervo(
+                    sessao,
+                    args.pergunta,
+                    modelo_codigo=modelo_codigo,
+                    dimensoes=dimensoes,
+                    limite=args.limite,
+                    provedor=provedor,
+                )
+                saida = resultado_para_json(resultado)
+        print(json.dumps(saida, ensure_ascii=False))
+        return 0
 
     if args.comando == "inicializar-buckets":
         criados = ClienteSilo(config).garantir_buckets()
@@ -111,8 +182,10 @@ def main(argv: list[str] | None = None) -> int:
         storage = ClienteSilo(config)
         storage.garantir_buckets()
         with abrir_sessao_dados(fabrica) as sessao:
-            res_web = sincronizar_acervo_web_seduc(sessao, storage, config=config)
-            saida: dict[str, object] = {"acervo_web": res_web.__dict__}
+            saida: dict[str, object] = {}
+            if not args.apenas_local:
+                res_web = sincronizar_acervo_web_seduc(sessao, storage, config=config)
+                saida["acervo_web"] = res_web.__dict__
             acervo_path = Path(args.acervo)
             if (acervo_path / "MANIFEST.json").exists():
                 res_local = sincronizar_acervo_local(sessao, storage, acervo_path, config=config)
@@ -217,18 +290,6 @@ def main(argv: list[str] | None = None) -> int:
         with abrir_sessao_dados(fabrica) as sessao:
             res = consolidar_metricas_solicitacoes(sessao)
         print(json.dumps(res, ensure_ascii=False))
-        return 0
-
-    if args.comando == "gerar-embeddings":
-        import os
-
-        api_key = os.getenv("OPENAI_API_KEY", "").strip()
-        if not api_key and config.openai_api_key is not None:
-            api_key = config.openai_api_key.get_secret_value().strip()
-        if not api_key:
-            raise RuntimeError("OPENAI_API_KEY nao definida.")
-        res = gerar_trechos_e_embeddings(config.url_banco_dados, api_key)
-        print(json.dumps(res.__dict__, ensure_ascii=False))
         return 0
 
     return 1

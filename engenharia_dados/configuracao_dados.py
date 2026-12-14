@@ -1,7 +1,7 @@
 # Configuracoes centralizadas da camada de Engenharia de Dados
 from functools import lru_cache
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +14,8 @@ class ConfiguracaoDados(BaseSettings):
         extra="ignore",
         populate_by_name=True,
     )
+
+    ambiente: str = Field(default="desenvolvimento", alias="AMBIENTE")
 
     # PostgreSQL
     url_banco: str = Field(default="sqlite:///./seduc_dev.db", alias="DATABASE_URL")
@@ -37,6 +39,12 @@ class ConfiguracaoDados(BaseSettings):
     openai_audio_model: str = Field(default="whisper-1", alias="OPENAI_AUDIO_MODEL")
     openai_vision_model: str = Field(default="gpt-4o-mini", alias="OPENAI_VISION_MODEL")
     openai_extraction_model: str = Field(default="gpt-4o-mini", alias="OPENAI_EXTRACTION_MODEL")
+    openai_embedding_model: str = Field(
+        default="text-embedding-3-small", alias="OPENAI_EMBEDDING_MODEL"
+    )
+    openai_embedding_dimensions: int = Field(
+        default=1536, ge=1, alias="OPENAI_EMBEDDING_DIMENSIONS"
+    )
 
     # Extracao e limites operacionais (RF02 / RF03 / RF12)
     extraction_audio_provider: str = Field(default="auto", alias="EXTRACTION_AUDIO_PROVIDER")
@@ -49,6 +57,21 @@ class ConfiguracaoDados(BaseSettings):
         default=30, ge=1, alias="PIPELINE_HTTP_TIMEOUT_SECONDS"
     )
     pipeline_max_retries: int = Field(default=3, ge=1, alias="PIPELINE_MAX_RETRIES")
+
+    @model_validator(mode="after")
+    def validar_ambiente_producao(self) -> "ConfiguracaoDados":
+        """Impede que defaults locais sejam usados acidentalmente em produção."""
+        if self.ambiente.lower() != "producao":
+            return self
+        if not self.url_banco.startswith(("postgresql://", "postgresql+")):
+            raise ValueError("AMBIENTE=producao exige DATABASE_URL PostgreSQL")
+        if not self.silo_endpoint.startswith("https://"):
+            raise ValueError("AMBIENTE=producao exige SILO_ENDPOINT HTTPS externo")
+        if self.silo_access_key == "seduc_silo_admin":
+            raise ValueError("AMBIENTE=producao exige SILO_ACCESS_KEY configurada")
+        if self.silo_secret_key.get_secret_value() == "seduc_silo_dev_secret":
+            raise ValueError("AMBIENTE=producao exige SILO_SECRET_KEY configurada")
+        return self
 
     @property
     def todos_buckets(self) -> tuple[str, ...]:
