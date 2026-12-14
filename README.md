@@ -50,31 +50,11 @@ persistencia isolada (`RF04`), estruturacao do `DicionarioResposta` (`RF10`),
 auditoria/DLQ (`RF12`), pipelines **Apache Hop** e **Apache Spark (Delta Lake)** e
 armazenamento **Silo (`pgsty/silo`)**.
 
-## Como subir a stack de dados local (Docker)
-
-```bash
-cp .env.example .env
-docker compose --env-file .env -f deploy/docker-compose.yml --profile pipelines up -d
-```
-
-## Como rodar os testes
-
-```bash
-cp .env.example .env
-uv sync --extra extracao
-uv run pytest
-```
-
-Ou via container `worker-extracao` (Python 3.12 + Tesseract PT-BR):
-
-```bash
-docker compose -f deploy/docker-compose.yml --profile pipelines run --rm worker-extracao pytest
-```
 ## RF05 — normalização, adaptação e identidade estrutural
 
 As etapas 3C a 3F do RF05 implementam a preparação determinística dos elementos
-documentais para o chunking. O fluxo ainda não persiste a identidade estrutural em
-uma tabela complementar e não executa chunking, embeddings ou persistência de chunks.
+documentais para o chunking. Esta seção preserva o histórico dessa etapa; o estado
+atual do RF05 está resumido na seção de pipeline abaixo.
 
 ### Normalização versionada
 
@@ -118,9 +98,10 @@ Ela separa metadados estruturais de metadados operacionais e mantém OCR fora da
 `element_content_hash`; a versão da fórmula do fingerprint é independente da versão
 da âncora recebida.
 
-Na futura persistência complementar, as versões da âncora, do fingerprint e da
-normalização deverão ser registradas separadamente, junto do descritor estrutural
-utilizado. Essa tabela ainda não foi implementada.
+Na persistência complementar, as versões da âncora, do fingerprint e da
+normalização são registradas separadamente, junto do descritor estrutural utilizado.
+O modelo e o repositório dessa identidade já estão implementados; a migração física
+correspondente ainda depende da consolidação do schema compartilhado.
 
 ### Limitações atuais
 
@@ -164,11 +145,10 @@ defensivamente os valores JSON, incluindo Unicode, números finitos, limites
 conservadores de inteiros e estruturas aninhadas. Essa validação ainda não comprova
 compatibilidade integral com PostgreSQL.
 
-O mapeador não acessa banco, não persiste chunks ou spans, não conclui gerações e
-não valida leases. A futura persistência deverá validar FKs, vínculos documentais,
-IDs técnicos e contagens. Lease, atomicidade transacional e concorrência PostgreSQL
-permanecem pendentes. A suíte atual não comprova concorrência real nem compatibilidade
-integral com PostgreSQL.
+O mapeador continua sendo uma operação em memória e não acessa banco. A persistência
+SQLAlchemy, o controle de posse, a atomicidade transacional e a projeção span--trecho
+estão implementados em repositórios e migrations próprios; sua validação PostgreSQL
+depende do ambiente de integração configurado.
 
 ## RF05 — validação de posse da geração
 
@@ -182,11 +162,10 @@ leitura do relógio. A proteção dos locks depende de manter aberta a transaç�
 chamador. Os objetos ORM de geração e tentativa não devem ter alterações locais
 pendentes: `populate_existing=True` pode substituir esses valores.
 
-Os testes atuais usam SQLite e não comprovam concorrência PostgreSQL. Os locks e a
-espera entre transações ainda exigem validação real nesse banco. A delegação ainda
-não está integrada à gravação de chunks e spans, e a comparação completa do resultado
-mapeado com a geração permanece pendente. A política para expiração da lease durante
-uma futura persistência longa também precisa ser definida.
+Os testes unitários usam SQLite, enquanto os testes PostgreSQL são condicionados às
+variáveis de ambiente próprias de cada suíte. A delegação mantém a mesma sessão e
+deixa `flush`, `commit` e `rollback` sob responsabilidade do chamador; concorrência
+real e expiração de lease continuam dependentes do ambiente PostgreSQL isolado.
 
 ## RF05 — persistência complementar de identidades dos elementos
 
@@ -242,3 +221,153 @@ concorrência nem comportamento de produção no PostgreSQL. O comando executado
 ```powershell
 .\.venv\Scripts\pytest.exe -q -p no:cacheprovider --tb=short testes/test_repositorio_identidade_elementos.py testes/test_adaptador_elementos.py testes/test_identidade_elementos.py testes/test_contratos_chunking.py testes/test_chunking.py testes/test_modelos_chunking.py
 ```
+
+## RF05 — pipeline atual de chunks, embeddings e recuperação
+
+O fluxo atual do RF05 percorre:
+
+`elementos → chunks canônicos → spans → trechos físicos → embeddings → persistência → recuperação PostgreSQL → evidências/candidatas`
+
+As gerações, chunks e spans possuem identidade, hashes e controle de posse. A
+projeção materializa spans em trechos físicos e mantém a associação persistente
+entre trecho, span, chunk, geração, versão documental, elemento e fonte.
+
+As implementações de embeddings geram vetores a partir do conteúdo do chunk ou do
+trecho físico, preservando modelo, dimensão, ordem e hash SHA-256 do conteúdo
+enviado ao provider. A migration `005_rf05_embeddings_hash.sql` adiciona o hash
+verificável à persistência de embeddings legada; registros sem hash permanecem não
+verificados até regeneração ou política operacional específica.
+
+O repositório de embeddings valida trecho, modelo, dimensão e hash, delega a
+transação à sessão fornecida e reconhece reexecuções idênticas sem duplicação. O
+executor PostgreSQL usa `public.buscar_acervo_vetorial()`, valida a proveniência
+completa e preserva ordem, citações, evidências aceitas e candidatas para revisão.
+`PonteConsultaTextual` gera exatamente um embedding da consulta e reutiliza o
+executor vetorial, sem duplicar a recuperação.
+
+As migrations `003_rf05_chunking.sql`, `004_rf05_proveniencia_trechos.sql` e
+`005_rf05_embeddings_hash.sql` correspondem, respectivamente, ao chunking, à
+proveniência span–trecho e ao hash de integridade dos embeddings. A execução das
+migrations e os testes PostgreSQL exigem um banco isolado e não devem usar produção.
+
+Os testes unitários e contratuais não exigem PostgreSQL. Os testes de projeção e do
+executor usam `RF05_PG_PROJECTION_URL` e verificam um PostgreSQL 16 preparado para
+projeção; quando a variável não está definida, esses testes são ignorados. A suíte
+de persistência de embeddings usa `RF05_PG_EMBEDDINGS_URL` e exige que a conexão
+aponte para o banco descartável `rf05_embeddings_validation_005_20261213`; sem a
+variável, os testes são ignorados, e uma conexão para outro banco falha de propósito.
+Exemplos de configuração devem ser feitos somente no processo de teste, com uma
+conexão local isolada:
+
+```powershell
+$env:RF05_PG_PROJECTION_URL = "<conexao-local-para-rf05_test>"
+$env:RF05_PG_EMBEDDINGS_URL = "<conexao-local-para-rf05_embeddings_validation_005_20261213>"
+```
+
+Os comandos direcionados, sem chamadas reais à OpenAI, são:
+
+```powershell
+.\.venv\Scripts\pytest.exe -q -p no:cacheprovider testes/test_executor_recuperacao_postgres.py testes/test_projecao_trechos_postgres.py
+.\.venv\Scripts\pytest.exe -q -p no:cacheprovider testes/test_repositorio_embeddings_postgres.py
+```
+
+## RF08 — indicadores e minuta gerencial
+
+O RF08 define contratos para snapshots determinísticos de indicadores Gold,
+período, filtros, versão, denominadores e limitações. O adaptador valida tipos
+escalares, dimensões categóricas, datas, finitude e valores permitidos sem
+recalcular indicadores.
+
+A apresentação é determinística e a geração estruturada valida os indicadores
+referenciados pelo provider. A validação narrativa numérica compara números com o
+snapshot e com limitações respaldadas; números não respaldados exigem revisão
+humana. Essa verificação é determinística e numérica: não comprova tendências,
+causalidade ou a correção semântica integral da narrativa.
+
+## RF11 — componentes independentes de coordenação
+
+Os componentes independentes de RF11 incluem contratos imutáveis de coordenação,
+limites de execução, a ferramenta de recuperação vetorial e a composição de
+consulta textual. A ponte preserva estados de recuperação, evidências aceitas,
+citações, candidatas e motivos, mantendo candidatas separadas e encaminhando
+`REVISAO_NECESSARIA` para revisão humana. Falhas operacionais são sanitizadas e os
+componentes possuem testes independentes.
+
+O agente central Agno e sua implantação permanecem sob responsabilidade de Gabriel
+e não estão concluídos nesta branch. A especificação PEAS e a integração com o
+workflow central dependem da validação global do agente; Fabricio não implementa
+essa camada nesta entrega.
+
+## Ambiente de desenvolvimento validado (Windows/PowerShell)
+
+O projeto requer Python 3.12 ou superior. O ambiente local validado utiliza Python 3.12.10,
+`uv` 0.13.15 e um ambiente virtual `.venv` na raiz do repositorio. A instalacao do Python
+e do Docker nao e realizada por este projeto; confirme essas ferramentas antes de usar os
+recursos que dependem delas.
+
+Instale o `uv` pelo instalador oficial para PowerShell, se ainda nao estiver disponivel:
+
+```powershell
+irm https://astral.sh/uv/install.ps1 | iex
+```
+
+Crie o ambiente virtual usando Python 3.12:
+
+```powershell
+uv venv --python 3.12
+```
+
+Ative o ambiente e sincronize somente as dependencias do projeto e o grupo de desenvolvimento:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+uv sync --locked --group dev --python .\.venv\Scripts\python.exe
+```
+
+O comando acima nao instala os extras opcionais `extracao` e `dados`.
+
+Para conferir o formatador/linter:
+
+```powershell
+.\.venv\Scripts\ruff.exe check .
+```
+
+Para coletar e executar a suite local:
+
+```powershell
+.\.venv\Scripts\pytest.exe --collect-only -q
+.\.venv\Scripts\pytest.exe -q
+```
+
+O ambiente de testes padrão não deve ser interpretado como configuração de produção
+nem como habilitação de chamadas reais a provedores pagos. Arquivos locais de
+configuração ou fixtures não rastreados podem existir em uma cópia de trabalho, mas
+não são dependências garantidas para quem clonar a branch.
+
+Os extras sao instalados somente quando a funcionalidade correspondente for necessaria:
+
+```powershell
+uv sync --locked --group dev --extra extracao --python .\.venv\Scripts\python.exe
+uv sync --locked --group dev --extra dados --python .\.venv\Scripts\python.exe
+```
+
+`extracao` inclui OCR, leitura de documentos, HTTP, S3, OpenAI e transcricao. `dados` inclui
+PySpark, Delta Lake, HTTP e S3. Esses extras podem exigir ferramentas ou servicos adicionais.
+
+## Infraestrutura e servicos externos
+
+Os testes unitarios atuais usam SQLite, arquivos temporarios e mocks. PostgreSQL/pgvector,
+Silo/S3, Spark, Apache Hop e outros servicos definidos no Compose sao necessarios apenas para
+funcionalidades especificas de integracao e operacao. A disponibilidade desses servicos nao e
+assumida pelo ambiente local.
+
+## Como subir a stack de dados local (Docker)
+
+A execucao da stack depende de uma validacao especifica da infraestrutura. O perfil
+`pipelines` inicia servicos de PostgreSQL/pgvector, Silo, Spark, worker e Apache Hop; ele
+tambem inicia o `silo-init`, que executa a inicializacao dos buckets. O comportamento do
+workflow padrao do Apache Hop nao foi validado neste ambiente, portanto os comandos Docker
+nao sao apresentados como instrucoes executaveis aqui.
+
+O Dockerfile do `worker-extracao` instala Python 3.12, Tesseract PT-BR e `pytest`, mas a
+execucao do container ainda requer a validacao da infraestrutura e das dependencias externas.
