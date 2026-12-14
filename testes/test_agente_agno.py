@@ -10,6 +10,7 @@ from agno.models.openai import OpenAIChat
 from openai import OpenAI
 from sqlalchemy import func, select
 
+from backend.agente.adaptador_rf05 import AdaptadorRecuperacaoRF05
 from backend.agente.contratos import ConsultaDocumental, Evidencia, FerramentasPortal, ResultadoAgente
 from backend.agente.coordenador import CoordenadorAgno, ORIENTACAO_REVISAO, VERSAO_PROMPT
 from backend.agente.ferramentas import criar_ferramentas
@@ -219,7 +220,7 @@ def test_recuperacao_nao_tem_implementacao_local_como_fallback(tmp_path):
     client, _ = _criar_cliente(tmp_path)
     with client:
         adapter = client.app.state.recuperador_documental
-        assert isinstance(adapter, RecuperadorPostgresSilo)
+        assert isinstance(adapter, AdaptadorRecuperacaoRF05)
         assert adapter.buscar('matrícula').estado == 'indisponivel'
 
 

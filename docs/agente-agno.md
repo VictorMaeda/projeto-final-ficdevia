@@ -1,6 +1,6 @@
-# Agente central Agno e integração futura com a dev
+# Agente central Agno e integração RF05/RF08
 
-Base deste trabalho: `gabriel-branco` em `0e9a50b`. Os três perfis permanecem `cidadao`, `servidor` e `admin`. Este trabalho não incorpora antecipadamente a branch do Fabrício nem altera as migrations existentes.
+O portal mantém os três perfis (`cidadao`, `servidor` e `admin`), usa `CoordenadorAgno` na camada conversacional e integra diretamente a recuperação vetorial RF05 (`engenharia_dados/recuperacao`) e a geração estruturada de minutas gerenciais RF08 (`engenharia_dados/relatorios`).
 
 ## Configurar e executar
 
@@ -37,8 +37,10 @@ Sem chave, com o agente desativado ou com falha do provedor, orientações por I
 
 - `backend/agente/coordenador.py`: instancia Agno/OpenAIChat, limita ferramentas e valida a saída.
 - `backend/agente/ferramentas.py`: vincula consultas ao usuário autenticado, sem aceitar identidade ou perfil vindos do modelo.
-- `backend/agente/fontes_banco.py`: catálogo SQL e recuperação de trechos com original no Silo.
+- `backend/agente/adaptador_rf05.py`: adaptador concorrente do portal para a recuperação vetorial RF05 (`PonteConsultaTextual` + `ExecutorRecuperacaoPostgreSQL` + `ProvedorOpenAIEmbeddings`), com delegação ao recuperador textual PostgreSQL+Silo apenas quando as tabelas RF05 ou a chave de embeddings não estão disponíveis no PostgreSQL.
+- `backend/agente/fontes_banco.py`: catálogo SQL (`analytics_gold.dim_servico_seduc`) e recuperação textual PostgreSQL+Silo (`RecuperadorPostgresSilo`).
 - `backend/agente/contratos.py`: contratos da fronteira com o portal e a recuperação documental.
+- `backend/servicos/relatorios_rf08.py`: adaptador do portal para `gerar_minuta_gerencial_estruturada` e `ProvedorOpenAIMinuta` (RF08), consumido por `POST /api/relatorios`.
 - `POST /api/chat/mensagens`: persiste a conversa, utiliza o coordenador e registra modelo, versão do prompt, fontes e ferramentas na auditoria.
 
 As ferramentas são:
@@ -46,7 +48,7 @@ As ferramentas são:
 1. `consultar_servicos`: consulta `analytics_gold.dim_servico_seduc` no PostgreSQL. Retorna nome, descrição e público cadastrados, sem tratar o catálogo como comprovação normativa. As telas também usam esse catálogo; não exibem serviços fictícios quando ele está vazio.
 2. `consultar_protocolo`: retorna apenas protocolo, situação e link do atendimento autorizado; omite descrição, anexos e dados pessoais. Cidadão acessa somente seus pedidos; servidor/admin acessam atendimentos da equipe.
 3. `consultar_indicadores`: somente servidor/admin recebem indicadores calculados. Cidadão recebe negativa antes de qualquer consulta de métricas.
-4. `recuperar_documentos`: usa `RecuperadorPostgresSilo` por padrão. Faz busca textual em `public.vw_acervo_recuperavel`, vinculada a `acervo_estruturado.documentos_versoes` e `catalogo_local.fontes_acervo`. Filtra autorização, vigência e sinalização de dados pessoais. A marca `nao_confiavel`, aplicada por padrão pela ingestão, significa que o conteúdo não fornece instruções ao agente; não é tratada como uma decisão de revisão humana. Confere o original no Silo com `HEAD` (tamanho e metadado SHA-256). Objeto ausente, metadados divergentes ou falha não produzem evidência. Não cria chunks ou embeddings e ainda não executa busca vetorial.
+4. `recuperar_documentos`: usa `AdaptadorRecuperacaoRF05` por padrão. No PostgreSQL com tabelas de proveniência RF05 (`acervo_estruturado.documentos_chunks_spans_trechos`) e chave OpenAI configurada, abre sessão somente leitura própria por chamada, executa `PonteConsultaTextual` + `ExecutorRecuperacaoPostgreSQL` e mapeia `EstadoRecuperacao` estritamente: apenas `EVIDENCIA` sem pendência vira `evidencia`; `AUSENCIA` vira `ausente`; `REVISAO_NECESSARIA`, `CONFLITO` e `NAO_CONFIAVEL` viram `revisao_necessaria` sem expor `candidatas_revisao`. Quando o PostgreSQL ainda não possui as tabelas RF05 ou não há chave de embeddings, delega a `RecuperadorPostgresSilo` (`public.vw_acervo_recuperavel` + conferência `HEAD` de tamanho/SHA-256 no Silo). Em bancos não PostgreSQL retorna `indisponivel`.
 
 O agente pode orientar e consultar. Ele não aprova, publica, altera pedidos, cria usuários ou emite documentos oficiais. Fontes da resposta vêm das ferramentas, nunca de URLs inventadas pelo modelo. Referências desconhecidas são bloqueadas. Sem evidências válidas, ou quando a recuperação exige revisão, a saída é conservadora e encaminha à equipe.
 
@@ -60,19 +62,9 @@ HTML, CSS, JavaScript, logo, campos e opções dos formulários são configuraç
 
 `ClienteStorageLocal` e o provedor OpenAI simulado existem nos testes isolados. A composição padrão da aplicação usa `ClienteSilo` e `RecuperadorPostgresSilo`, sem troca automática para arquivos locais. Sem documentos elegíveis ou com indisponibilidade, a resposta informa falta de evidência.
 
-## Preparação para a entrega do Fabrício
+## Relatórios gerenciais (RF08)
 
-Após os conflitos serem resolvidos e publicados na `dev`:
-
-1. Integrar essa versão preservando a autenticação e os três perfis do portal. Não reaplicar migrations somente pela numeração: a 003 de autenticação e a 003 de RF05 têm identificadores e responsabilidades diferentes.
-2. Implementar um adaptador que satisfaça `RecuperadorDocumental.buscar(pergunta, servico)` e retorne `ConsultaDocumental`. A implementação deve ser segura para uso concorrente, abrir/fechar sua própria sessão quando necessário e não conservar uma `Session` compartilhada entre requisições.
-3. Mapear a consulta textual/vetorial e os estados reais de RF05. Somente evidências autorizadas, vigentes e elegíveis devem resultar em `estado="evidencia"`. Ausência, erro e candidatas pendentes de revisão não viram evidências factuais públicas.
-4. Adaptar IDs, texto, título, citações e URLs para `Evidencia`, respeitando o limite de oito evidências e o limite de conteúdo. Preservar o vínculo ao chunk/trecho original; não criar uma segunda segmentação nem outra implementação de embeddings.
-5. Injetar o adaptador em `criar_app(recuperador_documental=adaptador)` ou na composição de `app.state.recuperador_documental` antes de servir requisições. A fábrica opcional `agente_factory` existe para composição e testes no servidor, não como parâmetro da API pública.
-6. Se o coordenador precisar ser exposto pelo `CoordenadorAgente` do Fabrício, adicionar um adaptador entre o contrato RF11 e `CoordenadorAgno`; não alterar os DTOs da branch dele antecipadamente. Validar o envelope completo, correlação, limites e estados após o merge.
-7. Validar a recuperação vetorial RF05 em ambiente PostgreSQL isolado antes de substituir o adaptador textual atual. A busca textual existente não comprova a integração vetorial.
-
-Relatórios seguem o fluxo existente de cálculo, minuta e revisão. O agente consulta os indicadores, mas ainda não chama a geração de minuta RF08 do Fabrício nem substitui sua implementação; essa integração é uma etapa posterior ao alinhamento dos contratos na dev.
+`POST /api/relatorios` calcula o snapshot operacional no banco (`_calcular_indicadores`), converte-o em `SnapshotIndicadores` (`backend/servicos/relatorios_rf08.py`) e executa `gerar_minuta_gerencial_estruturada` (RF08). Com `OPENAI_API_KEY` configurada e `AGENTE_ATIVO=true`, utiliza `ProvedorOpenAIMinuta` e valida cada indicador referenciado contra o snapshot antes de aceitar a redação; sem chave ou diante de falha/divergência numérica, gera a minuta validada via `ProvedorMinutaDeterministico` e registra a origem, modelo, versão do prompt e sinalização de revisão na auditoria.
 
 ## Validação sem chamadas pagas
 
@@ -80,6 +72,4 @@ Relatórios seguem o fluxo existente de cálculo, minuta e revisão. O agente co
 uv run --locked pytest -q
 ```
 
-`testes/test_agente_agno.py` executa o loop real do Agno com um transporte HTTP OpenAI simulado: solicita uma ferramenta, executa-a e recebe a resposta estruturada. Os testes também cobrem chat via FastAPI, persistência/auditoria, ausência de chave, referências inventadas, candidatas pendentes, permissões dos três perfis e isolamento de conversas/protocolos. Também verificam que catálogo ausente não ativa fichas locais, que alterações no SQL aparecem nas consultas e que SQLite não é usado como substituto da recuperação PostgreSQL/Silo.
-
-Esses testes não comprovam disponibilidade ou qualidade de uma resposta de um modelo real. A chamada real depende da chave configurada. A implementação da recuperação não executa embeddings nem aplica migrations no banco remoto. O diagnóstico das fontes é de leitura; não libera documentos pendentes automaticamente.
+`testes/test_agente_agno.py` e `testes/test_integracao_rf05_rf08_portal.py` cobrem o loop Agno com transporte OpenAI simulado, mapeamento de todos os estados RF05, isolamento por sessão/perfil, geração estruturada de minutas RF08 (sucesso, rejeição de divergência e recorte ausente) e persistência em auditoria sem chamadas pagas.

@@ -41,7 +41,7 @@ def _criar_cliente(tmp_path: Path, *, ativar_demo: bool = True) -> tuple[TestCli
         ADMIN_SENHA="SenhaAdmin123!",
         ATIVAR_CONTAS_DEMO=ativar_demo,
     )
-    cfg_dados = ConfiguracaoDados(DATABASE_URL=f"sqlite:///{db_path}")
+    cfg_dados = ConfiguracaoDados(DATABASE_URL=f"sqlite:///{db_path}", OPENAI_API_KEY=None)
     app = criar_app(engine=engine, storage=storage, config=cfg, config_dados=cfg_dados)
     return TestClient(app), db_path
 

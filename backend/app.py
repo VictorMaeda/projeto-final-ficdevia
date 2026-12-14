@@ -41,6 +41,7 @@ from backend.banco.modelos import (
 )
 from backend.banco.repositorios import RepositorioAuditoria, gerar_protocolo
 from backend.configuracao import Configuracao, carregar_configuracao
+from backend.agente.adaptador_rf05 import AdaptadorRecuperacaoRF05
 from backend.agente.coordenador import AgenteIndisponivel, CoordenadorAgno, VERSAO_PROMPT
 from backend.agente.contratos import ResultadoAgente
 from backend.agente.ferramentas import criar_ferramentas
@@ -72,6 +73,7 @@ from backend.servicos.estados import (
     mudar_estado,
     trigger_historico_ativo,
 )
+from backend.servicos.relatorios_rf08 import gerar_minuta_portal_rf08
 from engenharia_dados.configuracao_dados import ConfiguracaoDados, carregar_configuracao_dados
 from engenharia_dados.extracao.estruturador_solicitacao import ProcessadorSolicitacaoDados
 from engenharia_dados.extracao.validador_entrada import (
@@ -625,6 +627,7 @@ def criar_app(
     config_dados: ConfiguracaoDados | None = None,
     agente_factory=None,
     recuperador_documental=None,
+    provedor_minuta=None,
 ) -> FastAPI:
     cfg = config or carregar_configuracao()
     cfg_dados = config_dados or carregar_configuracao_dados()
@@ -657,10 +660,29 @@ def criar_app(
     app.state.storage = storage_ativo
     app.state.config = cfg
     app.state.config_dados = cfg_dados
-    # O adaptador RF05 poderá ser instalado após a integração da dev, sem importar sua branch aqui.
-    app.state.recuperador_documental = recuperador_documental if recuperador_documental is not None else RecuperadorPostgresSilo(
-        db_engine, storage_ativo, (cfg_dados.bucket_landing, cfg_dados.bucket_bronze, cfg_dados.bucket_silver))
+    if recuperador_documental is not None:
+        app.state.recuperador_documental = recuperador_documental
+    else:
+        chave_openai = (
+            cfg_dados.openai_api_key.get_secret_value()
+            if cfg_dados.openai_api_key is not None
+            else ""
+        )
+        recuperador_textual = RecuperadorPostgresSilo(
+            db_engine,
+            storage_ativo,
+            (cfg_dados.bucket_landing, cfg_dados.bucket_bronze, cfg_dados.bucket_silver),
+        )
+        app.state.recuperador_documental = AdaptadorRecuperacaoRF05(
+            db_engine,
+            modelo_codigo=cfg_dados.openai_embedding_model,
+            dimensoes=cfg_dados.openai_embedding_dimensions,
+            openai_api_key=chave_openai,
+            timeout=cfg.agente_timeout,
+            fallback_textual=recuperador_textual,
+        )
     app.state.agente_factory = agente_factory
+    app.state.provedor_minuta = provedor_minuta
 
     def obter_sessao() -> Iterator[Session]:
         sessao = fabrica_sessao()
@@ -1680,14 +1702,20 @@ def criar_app(
         if p_fim <= p_inicio:
             p_fim = p_inicio + timedelta(days=1)
 
-        taxa = f"{snapshot['completion_rate']}%" if snapshot["completion_rate"] is not None else "sem base de cálculo"
-        minuta = (
-            f"O recorte analisado reúne {snapshot['total']} solicitações únicas, sendo "
-            f"{snapshot['completed']} com resposta disponibilizada (taxa de conclusão: {taxa}).\n\n"
-            f"Situação atual: {snapshot['pending']} aguardando complementação, {snapshot['review']} "
-            f"aguardando revisão e {snapshot['rejected']} em correção/reprovadas.\n\n"
-            f"O tempo médio considera apenas protocolos respondidos ({snapshot['average_hours_count']} na base). "
-            f"A aprovação gerencial deste relatório é independente da aprovação individual das solicitações."
+        chave_openai = (
+            app.state.config_dados.openai_api_key.get_secret_value()
+            if cfg.agente_ativo and app.state.config_dados.openai_api_key is not None
+            else ""
+        )
+        resultado_minuta = gerar_minuta_portal_rf08(
+            snapshot,
+            periodo_inicio=p_inicio,
+            periodo_fim=p_fim,
+            filtros=filtros,
+            modelo=cfg.agente_modelo,
+            openai_api_key=chave_openai,
+            timeout=cfg.agente_timeout,
+            provedor_minuta=app.state.provedor_minuta,
         )
         identificador = f"REL-{datetime.now(TZ).strftime('%Y%m%d')}-{uuid4().hex[:6].upper()}"
         rel = RelatorioGerencial(
@@ -1699,18 +1727,31 @@ def criar_app(
             versao_dados=str(snapshot["data_version"]),
             indicadores=snapshot,
             fontes=[],
-            minuta=minuta,
+            minuta=resultado_minuta.minuta.texto,
+            modelo=resultado_minuta.modelo,
+            versao_prompt=resultado_minuta.versao_prompt,
             criado_por=usuario.id,
         )
         sessao.add(rel)
         sessao.flush()
+        detalhes_auditoria: dict[str, Any] = {
+            "versao": 1,
+            "filtros": filtros,
+            "rf08_origem": resultado_minuta.origem,
+            "revisao_necessaria": resultado_minuta.minuta.revisao_necessaria,
+            "limitacoes": list(resultado_minuta.minuta.limitacoes),
+        }
+        if resultado_minuta.fallback_motivo:
+            detalhes_auditoria["fallback_motivo"] = resultado_minuta.fallback_motivo
         RepositorioAuditoria(sessao).registrar_evento(
             NovoEventoAuditoria(
                 protocolo=f"relatorio:{identificador}",
                 etapa="gerar_relatorio",
                 status=StatusEtapa.CONCLUIDA,
+                modelo=resultado_minuta.modelo,
+                versao_prompt=resultado_minuta.versao_prompt,
                 autor_id=usuario.id,
-                detalhes={"versao": 1, "filtros": filtros},
+                detalhes=detalhes_auditoria,
             )
         )
         return _serializar_relatorio(rel, sessao)

@@ -1,8 +1,4 @@
-"""Fontes do agente: catálogo SQL e trechos elegíveis com original no Silo.
-
-Não carrega arquivos locais nem recria chunks/embeddings. A recuperação textual
-pode ser substituída pelo adaptador RF05 quando a entrega da dev for integrada.
-"""
+"""Fontes do agente: catálogo SQL e recuperação textual PostgreSQL+Silo."""
 
 import re
 import unicodedata
