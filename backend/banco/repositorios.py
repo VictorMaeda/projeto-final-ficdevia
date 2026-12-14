@@ -330,6 +330,7 @@ class RepositorioAuditoria:
 
     def registrar_evento(self, evento: NovoEventoAuditoria) -> EventoAuditoria:
         registro = EventoAuditoria(
+            execucao_id=evento.execucao_id,
             protocolo=evento.protocolo,
             etapa=evento.etapa,
             status=evento.status.value,

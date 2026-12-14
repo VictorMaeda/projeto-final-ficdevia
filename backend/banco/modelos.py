@@ -294,11 +294,38 @@ class HistoricoEstado(Base):
     solicitacao: Mapped[Solicitacao] = relationship(back_populates="historico_estados")
 
 
+class ExecucaoAgente(Base):
+    __tablename__ = "execucoes_agente"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    solicitacao_id: Mapped[int | None] = mapped_column(
+        ForeignKey("solicitacoes.id"), nullable=True, index=True
+    )
+    chave_idempotencia: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    tarefa: Mapped[str] = mapped_column(Text, nullable=False)
+    estado: Mapped[str] = mapped_column(String(40), nullable=False, default="pendente")
+    tentativa: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_tentativas: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    chamadas: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_chamadas: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    limite_segundos: Mapped[int] = mapped_column(Integer, nullable=False, default=120)
+    checkpoint: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    erro: Mapped[str | None] = mapped_column(Text, nullable=True)
+    iniciado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_agora_utc, onupdate=_agora_utc
+    )
+    finalizado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class EventoAuditoria(Base):
     __tablename__ = "auditoria_eventos"
     __table_args__ = (Index("ix_auditoria_protocolo_etapa", "protocolo", "etapa"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    execucao_id: Mapped[int | None] = mapped_column(
+        ForeignKey("execucoes_agente.id"), nullable=True, index=True
+    )
     protocolo: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     etapa: Mapped[str] = mapped_column(String(100), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False)

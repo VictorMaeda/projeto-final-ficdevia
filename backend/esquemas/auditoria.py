@@ -24,4 +24,5 @@ class NovoEventoAuditoria(BaseModel):
     erro: str | None = Field(default=None)
     autor_id: str | None = Field(default=None, max_length=100)
     decisao_humana: str | None = Field(default=None, max_length=50)
+    execucao_id: int | None = Field(default=None)
     detalhes: dict[str, Any] = Field(default_factory=dict)

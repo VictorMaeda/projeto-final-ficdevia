@@ -24,6 +24,15 @@ O timeout vale para cada chamada ao modelo, sem repetição automática. O limit
 
 Sem chave, com o agente desativado ou com falha do provedor, orientações por IA retornam indisponibilidade explícita. O chat não substitui a IA por respostas por palavras-chave. Consultas explícitas de protocolo continuam determinísticas e disponíveis sem IA, com a mesma autorização do portal.
 
+## Quadro PEAS (RF11)
+
+| Dimensão | Especificação |
+|---|---|
+| **Performance** | Respostas fundamentadas em fontes autorizadas e vigentes; zero exposição de decisões não aprovadas ou dados de outros titulares; bloqueio de referências inventadas; encaminhamento humano diante de ausência de evidência ou erro; respeito a limites de ferramentas e timeout com auditoria completa. |
+| **Environment** | Portal SEDUC Atende (serviços SED01–SED10), PostgreSQL (`public`, `catalogo_local`, `acervo_estruturado`, `analytics_gold`), Silo (S3) e usuários autenticados (`cidadao`, `servidor`, `admin`). |
+| **Actuators** | Ferramentas autorizadas somente de consulta (`consultar_servicos`, `consultar_protocolo`, `consultar_indicadores`, `recuperar_documentos`), resposta estruturada com fontes verificáveis, encaminhamento à revisão humana e registro em `public.auditoria_eventos`. |
+| **Sensors** | Mensagens do usuário e histórico recente da sessão autenticada, identidade/perfil da sessão, retornos das consultas SQL/Silo e estados da recuperação documental (`evidencia`, `ausente`, `revisao_necessaria`, `indisponivel`). |
+
 ## Componentes e comportamento
 
 - `backend/agente/coordenador.py`: instancia Agno/OpenAIChat, limita ferramentas e valida a saída.
