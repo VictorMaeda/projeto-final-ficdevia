@@ -25,6 +25,10 @@ class Configuracao(BaseSettings):
     ativar_contas_demo: bool = Field(default=False, alias="ATIVAR_CONTAS_DEMO")
     sessao_horas: int = Field(default=8, ge=1, alias="SESSAO_HORAS")
     cookie_seguro: bool = Field(default=False, alias="COOKIE_SEGURO")
+    agente_ativo: bool = Field(default=True, alias="AGENTE_ATIVO")
+    agente_modelo: str = Field(default="gpt-4o-mini", alias="AGENTE_MODELO")
+    agente_limite_ferramentas: int = Field(default=6, ge=1, le=12, alias="AGENTE_LIMITE_FERRAMENTAS")
+    agente_timeout: float = Field(default=25, ge=1, le=60, alias="AGENTE_TIMEOUT")
 
 
 @lru_cache(maxsize=1)

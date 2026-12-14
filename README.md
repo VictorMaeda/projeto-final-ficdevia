@@ -47,3 +47,11 @@ Em desenvolvimento (`ATIVAR_CONTAS_DEMO=true` no `.env`), o portal disponibiliza
 ```bash
 uv run pytest
 ```
+
+## Agente central com Agno
+
+O chat utiliza Agno com ferramentas de consulta de serviços, protocolos autorizados e indicadores. Configure `OPENAI_API_KEY` no `.env` para ativar as orientações por IA; sem chave, a indisponibilidade é informada explicitamente. Consultas diretas de protocolo continuam disponíveis sem IA. As decisões de atendimento permanecem no fluxo de revisão humana.
+
+O catálogo vem do PostgreSQL. A recuperação documental consulta os trechos existentes por busca textual no SQL e confere a existência, tamanho e hash registrado do original no Silo. Somente documentos elegíveis podem fundamentar respostas; ausência ou falha não ativa fichas locais, JSON de demonstração ou conhecimento próprio como fonte. A busca vetorial RF05/RF11 será integrada após a entrega do Fabrício na `dev`. Consulte [configuração, limites e preparação da integração](docs/agente-agno.md).
+
+Consulte o [diagnóstico e as otimizações de carregamento](docs/desempenho-web.md) para medições, limites e instruções de reinício do servidor.

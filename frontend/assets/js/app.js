@@ -41,11 +41,32 @@ const paths = {
 const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { user: null, services: [], meta: {}, records: [], category: 'Todos', page: 1, files: [], chat: [], chatBusy: false, lastFilters: {}, lastDashboard: null, submission: null, afterLogin: null, authTab: 'login' };
+const state = { user: null, services: [], servicesLoaded: false, meta: {}, records: [], category: 'Todos', page: 1, files: [], chat: [], chatBusy: false, lastFilters: {}, lastDashboard: null, submission: null, afterLogin: null, authTab: 'login' };
 let routeVersion = 0;
 let pollTimer;
 let toastTimer;
 let pageController;
+
+const PAGE_ROLES = {
+  inicio: null, servicos: null, escolas: null, acervo: null,
+  nova: ['cidadao', 'admin'], solicitacoes: ['cidadao', 'servidor', 'admin'],
+  solicitacao: ['cidadao', 'servidor', 'admin'], chat: ['cidadao', 'servidor', 'admin'],
+  revisar: ['servidor', 'admin'], revisoes: ['servidor', 'admin'],
+  dashboard: ['servidor', 'admin'], relatorios: ['servidor', 'admin'],
+  relatorio: ['servidor', 'admin'], usuarios: ['admin'],
+};
+function canAccessPage(page) {
+  return Object.hasOwn(PAGE_ROLES, page) && (PAGE_ROLES[page] === null || PAGE_ROLES[page].includes(state.user?.role));
+}
+function pageFromLink(href) {
+  return typeof href === 'string' && href.startsWith('#/') ? href.slice(2).split(/[/?]/)[0] : null;
+}
+function canFollowLink(href) {
+  if (!href || href === '#') return false;
+  const page = pageFromLink(href);
+  return !page || canAccessPage(page);
+}
+const loginActionLabel = page => ({ nova: 'Entrar para solicitar', chat: 'Entrar para conversar', solicitacoes: 'Entrar para acompanhar' })[page] || 'Entrar para continuar';
 
 const isStaff = () => ['servidor', 'admin'].includes(state.user?.role);
 const isAdmin = () => state.user?.role === 'admin';
@@ -55,16 +76,35 @@ const date = value => value ? new Intl.DateTimeFormat('pt-BR', { day: '2-digit',
 const datetime = value => value ? `${date(value)} às ${new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Cuiaba' }).format(new Date(value))}` : '';
 const number = value => value === null || value === undefined ? '—' : new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(value);
 const option = (value, label = value, selected = '') => `<option value="${e(value)}"${String(value) === String(selected) ? ' selected' : ''}>${e(label)}</option>`;
-const sourceList = sources => sources?.length ? `<div class="source-list">${sources.map(s => s.url ? `<a class="source-item" href="${e(s.url)}" target="_blank" rel="noopener noreferrer">${icon('document', 17)}<span>${e(s.title || s.arquivo || s.id)}<small>${e(s.id || s.origem || 'Fonte')}</small></span></a>` : `<div class="source-item">${icon('document', 17)}<span>${e(s.title || s.arquivo || s.id || s.origem)}<small>${e(s.id || s.origem || 'Fonte')}</small></span></div>`).join('')}</div>` : '';
+const sourceList = sources => sources?.length ? `<div class="source-list">${sources.map(s => canFollowLink(s.url) ? `<a class="source-item" href="${e(s.url)}" target="_blank" rel="noopener noreferrer">${icon('document', 17)}<span>${e(s.title || s.arquivo || s.id)}<small>${e(s.id || s.origem || 'Fonte')}</small></span></a>` : `<div class="source-item">${icon('document', 17)}<span>${e(s.title || s.arquivo || s.id || s.origem)}<small>${e(s.id || s.origem || 'Fonte')}</small></span></div>`).join('')}</div>` : '';
 const colors = ['green', 'blue', 'amber', 'purple'];
 const statusClass = value => ({ respondida: 'success', aprovada: 'success', reprovada: 'red', aguardando_revisao: 'blue', aguardando_complementacao: 'amber', em_correcao: 'red', erro_processamento: 'red', em_processamento: 'purple', aprovado: 'success', reprovado: 'red' })[value] || 'gray';
 const statusLabel = value => state.meta.status?.[value] || ({ aprovado: 'Aprovado', reprovado: 'Reprovado' })[value] || value;
 const badge = value => `<span class="badge badge-${statusClass(value)} badge-dot">${e(statusLabel(value))}</span>`;
 const heading = (title, description, actions = '', eyebrow = '') => `<div class="page-heading"><div>${eyebrow ? `<div class="eyebrow">${e(eyebrow)}</div>` : ''}<h1>${e(title)}</h1><p>${e(description)}</p></div>${actions ? `<div class="heading-actions">${actions}</div>` : ''}</div>`;
-const button = (label, href, symbol = 'plus', cls = '') => `<a class="btn ${cls}" href="${href}">${icon(symbol, 16)}${e(label)}</a>`;
+const button = (label, href, symbol = 'plus', cls = '') => {
+  if (canFollowLink(href)) return `<a class="btn ${cls}" href="${e(href)}">${icon(symbol, 16)}${e(label)}</a>`;
+  if (state.user || !pageFromLink(href)) return '';
+  return `<button type="button" class="btn ${cls}" data-action="login" data-login-target="${e(href)}">${icon(symbol, 16)}${e(loginActionLabel(pageFromLink(href)))}</button>`;
+};
 const empty = (title, description, action = '') => `<div class="empty-state">${icon('folder', 37)}<h3>${e(title)}</h3><p>${e(description)}</p>${action}</div>`;
 const callout = (text, kind = '') => `<div class="callout ${kind}">${icon('info', 18)}<div>${e(text)}</div></div>`;
-const stat = (label, value, caption, symbol, color = '', href = '') => `<${href ? 'a' : 'div'} class="stat-card"${href ? ` href="${e(href)}"` : ''}><div class="stat-top"><span>${e(label)}</span><span class="stat-icon ${color}">${icon(symbol, 18)}</span></div><div class="stat-number">${e(value)}</div><div class="stat-caption">${caption}</div></${href ? 'a' : 'div'}>`;
+const stat = (label, value, caption, symbol, color = '', target = '') => { const href = canFollowLink(target) ? target : ''; return `<${href ? 'a' : 'div'} class="stat-card"${href ? ` href="${e(href)}"` : ''}><div class="stat-top"><span>${e(label)}</span><span class="stat-icon ${color}">${icon(symbol, 18)}</span></div><div class="stat-number">${e(value)}</div><div class="stat-caption">${caption}</div></${href ? 'a' : 'div'}>`; };
+
+// O catálogo vem da API somente quando a tela precisa dele. Uma mesma consulta
+// em andamento atende a navegação concorrente; não há base alternativa local.
+let servicesRequest = null;
+async function ensureServices() {
+  if (state.servicesLoaded) return state.services;
+  if (!servicesRequest) {
+    servicesRequest = api('/servicos').then(result => {
+      state.services = result.items;
+      state.servicesLoaded = true;
+      return result.items;
+    }).finally(() => { servicesRequest = null; });
+  }
+  return servicesRequest;
+}
 
 function devQuickButtons() {
   if (!state.meta.demo_accounts_enabled || !state.meta.demo_accounts?.length) return '';
@@ -83,13 +123,19 @@ function breadcrumbs(current, labels) {
     relatorio: ['relatorios', 'Relatórios'],
   };
   const parent = parents[current];
-  return `<nav class="breadcrumb" aria-label="Caminho da página"><a class="breadcrumb-home" href="#/inicio">${icon('home', 15)}<span>Portal de atendimento</span></a>${parent ? `${icon('chevron', 11)}<a href="#/${parent[0]}">${e(parent[1])}</a>` : ''}${icon('chevron', 11)}<span class="breadcrumb-current" aria-current="page">${e(labels[current] || 'Início')}</span></nav>`;
+  return `<div class="header-navigation"><a class="portal-title" href="#/inicio">${icon('home', 17)}<span>Portal de atendimento</span></a><nav class="breadcrumb" aria-label="Caminho da página">${parent ? `${canAccessPage(parent[0]) ? `<a href="#/${parent[0]}">${e(parent[1])}</a>` : `<span class="breadcrumb-parent" aria-disabled="true">${e(parent[1])}</span>`}${icon('chevron', 11)}` : ''}<span class="breadcrumb-current" aria-current="page" title="${e(labels[current] || 'Início')}">${e(labels[current] || 'Início')}</span></nav></div>`;
 }
 
 function requestNavigation(record = null, reviewing = false) {
-  const link = (label, symbol, href, section = '', active = false) => `<a href="${e(href)}"${section ? ` data-scroll-to="${e(section)}"` : ''}${active ? ' class="current" aria-current="step"' : ''}>${icon(symbol, 15)}${label}</a>`;
-  if (!record) return `<nav class="form-progress" aria-label="Etapas do atendimento">${link('Preencha o pedido', 'checklist', '#request-form', 'request-form', true)}<i aria-hidden="true"></i>${link('Revisão da equipe', 'users', '#/solicitacoes?status=aguardando_revisao')}<i aria-hidden="true"></i>${link('Resposta no portal', 'chat', '#/solicitacoes?status=respondida')}</nav>`;
-  return `<nav class="form-progress" aria-label="Navegar pelo atendimento">${link('Dados do pedido', 'checklist', '#pedido-informacoes', 'pedido-informacoes')}<i aria-hidden="true"></i>${link('Revisão da equipe', 'users', reviewing ? '#pedido-analise' : '#pedido-historico', reviewing ? 'pedido-analise' : 'pedido-historico')}<i aria-hidden="true"></i>${link('Resposta no portal', 'chat', '#pedido-resposta', 'pedido-resposta', Boolean(record.response))}${link('Documentos', 'file', '#pedido-anexos', 'pedido-anexos')}${link('Histórico', 'clock', '#pedido-historico', 'pedido-historico')}</nav>`;
+  const step = (label, symbol, href, section = '', available = true, reason = '', active = false) => {
+    const content = `${icon(symbol, 15)}${label}`;
+    if (!available) return `<span class="progress-step is-unavailable" aria-disabled="true" title="${e(reason)}">${content}<span class="sr-only"> — ${e(reason)}</span></span>`;
+    return `<a class="progress-step${active ? ' current' : ''}" href="${e(href)}"${section ? ` data-scroll-to="${e(section)}"` : ''}${active ? ' aria-current="step"' : ''}>${content}</a>`;
+  };
+  if (!record) return `<nav class="form-progress" aria-label="Etapas do atendimento">${step('Preencha o pedido', 'checklist', '#request-form', 'request-form', true, '', true)}<i aria-hidden="true"></i>${step('Revisão da equipe', 'users', '', '', false, 'Etapa realizada pela equipe após o envio do pedido.')}<i aria-hidden="true"></i>${step('Resposta no portal', 'chat', '', '', false, 'Disponível após a revisão e a publicação da resposta.')}</nav>`;
+  const reviewAvailable = isStaff() && Boolean(record.analysis || record.reviews?.length);
+  const reviewTarget = reviewing ? '#pedido-analise' : `#/revisar/${record.id}`;
+  return `<nav class="form-progress" aria-label="Navegar pelo atendimento">${step('Dados do pedido', 'checklist', '#pedido-informacoes', 'pedido-informacoes')}<i aria-hidden="true"></i>${step('Revisão da equipe', 'users', reviewTarget, reviewing ? 'pedido-analise' : '', reviewAvailable, isStaff() ? 'A análise da equipe ainda não está disponível.' : 'Etapa reservada à equipe da SEDUC.')}<i aria-hidden="true"></i>${step('Resposta no portal', 'chat', '#pedido-resposta', 'pedido-resposta', Boolean(record.response), 'A resposta ainda não foi publicada.', Boolean(record.response))}${step('Documentos', 'file', '#pedido-anexos', 'pedido-anexos', Boolean(record.attachments?.length), 'Nenhum documento enviado neste atendimento.')}${step('Histórico', 'clock', '#pedido-historico', 'pedido-historico', Boolean(record.history?.length), 'O histórico ainda não possui registros.')}</nav>`;
 }
 
 function saveRequestDraft() {
@@ -123,11 +169,14 @@ function toast(message, error = false) {
 
 function shell() {
   const current = (location.hash.split('?')[0].split('/')[1] || 'inicio');
-  const nav = (id, label, symbol) => `<a class="nav-item ${current === id || (id === 'solicitacoes' && current === 'solicitacao') || (id === 'revisoes' && current === 'revisar') || (id === 'relatorios' && current === 'relatorio') ? 'active' : ''}" href="#/${id}" ${current === id ? 'aria-current="page"' : ''}>${icon(symbol, 18)}<span>${label}</span></a>`;
+  const nav = (id, label, symbol) => {
+    if (!canAccessPage(id)) return state.user ? '' : `<button type="button" class="nav-item" data-action="login" data-login-target="#/${e(id)}">${icon(symbol, 18)}<span>${id === 'chat' ? 'Entrar no assistente' : 'Entrar para continuar'}</span></button>`;
+    return `<a class="nav-item ${current === id || (id === 'solicitacoes' && current === 'solicitacao') || (id === 'revisoes' && current === 'revisar') || (id === 'relatorios' && current === 'relatorio') ? 'active' : ''}" href="#/${id}" ${current === id ? 'aria-current="page"' : ''}>${icon(symbol, 18)}<span>${label}</span></a>`;
+  };
   const staff = isStaff();
-  $('#sidebar').innerHTML = `<a class="brand" href="#/inicio"><span class="brand-icon">${icon('book', 25)}</span><span><span class="brand-name">SEDUC<span style="font-weight:400"> atende</span></span><span class="brand-subtitle">Atendimento educacional</span></span></a>
-    <div class="nav-section-label">${staff ? 'ÁREA DE TRABALHO' : 'SEU ATENDIMENTO'}</div>
-    <nav>
+  $('#sidebar').innerHTML = `<a class="brand brand-logo-link" href="#/inicio" aria-label="Portal de atendimento — página inicial"><span class="brand-logo-frame"><img class="brand-logo" src="/assets/images/logo_seduc.png" width="533" height="144" alt="SEDUC — Secretaria de Estado de Educação do Governo de Mato Grosso"></span></a>
+    <div class="sidebar-navigation"><div class="nav-section-label">${staff ? 'ÁREA DE TRABALHO' : 'SEU ATENDIMENTO'}</div>
+    <nav aria-label="Atendimento">
       ${nav('inicio', 'Visão geral', 'grid')}
       ${state.user ? nav('solicitacoes', staff ? 'Solicitações' : 'Minhas solicitações', 'folder') : ''}
       ${staff ? nav('revisoes', 'Fila de revisão', 'checklist') : ''}
@@ -137,55 +186,82 @@ function shell() {
       ${nav('chat', 'Assistente virtual', 'chat')}
     </nav>
     <div class="nav-section-label">INFORMAÇÕES ÚTEIS</div>
-    <nav>${nav('escolas', 'Encontre uma escola', 'pin')}${nav('acervo', 'Documentos e fontes', 'book')}</nav>
-    <div class="sidebar-bottom"><div class="sidebar-help">${icon('help', 22)}<h3>Precisa de uma orientação?</h3><p>Conte com o assistente para encontrar o próximo passo.</p><a href="#/chat">Conversar com o assistente</a></div></div>`;
+    <nav aria-label="Informações úteis">${nav('escolas', 'Encontre uma escola', 'pin')}${nav('acervo', 'Documentos e fontes', 'book')}</nav></div>
+    <div class="sidebar-bottom"><div class="sidebar-help">${icon('help', 20)}${canAccessPage('chat') ? '<a href="#/chat">Precisa de orientação?</a>' : '<button type="button" class="sidebar-help-action" data-action="login" data-login-target="#/chat">Entrar para conversar</button>'}</div></div>`;
   const labels = { inicio: 'Visão geral', servicos: 'Serviços', solicitacoes: 'Solicitações', solicitacao: 'Detalhes do pedido', nova: 'Nova solicitação', revisar: 'Revisão individual', revisoes: 'Fila de revisão', chat: 'Assistente virtual', dashboard: 'Indicadores', relatorios: 'Relatórios', relatorio: 'Revisão gerencial', usuarios: 'Usuários', escolas: 'Escolas', acervo: 'Documentos e fontes' };
-  $('#topbar').innerHTML = `<button class="icon-button menu-toggle" data-action="menu" aria-label="Abrir navegação">${icon('menu')}</button>${breadcrumbs(current, labels)}<div class="top-actions">${state.user ? `<button class="icon-button notification-button" data-action="notifications" aria-label="Consultar atualizações">${icon('bell', 18)}</button><span class="header-divider"></span><button class="user-button" data-action="profile" aria-label="Gerenciar perfil de ${e(state.user.name)}"><span class="avatar">${e(state.user.initials)}</span><span class="user-info"><span class="user-name">${e(state.user.name)}</span><span class="user-role">${e(state.user.label)}</span></span>${icon('down', 14)}</button>` : `<button class="btn btn-secondary btn-sm" data-action="login">${icon('user', 15)}Entrar</button>`}</div>`;
+  $('#topbar').innerHTML = `<button class="icon-button menu-toggle" data-action="menu" aria-label="Abrir navegação" aria-controls="sidebar" aria-expanded="false">${icon('menu')}</button>${breadcrumbs(current, labels)}<div class="top-actions">${state.user ? `<button class="icon-button notification-button" data-action="notifications" aria-label="Consultar atualizações">${icon('bell', 18)}</button><span class="header-divider"></span><button class="user-button" data-action="profile" aria-label="Gerenciar perfil de ${e(state.user.name)}"><span class="avatar">${e(state.user.initials)}</span><span class="user-info"><span class="user-name">${e(state.user.name)}</span><span class="user-role">${e(state.user.label)}</span></span>${icon('down', 14)}</button>` : `<button class="btn btn-secondary btn-sm" data-action="login">${icon('user', 15)}Entrar</button>`}</div>`;
   closeMenu();
 }
 
-function closeMenu() { $('#sidebar').classList.remove('open'); $('#mobile-backdrop').classList.remove('open'); }
+function setMenu(open) {
+  const mobile = matchMedia('(max-width:760px)').matches;
+  const sidebar = $('#sidebar');
+  sidebar.classList.toggle('open', mobile && open);
+  $('#mobile-backdrop').classList.toggle('open', mobile && open);
+  sidebar.inert = mobile && !open;
+  if (mobile && !open) sidebar.setAttribute('aria-hidden', 'true'); else sidebar.removeAttribute('aria-hidden');
+  const toggle = $('[data-action="menu"]');
+  toggle?.setAttribute('aria-expanded', String(mobile && open));
+  toggle?.setAttribute('aria-label', mobile && open ? 'Fechar navegação' : 'Abrir navegação');
+}
+function closeMenu() {
+  const restoreFocus = $('#sidebar').contains(document.activeElement) && matchMedia('(max-width:760px)').matches;
+  setMenu(false);
+  if (restoreFocus) $('[data-action="menu"]')?.focus();
+}
 
 function openLogin(tab = 'login') {
   state.authTab = tab;
   const dialog = $('#login-dialog');
   const isRegister = tab === 'register';
   const devBlock = state.meta.demo_accounts_enabled && state.meta.demo_accounts?.length
-    ? `<div class="login-divider">acesso rápido (desenvolvimento)</div><div class="login-personas">${state.meta.demo_accounts.map(acc => {
+    ? `<div class="auth-demo"><div class="login-divider">Contas de demonstração</div><div class="login-personas auth-personas">${state.meta.demo_accounts.map(acc => {
         const meta = { cidadao: ['Cidadão', 'user'], servidor: ['Servidor', 'checklist'], admin: ['Admin', 'shield'] }[acc.role] || [acc.role, 'user'];
-        return `<button type="button" class="persona-btn" data-demo="${e(acc.id)}">${icon(meta[1], 21)}${e(meta[0])}</button>`;
-      }).join('')}</div>`
+        return `<button type="button" class="persona-btn" data-demo="${e(acc.id)}">${icon(meta[1], 17)}<span>${e(meta[0])}</span></button>`;
+      }).join('')}</div></div>`
     : '';
-  dialog.innerHTML = `<div class="dialog-top"><div class="dialog-logo"><span class="brand-icon">${icon('book', 21)}</span>SEDUC atende</div><button class="icon-button" data-action="close-login" aria-label="Fechar">${icon('close', 17)}</button></div>
-    <div class="tabs" style="margin-bottom:16px">
-      <button type="button" class="tab ${!isRegister ? 'active' : ''}" data-auth-tab="login">Entrar</button>
-      <button type="button" class="tab ${isRegister ? 'active' : ''}" data-auth-tab="register">Criar conta</button>
+  dialog.dataset.mode = isRegister ? 'register' : 'login';
+  dialog.innerHTML = `
+    <button type="button" class="icon-button auth-close" data-action="close-login" aria-label="Fechar">${icon('close', 18)}</button>
+    <div class="auth-brand">
+      <a class="auth-logo-link" href="#/inicio" data-action="close-login" aria-label="SEDUC — página inicial"><span class="brand-logo-frame"><img class="brand-logo" src="/assets/images/logo_seduc.png" width="533" height="144" alt="SEDUC — Governo de Mato Grosso"></span></a>
+      <div class="auth-brand-copy"><p class="auth-brand-title">Portal de atendimento</p><p class="auth-brand-description">Serviços educacionais e acompanhamento dos seus pedidos em um só lugar.</p></div>
+      <p class="auth-brand-footer">Secretaria de Estado de Educação<br>Governo de Mato Grosso</p>
     </div>
-    ${isRegister ? `
-      <h2 id="login-title">Criar conta de cidadão</h2>
-      <p>Cadastre-se para abrir solicitações, anexar documentos e acompanhar respostas.</p>
-      <form id="register-form">
-        <div class="field"><label for="reg-name">Nome completo</label><input id="reg-name" name="name" required minlength="2" maxlength="200"></div>
-        <div class="field"><label for="reg-email">E-mail</label><input id="reg-email" name="email" type="email" required autocomplete="email"></div>
-        <div class="field"><label for="reg-phone">Telefone <span class="optional">opcional</span></label><input id="reg-phone" name="phone" type="tel" maxlength="30"></div>
-        <div class="field"><label for="reg-password">Senha (mín. 8 caracteres)</label><input id="reg-password" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
-        <div class="field"><label for="reg-confirm">Confirmar senha</label><input id="reg-confirm" name="confirm" type="password" required minlength="8" autocomplete="new-password"></div>
-        <div class="form-error" id="register-error" role="alert"></div>
-        <button class="btn btn-wide" type="submit">Criar conta</button>
-      </form>
-    ` : `
-      <h2 id="login-title">Acesse sua conta</h2>
-      <p>Entre com seu e-mail e senha para acompanhar seus atendimentos.</p>
-      <form id="login-form">
-        <div class="field"><label for="login-email">E-mail</label><input id="login-email" name="email" type="email" required autocomplete="username"></div>
-        <div class="field"><label for="login-password">Senha</label><input id="login-password" name="password" type="password" required autocomplete="current-password"></div>
-        <div class="form-error" id="login-error" role="alert"></div>
-        <button class="btn btn-wide" type="submit">Entrar no portal</button>
-      </form>
-      ${devBlock}
-    `}
-    ${state.user ? `<button class="btn btn-ghost btn-wide" data-action="logout" style="margin-top:12px">${icon('logout', 16)}Sair da conta atual</button>` : ''}`;
+    <div class="auth-content">
+      <div class="auth-tabs" role="group" aria-label="Acesso ao portal">
+        <button type="button" class="auth-tab" data-auth-tab="login" aria-pressed="${!isRegister}">Entrar</button>
+        <button type="button" class="auth-tab" data-auth-tab="register" aria-pressed="${isRegister}">Criar conta</button>
+      </div>
+      <div class="auth-heading"><h2 id="login-title">${isRegister ? 'Criar conta de cidadão' : 'Acesse sua conta'}</h2><p id="login-description">${isRegister ? 'Cadastre-se para solicitar serviços e acompanhar seus atendimentos.' : 'Entre com seu e-mail e senha para acessar seus atendimentos.'}</p></div>
+      ${isRegister ? `
+        <form id="register-form" class="auth-form">
+          <div class="auth-fields">
+            <div class="field auth-field-wide"><label for="reg-name">Nome completo</label><input id="reg-name" name="name" required minlength="2" maxlength="200" autocomplete="name"></div>
+            <div class="field"><label for="reg-email">E-mail</label><input id="reg-email" name="email" type="email" required autocomplete="email"></div>
+            <div class="field"><label for="reg-phone">Telefone <span class="optional">(opcional)</span></label><input id="reg-phone" name="phone" type="tel" maxlength="30" autocomplete="tel"></div>
+            <div class="field"><label for="reg-password">Senha <span class="optional">(mín. 8)</span></label><input id="reg-password" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
+            <div class="field"><label for="reg-confirm">Confirmar senha</label><input id="reg-confirm" name="confirm" type="password" required minlength="8" autocomplete="new-password"></div>
+          </div>
+          <div class="form-error" id="register-error" role="alert"></div>
+          <button class="btn btn-wide" type="submit">Criar conta</button>
+        </form>
+      ` : `
+        <form id="login-form" class="auth-form">
+          <div class="auth-fields auth-login-fields">
+            <div class="field"><label for="login-email">E-mail</label><input id="login-email" name="email" type="email" required autocomplete="username"></div>
+            <div class="field"><label for="login-password">Senha</label><input id="login-password" name="password" type="password" required autocomplete="current-password"></div>
+          </div>
+          <div class="form-error" id="login-error" role="alert"></div>
+          <button class="btn btn-wide" type="submit">Entrar no portal</button>
+        </form>
+        ${devBlock}
+      `}
+      ${state.user ? `<button type="button" class="btn btn-ghost btn-wide auth-logout" data-action="logout">${icon('logout', 16)}Sair da conta atual</button>` : ''}
+    </div>`;
   if (!dialog.open) dialog.showModal();
+  $(isRegister ? '#reg-name' : '#login-email').focus({ preventScroll: true });
+  dialog.scrollTop = 0;
 }
 
 async function login(email, password) {
@@ -223,20 +299,32 @@ function hero() {
 }
 
 function serviceCard(s, index = 0) {
-  return `<a class="service-card" href="${s.id === 'SED07' ? '#/escolas' : `#/nova?servico=${s.id}`}"><span class="service-icon ${colors[index % 4] === 'green' ? '' : colors[index % 4]}">${icon(s.icon, 23)}</span><span class="card-code">${e(s.id)}</span><h3>${e(s.title)}</h3><p>${e(s.description)}</p><span class="service-link">${s.id === 'SED07' ? 'Buscar escolas' : 'Iniciar atendimento'}</span></a>`;
+  const href = s.id === 'SED07' ? '#/escolas' : `#/nova?servico=${s.id}`;
+  const accessible = canFollowLink(href);
+  const action = s.id === 'SED07' ? 'Buscar escolas' : 'Iniciar atendimento';
+  const tail = accessible
+    ? `<span class="service-link">${action}</span>`
+    : !state.user
+      ? `<button type="button" class="service-link service-start" data-action="login" data-login-target="${e(href)}">Entrar para solicitar</button>`
+      : '<span class="service-link service-unavailable">Solicitações abertas pelo cidadão.</span>';
+  return `<${accessible ? 'a' : 'article'} class="service-card"${accessible ? ` href="${e(href)}"` : ''}><span class="service-icon ${colors[index % 4] === 'green' ? '' : colors[index % 4]}">${icon(s.icon, 23)}</span><span class="card-code">${e(s.id)}</span><h3>${e(s.title)}</h3><p>${e(s.description)}</p>${tail}</${accessible ? 'a' : 'article'}>`;
 }
 
 async function home(token) {
   if (isStaff()) return dashboard(token);
-  let records = [];
-  if (state.user) records = (await api('/solicitacoes', { signal: pageController.signal })).items;
+  const [result] = await Promise.all([
+    state.user ? api('/solicitacoes?resumo=true', { signal: pageController.signal }) : Promise.resolve({ items: [] }),
+    ensureServices(),
+  ]);
+  const records = result.items;
   if (token !== routeVersion) return;
   state.records = records;
   const first = state.user?.name.split(' ')[0];
+  const featured = state.services.slice(0, 4);
   const devStrip = !state.user && state.meta.demo_accounts_enabled
     ? `<div class="demo-strip"><div><h3>Acesso rápido de desenvolvimento</h3><p>Entre com uma conta de exemplo ou crie um novo cadastro.</p></div>${devQuickButtons()}</div>`
     : '';
-  $('#main').innerHTML = heading(first ? `Olá, ${first}!` : 'Atendimento Educacional SEDUC-MT', 'Acompanhe solicitações, envie documentos e consulte orientações oficiais.') + hero() + (state.user && records.length ? `<div class="stat-grid">${stat('Meus atendimentos', records.length, 'Pedidos registrados no portal', 'folder', '', '#/solicitacoes')}${stat('Em acompanhamento', records.filter(r => r.status !== 'respondida').length, 'Etapas em andamento', 'clock', 'blue', '#/solicitacoes?status=em_acompanhamento')}${stat('Aguardando informações', records.filter(r => r.status === 'aguardando_complementacao').length, 'Pendências abertas', 'info', 'amber', '#/solicitacoes?status=aguardando_complementacao')}${stat('Respostas disponíveis', records.filter(r => r.status === 'respondida').length, '<span>Revisadas pela equipe</span>', 'check', 'purple', '#/solicitacoes?status=respondida')}</div>` : devStrip) + `<div class="section-head"><div><h2>Serviços mais procurados</h2><p>Escolha o atendimento desejado.</p></div><a href="#/servicos">Ver todos os serviços</a></div><div class="service-grid">${['SED01', 'SED02', 'SED04', 'SED06'].map((id, i) => serviceCard(service(id), i)).join('')}</div><div class="section-head"><div><h2>${state.user ? 'Suas solicitações recentes' : 'Como funciona o atendimento'}</h2><p>${state.user ? 'Acompanhe o andamento e as respostas da equipe.' : 'Fluxo estruturado com protocolo e revisão humana.'}</p></div>${state.user && records.length ? '<a href="#/solicitacoes">Ver solicitações</a>' : ''}</div><div class="two-columns"><section class="panel">${records.length ? requestTable(records.slice(0, 4), false) : `<div class="panel-body"><h3>Do primeiro contato à resposta</h3><ul class="checklist"><li>${icon('check', 17)}Escolha o serviço, preencha os dados e anexe documentos.</li><li>${icon('check', 17)}Acompanhe seu protocolo e envie complementações quando necessário.</li><li>${icon('check', 17)}Consulte a resposta final após revisão humana.</li></ul>${button('Consultar serviços', '#/servicos', 'book', 'btn-secondary')}</div>`}</section><aside class="support-card"><div class="support-illustration">${icon('chat', 33)}<span class="support-pill">Orientação inicial</span></div><h3>Tire dúvidas com o assistente</h3><p>Consulte orientações sobre os serviços e a situação dos seus protocolos.</p>${button('Conversar com o assistente', '#/chat', 'chat', 'btn-secondary btn-wide')}</aside></div>`;
+  $('#main').innerHTML = heading(first ? `Olá, ${first}!` : 'Atendimento Educacional SEDUC-MT', 'Acompanhe solicitações, envie documentos e consulte orientações oficiais.') + hero() + (state.user && records.length ? `<div class="stat-grid">${stat('Meus atendimentos', records.length, 'Pedidos registrados no portal', 'folder', '', '#/solicitacoes')}${stat('Em acompanhamento', records.filter(r => r.status !== 'respondida').length, 'Etapas em andamento', 'clock', 'blue', '#/solicitacoes?status=em_acompanhamento')}${stat('Aguardando informações', records.filter(r => r.status === 'aguardando_complementacao').length, 'Pendências abertas', 'info', 'amber', '#/solicitacoes?status=aguardando_complementacao')}${stat('Respostas disponíveis', records.filter(r => r.status === 'respondida').length, '<span>Revisadas pela equipe</span>', 'check', 'purple', '#/solicitacoes?status=respondida')}</div>` : devStrip) + `<div class="section-head"><div><h2>Serviços mais procurados</h2><p>Escolha o atendimento desejado.</p></div><a href="#/servicos">Ver todos os serviços</a></div><div class="service-grid">${featured.length ? featured.map(serviceCard).join('') : empty('Catálogo indisponível', 'Nenhum serviço disponível na base neste momento. Tente novamente mais tarde.')}</div><div class="section-head"><div><h2>${state.user ? 'Suas solicitações recentes' : 'Como funciona o atendimento'}</h2><p>${state.user ? 'Acompanhe o andamento e as respostas da equipe.' : 'Fluxo estruturado com protocolo e revisão humana.'}</p></div>${state.user && records.length ? '<a href="#/solicitacoes">Ver solicitações</a>' : ''}</div><div class="two-columns"><section class="panel">${records.length ? requestTable(records.slice(0, 4), false) : `<div class="panel-body"><h3>Do primeiro contato à resposta</h3><ul class="checklist"><li>${icon('check', 17)}Escolha o serviço, preencha os dados e anexe documentos.</li><li>${icon('check', 17)}Acompanhe seu protocolo e envie complementações quando necessário.</li><li>${icon('check', 17)}Consulte a resposta final após revisão humana.</li></ul>${button('Consultar serviços', '#/servicos', 'book', 'btn-secondary')}</div>`}</section><aside class="support-card"><div class="support-illustration">${icon('chat', 33)}<span class="support-pill">Orientação inicial</span></div><h3>Tire dúvidas com o assistente</h3><p>Consulte orientações sobre os serviços e a situação dos seus protocolos.</p>${button('Conversar com o assistente', '#/chat', 'chat', 'btn-secondary btn-wide')}</aside></div>`;
 }
 
 function requestTable(records, review = false) {
@@ -244,19 +332,21 @@ function requestTable(records, review = false) {
   return `<div class="table-wrap"><table><thead><tr><th>PROTOCOLO / SERVIÇO</th><th>${review ? 'SOLICITANTE' : 'DATA DO PEDIDO'}</th><th>SITUAÇÃO</th><th><span class="sr-only">Ações</span></th></tr></thead><tbody>${records.map(r => `<tr><td><a class="protocol" href="#/${review ? 'revisar' : 'solicitacao'}/${e(r.id)}">${e(r.protocol)}</a><span class="table-subtext">${e(service(r.service_id)?.title || r.service_id)}</span></td><td>${review ? e(r.requester_name) : e(date(r.created_at))}${review ? `<span class="table-subtext">${e(date(r.created_at))}</span>` : ''}</td><td>${badge(r.status)}</td><td><a class="table-action" href="#/${review ? 'revisar' : 'solicitacao'}/${e(r.id)}" aria-label="Abrir ${e(r.protocol)}">${icon('eye', 16)}</a></td></tr>`).join('')}</tbody></table></div>`;
 }
 
-function catalogue() {
-  $('#main').innerHTML = heading('Serviços disponíveis', 'Selecione um serviço para conferir orientações e abrir atendimento.', '<span class="badge badge-green">10 SERVIÇOS</span>', 'SERVIÇOS EDUCACIONAIS') + `<div class="filterbar"><div class="field search-field"><label for="service-search">Buscar serviço</label><div class="search-inline">${icon('search', 17)}<input id="service-search" type="search" placeholder="Matrícula, histórico, EJA…"></div></div></div><div class="tabs" role="group" aria-label="Categorias de serviços">${['Todos', 'Matrículas', 'Documentos', 'Orientações'].map(c => `<button class="tab ${c === state.category ? 'active' : ''}" data-category="${e(c)}" aria-pressed="${c === state.category}">${e(c)}</button>`).join('')}</div><div id="catalogue-results" class="service-grid catalog-grid"></div>`;
+async function catalogue(token) {
+  await ensureServices();
+  if (token !== routeVersion) return;
+  $('#main').innerHTML = heading('Serviços disponíveis', 'Selecione um serviço para conferir orientações e abrir atendimento.', `<span class="badge badge-green">${state.services.length} SERVIÇOS</span>`, 'SERVIÇOS EDUCACIONAIS') + `<div class="filterbar"><div class="field search-field"><label for="service-search">Buscar serviço</label><div class="search-inline">${icon('search', 17)}<input id="service-search" type="search" placeholder="Matrícula, histórico, EJA…"></div></div></div><div class="tabs" role="group" aria-label="Categorias de serviços">${['Todos', 'Matrículas', 'Documentos', 'Orientações'].map(c => `<button class="tab ${c === state.category ? 'active' : ''}" data-category="${e(c)}" aria-pressed="${c === state.category}">${e(c)}</button>`).join('')}</div><div id="catalogue-results" class="service-grid catalog-grid"></div>`;
   filterCatalogue();
 }
 function filterCatalogue() {
   const search = $('#service-search')?.value.toLocaleLowerCase('pt-BR') || '';
   const items = state.services.filter(s => (state.category === 'Todos' || s.group === state.category) && `${s.title} ${s.description}`.toLocaleLowerCase('pt-BR').includes(search));
-  $('#catalogue-results').innerHTML = items.length ? items.map(serviceCard).join('') : empty('Nenhum serviço encontrado', 'Experimente outra palavra ou categoria.');
+  $('#catalogue-results').innerHTML = items.length ? items.map(serviceCard).join('') : empty(state.services.length ? 'Nenhum serviço encontrado' : 'Catálogo indisponível', state.services.length ? 'Experimente outra palavra ou categoria.' : 'Nenhum serviço disponível na base neste momento. Tente novamente mais tarde.');
 }
 
 async function listRequests(token, review = false, query = new URLSearchParams()) {
   if (!requireRole(review ? ['servidor', 'admin'] : ['cidadao', 'servidor', 'admin'])) return;
-  const result = await api(review ? '/revisoes' : '/solicitacoes', { signal: pageController.signal });
+  const [result] = await Promise.all([api(review ? '/revisoes?resumo=true' : '/solicitacoes?resumo=true', { signal: pageController.signal }), ensureServices()]);
   if (token !== routeVersion) return;
   state.records = result.items; state.page = 1;
   const canCreate = isCitizen() || isAdmin();
@@ -333,11 +423,17 @@ function applyRequestExample(id) {
   toast('Exemplo preenchido.');
 }
 
-function newRequest(query) {
+async function newRequest(query, token) {
   if (!requireRole(['cidadao', 'admin'])) return;
+  await ensureServices();
+  if (token !== routeVersion) return;
   const draft = state.requestDraft?.owner === state.user.id ? state.requestDraft : null;
   state.files = []; state.submission = null;
-  const selected = service(query.get('servico')) || service(draft?.values.service_id) || service('SED01');
+  const selected = service(query.get('servico')) || service(draft?.values.service_id) || state.services[0];
+  if (!selected) {
+    $('#main').innerHTML = heading('Nova solicitação', 'Consulte os serviços disponíveis para iniciar um atendimento.') + `<div class="panel">${empty('Catálogo indisponível', 'Nenhum serviço disponível na base neste momento. Tente novamente mais tarde.', button('Consultar serviços', '#/servicos', 'book', 'btn-secondary'))}</div>`;
+    return;
+  }
   const maxMb = state.meta.upload?.max_file_mb || 50;
   $('#main').innerHTML = heading('Nova solicitação', 'Preencha as informações e anexe os documentos necessários.', button('Minhas solicitações', '#/solicitacoes', 'folder', 'btn-secondary'), 'NOVA SOLICITAÇÃO') + `${requestNavigation()}<div class="two-columns"><form class="panel" id="request-form" novalidate>${requestExamplePicker()}<div class="form-section"><div class="form-section-title"><span class="step-number">1</span><h2>Sobre o atendimento</h2></div><div class="form-grid"><div class="field"><label for="service-select">Serviço</label><select id="service-select" name="service_id">${state.services.map(s => option(s.id, s.title, selected.id)).join('')}</select></div><div class="field"><label for="request-purpose">Finalidade</label><select name="purpose" id="request-purpose">${['Orientação', 'Registro de pedido', 'Conferência de documentos'].map(v => option(v)).join('')}</select></div></div><div id="service-note"></div></div><div class="form-section"><div class="form-section-title"><span class="step-number">2</span><h2>Quem será atendido?</h2></div><div class="form-grid"><div class="field"><label for="requester-name">Solicitante</label><input id="requester-name" value="${e(state.user.name)}" readonly></div><div class="field"><label for="beneficiary">Para quem é o pedido?</label><select id="beneficiary" name="beneficiary">${option('self', 'Para mim')}${option('other', 'Para outro estudante')}</select></div></div><div class="form-grid hidden" id="student-fields"><div class="field"><label for="student-name">Nome do estudante</label><input id="student-name" name="student" maxlength="150"><span class="field-error" data-error="student"></span></div><div class="field"><label for="relationship">Vínculo com o estudante</label><select id="relationship" name="relationship">${option('', 'Selecione')}${['Mãe / pai', 'Responsável legal', 'Representante', 'Outro'].map(v => option(v)).join('')}</select><span class="field-error" data-error="relationship"></span></div></div></div><div class="form-section"><div class="form-section-title"><span class="step-number">3</span><h2>Informações do serviço</h2></div><div class="form-grid" id="dynamic-fields"></div><div class="field"><label for="request-description">Descrição da solicitação</label><textarea id="request-description" name="description" maxlength="5000" required placeholder="Descreva sua solicitação."></textarea><span class="field-error" data-error="description"></span></div></div><div class="form-section"><div class="form-section-title"><span class="step-number">4</span><h2>Documentos e anexos</h2></div><label class="dropzone" id="dropzone" for="request-files">${icon('upload', 29)}<p><strong>Escolha os arquivos</strong> ou arraste para esta área</p><small>PDF, DOCX, JSON, XLSX, CSV, texto ou áudio · Até ${maxMb} MB por arquivo</small><input id="request-files" type="file" multiple accept="${(state.meta.upload?.extensions || []).join(',')}"></label><ul class="file-list" id="selected-files"></ul><div class="form-error" id="request-error" role="alert"></div></div><div class="form-actions"><p>${icon('shield', 13)}Protocolo acompanhado pela equipe.</p><div class="button-row">${button('Cancelar', '#/solicitacoes', 'close', 'btn-secondary')}<button type="submit" class="btn" id="submit-request">${icon('plus', 16)}Enviar solicitação</button></div></div></form><aside class="aside-stack sticky-aside" id="service-aside"></aside></div>`;
   updateService(selected.id);
@@ -363,7 +459,7 @@ function updateService(id) {
   $('#dynamic-fields').innerHTML = selected.fields.map(renderField).join('');
   $('#service-note').innerHTML = callout(selected.note);
   const refs = selected.sources?.length ? `<section class="panel"><div class="panel-body"><h3>Referências do serviço</h3>${sourceList(selected.sources)}</div></section>` : '';
-  $('#service-aside').innerHTML = `<section class="panel"><div class="panel-body"><span class="service-icon">${icon(selected.icon, 25)}</span><h3>${e(selected.title)}</h3><p class="text-sm muted">${e(selected.description)}</p><ul class="checklist">${(selected.documents.length ? selected.documents : ['Nenhum anexo obrigatório.']).map(d => `<li>${icon('check', 15)}<span>${e(d)}</span></li>`).join('')}</ul></div></section>${refs}`;
+  $('#service-aside').innerHTML = `<section class="panel"><div class="panel-body"><span class="service-icon">${icon(selected.icon, 25)}</span><h3>${e(selected.title)}</h3><p class="text-sm muted">${e(selected.description)}</p><ul class="checklist">${(selected.documents.length ? selected.documents : ['Confirme os documentos necessários com a equipe ou nas fontes cadastradas.']).map(d => `<li>${icon('check', 15)}<span>${e(d)}</span></li>`).join('')}</ul></div></section>${refs}`;
 }
 
 function addFiles(files) {
@@ -443,11 +539,11 @@ async function submitRequest(form) {
 
 async function detail(id, token, reviewing = false) {
   if (!requireRole(reviewing ? ['servidor', 'admin'] : ['cidadao', 'servidor', 'admin'])) return;
-  const record = await api(`/solicitacoes/${encodeURIComponent(id)}`, { signal: pageController.signal });
+  const [record] = await Promise.all([api(`/solicitacoes/${encodeURIComponent(id)}`, { signal: pageController.signal }), ensureServices()]);
   if (token !== routeVersion) return;
   state.current = record; state.files = [];
   const selected = service(record.service_id);
-  const canReview = reviewing && record.status === 'aguardando_revisao';
+  const canReview = reviewing && record.status === 'aguardando_revisao' && Boolean(record.analysis);
   const canComplement = !reviewing && (isCitizen() || isAdmin()) && ['aguardando_complementacao', 'erro_processamento', 'recebida'].includes(record.status);
   const fields = Object.entries(record.fields || {}).filter(([, value]) => value);
   const pending = record.pending?.length ? callout(record.pending.join(' · '), 'warning') : '';
@@ -488,7 +584,7 @@ function charts(data) {
 
 async function dashboard(token, filters = state.lastFilters) {
   if (!requireRole(['servidor', 'admin'])) return;
-  const data = await api(`/indicadores?${new URLSearchParams(filters)}`, { signal: pageController.signal });
+  const [data] = await Promise.all([api(`/indicadores?${new URLSearchParams(filters)}`, { signal: pageController.signal }), ensureServices()]);
   if (token !== routeVersion) return;
   state.lastFilters = data.filters; state.lastDashboard = data;
   $('#main').innerHTML = heading('Painel de indicadores', 'Métricas operacionais consolidadas a partir do banco de dados.', `<button class="btn btn-secondary" data-action="export-dashboard">${icon('download', 16)}Exportar CSV</button><button class="btn" data-action="generate-report">${icon('document', 16)}Gerar relatório</button>`, 'INDICADORES') + dashboardFilters(data.filters) + `<div class="stat-grid">${stat('Solicitações recebidas', data.total, 'Protocolos únicos no recorte', 'folder', '', '#/solicitacoes')}${stat('Atendimentos concluídos', `${number(data.completion_rate)}${data.completion_rate == null ? '' : '%'}`, `${data.completed} respostas disponibilizadas`, 'check', 'blue', '#/solicitacoes?status=respondida')}${stat('Tempo médio de resposta', data.average_hours == null ? '—' : number(data.average_hours) + ' h', `${data.average_hours_count} pedidos respondidos na base`, 'clock', 'amber', '#/solicitacoes?status=respondida')}${stat('Satisfação do cidadão', data.satisfaction == null ? '—' : number(data.satisfaction) + ' / 5', `${data.rating_count} avaliações recebidas`, 'star', 'purple', '#/solicitacoes?status=respondida')}</div><div class="button-row" style="margin:0 0 22px"><a class="badge badge-amber" href="#/solicitacoes?status=aguardando_complementacao">${data.pending} aguardando complementação</a><a class="badge badge-blue" href="#/revisoes?status=aguardando_revisao">${data.review} aguardando revisão</a><a class="badge badge-green" href="#/solicitacoes?status=respondida">${data.approved} aprovadas/respondidas</a><a class="badge badge-red" href="#/revisoes?status=em_correcao">${data.rejected} em correção/reprovadas</a></div>${charts(data)}<p class="method-note">${e(data.method)} Atualizado em ${e(datetime(data.generated_at))}. Versão dos dados: ${data.data_version}.</p>`;
@@ -503,7 +599,7 @@ async function reports(token) {
 
 async function reportDetail(id, token) {
   if (!requireRole(['servidor', 'admin'])) return;
-  const report = await api(`/relatorios/${encodeURIComponent(id)}`, { signal: pageController.signal });
+  const [report] = await Promise.all([api(`/relatorios/${encodeURIComponent(id)}`, { signal: pageController.signal }), ensureServices()]);
   if (token !== routeVersion) return;
   state.currentReport = report;
   const filters = report.snapshot.filters || {};
@@ -559,13 +655,15 @@ async function acervo(token) {
 
 function chat() {
   if (!requireRole(['cidadao', 'servidor', 'admin'])) return;
+  $('.workspace').classList.add('chat-workspace');
+  $('#main').classList.add('chat-page');
   if (!state.chat.length) state.chat.push({ role: 'assistant', text: `Olá, ${state.user.name.split(' ')[0]}! Sou o assistente virtual da SEDUC-MT. Posso orientar sobre os serviços educacionais e consultar o andamento dos seus protocolos autorizados. Como posso ajudar?`, sources: [] });
-  $('#main').innerHTML = heading('Assistente virtual', 'Tire dúvidas sobre serviços educacionais ou consulte um protocolo.', button('Abrir solicitação', '#/nova', 'plus', 'btn-secondary')) + `<div class="chat-layout"><section class="chat-panel"><div class="chat-head"><span class="bot-avatar">${icon('chat', 22)}</span><div><h2>Assistente SEDUC</h2><p>Atendimento virtual</p></div><span class="badge badge-green" style="margin-left:auto">VIRTUAL</span></div><div class="chat-messages" id="chat-messages" role="log" aria-label="Conversa com o assistente" aria-live="polite"></div><form class="chat-input-form" id="chat-form"><label for="chat-input" class="hidden">Sua pergunta</label><input id="chat-input" name="message" maxlength="2000" placeholder="Escreva sua dúvida ou número de protocolo…" autocomplete="off" required><button class="btn" type="submit" aria-label="Enviar pergunta">${icon('send', 17)}</button></form></section><aside class="aside-stack"><section class="panel"><div class="panel-body"><h3>Sugestões</h3>${['Como solicitar uma matrícula?', 'Como pedir meu histórico escolar?', 'Quero saber sobre a EJA.', 'Quais documentos devo apresentar?'].map(s => `<button class="chat-suggestion" data-question="${e(s)}">${e(s)}</button>`).join('')}</div></section><section class="support-card">${icon('users', 26)}<h3>Atendimento individual</h3><p>Para análise documental ou orientação personalizada, abra uma solicitação.</p><a href="#/solicitacoes" class="btn btn-secondary btn-wide">Acompanhar pedidos</a></section></aside></div>`;
+  $('#main').innerHTML = heading('Assistente virtual', 'Tire dúvidas sobre serviços educacionais ou consulte um protocolo.', button('Abrir solicitação', '#/nova', 'plus', 'btn-secondary')) + `<div class="chat-layout"><section class="chat-panel"><div class="chat-head"><span class="bot-avatar">${icon('chat', 22)}</span><div><h2>Assistente SEDUC</h2><p>${state.meta.assistant?.configured ? 'Orientações com IA e fontes' : 'Orientações por IA indisponíveis'}</p></div><span class="badge badge-green" style="margin-left:auto">VIRTUAL</span></div><div class="chat-messages" id="chat-messages" tabindex="0" role="log" aria-label="Conversa com o assistente" aria-live="polite"></div><form class="chat-input-form" id="chat-form"><label for="chat-input" class="sr-only">Sua pergunta</label><input id="chat-input" name="message" maxlength="2000" placeholder="Escreva sua dúvida ou número de protocolo…" autocomplete="off" required><button class="btn" type="submit" aria-label="Enviar pergunta">${icon('send', 17)}</button></form></section><aside class="aside-stack"><section class="panel"><div class="panel-body"><h3>Sugestões</h3>${['Como solicitar uma matrícula?', 'Como pedir meu histórico escolar?', 'Quero saber sobre a EJA.', 'Quais documentos devo apresentar?'].map(s => `<button class="chat-suggestion" data-question="${e(s)}">${e(s)}</button>`).join('')}<div class="chat-help"><p>Precisa de análise de documentos? Abra uma solicitação.</p><a href="#/solicitacoes" class="btn btn-secondary btn-wide">Acompanhar pedidos</a></div></div></section></aside></div>`;
   renderChat();
 }
 function renderChat() {
   const container = $('#chat-messages'); if (!container) return;
-  container.innerHTML = state.chat.map(m => `<div class="chat-message ${m.role === 'user' ? 'user' : ''}"><span class="${m.role === 'user' ? 'avatar' : 'bot-avatar'}">${m.role === 'user' ? e(state.user.initials) : icon('chat', 17)}</span><div><div class="bubble"><div class="pre-wrap">${e(m.text)}</div>${m.sources?.length ? sourceList(m.sources) : ''}${m.request_id ? `<a class="btn btn-secondary btn-sm" href="#/solicitacao/${e(m.request_id)}" style="margin-top:12px">Consultar atendimento</a>` : ''}</div><div class="chat-time">${m.role === 'user' ? 'Você' : 'Assistente virtual'}</div></div></div>`).join('') + (state.chatBusy ? '<div class="chat-message"><span class="bot-avatar"><span class="spinner"></span></span><div class="bubble">Consultando…</div></div>' : '');
+  container.innerHTML = state.chat.map(m => `<div class="chat-message ${m.role === 'user' ? 'user' : ''}"><span class="${m.role === 'user' ? 'avatar' : 'bot-avatar'}">${m.role === 'user' ? e(state.user.initials) : icon('chat', 17)}</span><div><div class="bubble"><div class="pre-wrap">${e(m.text)}</div>${m.escalated ? '<p class="field-hint" style="margin-top:10px">Este caso precisa da análise da equipe. Você pode abrir uma solicitação para acompanhamento.</p>' : ''}${m.sources?.length ? sourceList(m.sources) : ''}${m.request_id ? `<a class="btn btn-secondary btn-sm" href="#/solicitacao/${e(m.request_id)}" style="margin-top:12px">Consultar atendimento</a>` : ''}</div><div class="chat-time">${m.role === 'user' ? 'Você' : 'Assistente virtual'}</div></div></div>`).join('') + (state.chatBusy ? '<div class="chat-message"><span class="bot-avatar"><span class="spinner"></span></span><div class="bubble">Consultando…</div></div>' : '');
   container.scrollTop = container.scrollHeight;
   const submit = $('#chat-form button'); if (submit) submit.disabled = state.chatBusy;
 }
@@ -589,6 +687,8 @@ async function route() {
   saveRequestDraft();
   clearTimeout(pollTimer); pageController?.abort(); pageController = new AbortController();
   const token = ++routeVersion;
+  $('.workspace').classList.remove('chat-workspace');
+  $('#main').classList.remove('chat-page');
   shell();
   const [path, search = ''] = (location.hash || '#/inicio').slice(1).split('?');
   const segments = path.split('/').filter(Boolean); const page = segments[0] || 'inicio'; const id = segments[1];
@@ -597,8 +697,8 @@ async function route() {
   try {
     switch (page) {
       case 'inicio': await home(token); break;
-      case 'servicos': catalogue(); break;
-      case 'nova': newRequest(new URLSearchParams(search)); break;
+      case 'servicos': await catalogue(token); break;
+      case 'nova': await newRequest(new URLSearchParams(search), token); break;
       case 'solicitacoes': await listRequests(token, false, new URLSearchParams(search)); break;
       case 'revisoes': await listRequests(token, true, new URLSearchParams(search)); break;
       case 'solicitacao': await detail(id, token); break;
@@ -649,14 +749,14 @@ document.addEventListener('click', async event => {
     if (target.dataset.question) await sendChat(target.dataset.question);
     if (target.dataset.rating) { await api(`/solicitacoes/${target.dataset.id}/avaliacao`, { method: 'POST', body: { rating: Number(target.dataset.rating) } }); document.querySelectorAll('[data-rating]').forEach(el => { el.classList.toggle('selected', el === target); el.setAttribute('aria-pressed', el === target ? 'true' : 'false'); }); toast('Avaliação registrada.'); }
     switch (target.dataset.action) {
-      case 'menu': $('#sidebar').classList.toggle('open'); $('#mobile-backdrop').classList.toggle('open'); break;
-      case 'login': if (!state.user && !location.hash.startsWith('#/inicio')) state.afterLogin = location.hash; openLogin('login'); break;
+      case 'menu': setMenu(!$('#sidebar').classList.contains('open')); if ($('#sidebar').classList.contains('open')) $('#sidebar a')?.focus(); break;
+      case 'login': if (!state.user) state.afterLogin = target.dataset.loginTarget || (!location.hash.startsWith('#/inicio') ? location.hash : null); openLogin('login'); break;
       case 'register': if (!state.user && !location.hash.startsWith('#/inicio')) state.afterLogin = location.hash; openLogin('register'); break;
       case 'profile': openLogin('login'); break;
       case 'close-login': $('#login-dialog').close(); break;
       case 'logout': await api('/auth/logout', { method: 'POST', body: {} }); state.user = null; state.chat = []; state.requestDraft = null; state.lastDashboard = null; state.lastFilters = {}; $('#login-dialog').close(); if (location.hash === '#/inicio') route(); else location.hash = '#/inicio'; toast('Sessão encerrada.'); break;
       case 'notifications': if (isStaff()) location.hash = '#/revisoes'; else if (state.user) location.hash = '#/solicitacoes'; break;
-      case 'refresh': if (state.services.length) route(); else boot(); break;
+      case 'refresh': if (!state.services.length) state.servicesLoaded = false; if (state.meta.status) route(); else boot(); break;
       case 'previous-page': state.page = Math.max(1, state.page - 1); filterRequests(); break;
       case 'next-page': state.page += 1; filterRequests(); break;
       case 'clear-dashboard': await dashboard(routeVersion, {}); break;
@@ -740,12 +840,28 @@ document.addEventListener('submit', async event => {
   } finally { if (submit?.isConnected) submit.disabled = false; }
 });
 
+matchMedia('(max-width:760px)').addEventListener('change', closeMenu);
+document.addEventListener('keydown', event => {
+  if (!$('#sidebar').classList.contains('open')) return;
+  if (event.key === 'Escape') {
+    event.preventDefault(); closeMenu(); $('[data-action="menu"]')?.focus();
+  }
+  if (event.key === 'Tab') {
+    const links = [...$('#sidebar').querySelectorAll('a[href], button')].filter(el => el.getClientRects().length && !el.disabled);
+    const first = links[0], last = links.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  }
+});
 window.addEventListener('hashchange', route);
 async function boot() {
   try {
-    const [meta, catalogue] = await Promise.all([api('/meta'), api('/servicos')]);
-    state.meta = meta; state.services = catalogue.items;
-    try { state.user = (await api('/auth/me')).user; } catch (error) { if (error.status !== 401) throw error; }
+    const currentUser = api('/auth/me').catch(error => {
+      if (error.status === 401) return { user: null };
+      throw error;
+    });
+    const [meta, session] = await Promise.all([api('/meta'), currentUser]);
+    state.meta = meta; state.user = session.user;
     await route();
   } catch (error) { $('#main').innerHTML = heading('Não foi possível conectar ao servidor.', error.message) + '<button class="btn" data-action="refresh">Tentar novamente</button>'; }
 }

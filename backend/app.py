@@ -3,6 +3,7 @@
 import hashlib
 import mimetypes
 import re
+import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -13,14 +14,15 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import Engine, func, inspect, select, text
+from sqlalchemy import Engine, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from backend.banco.conexao import criar_engine_banco, criar_fabrica_sessao, criar_tabelas
+from backend.banco.metadados import tabela_existe
 from backend.banco.modelos import (
     Anexo,
     Complementacao,
@@ -39,7 +41,11 @@ from backend.banco.modelos import (
 )
 from backend.banco.repositorios import RepositorioAuditoria, gerar_protocolo
 from backend.configuracao import Configuracao, carregar_configuracao
-from backend.domain import SERVICES, STATUS, TZ, normalize, now, service_for
+from backend.agente.coordenador import AgenteIndisponivel, CoordenadorAgno, VERSAO_PROMPT
+from backend.agente.contratos import ResultadoAgente
+from backend.agente.ferramentas import criar_ferramentas
+from backend.agente.fontes_banco import RecuperadorPostgresSilo, servicos_do_banco
+from backend.domain import STATUS, TZ, normalize, now, service_for
 from backend.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
 from backend.esquemas.dicionario_resposta import (
     DadosRevisao,
@@ -166,11 +172,7 @@ def _iso(dt: datetime | None) -> str | None:
 
 
 def _tabela_existe(sessao: Session, schema: str, tabela: str) -> bool:
-    insp = inspect(sessao.get_bind())
-    try:
-        return insp.has_table(tabela, schema=schema)
-    except Exception:
-        return False
+    return tabela_existe(sessao, schema, tabela)
 
 
 def _listar_fontes_acervo(
@@ -228,7 +230,7 @@ def _listar_fontes_acervo(
         url = (
             f"/api/acervo/{quote(codigo, safe='')}/documento"
             if tem_silo
-            else (row["url_origem"] or "")
+            else ""
         )
         itens.append(
             {
@@ -387,6 +389,31 @@ def _serializar_solicitacao(sol: Solicitacao, user: Usuario) -> dict[str, Any]:
     return payload
 
 
+def _listar_resumos_solicitacoes(sessao: Session, usuario: Usuario, *, revisao: bool = False) -> list[dict[str, Any]]:
+    consulta = select(
+        Solicitacao.id, Solicitacao.protocolo, Solicitacao.categoria,
+        Solicitacao.estudante, Solicitacao.finalidade, Solicitacao.situacao,
+        Solicitacao.criado_em, Solicitacao.atualizado_em, Solicitacao.versao_atual,
+        Solicitante.nome.label('solicitante_nome'),
+    ).join(Solicitante, Solicitante.id == Solicitacao.solicitante_id)
+    if usuario.perfil == PerfilUsuario.CIDADAO.value:
+        consulta = consulta.where(Solicitacao.solicitante_id == usuario.solicitante_id)
+    if revisao:
+        consulta = consulta.where(Solicitacao.situacao.in_([
+            SituacaoSolicitacao.AGUARDANDO_REVISAO.value, SituacaoSolicitacao.EM_CORRECAO.value,
+            SituacaoSolicitacao.REPROVADA.value, SituacaoSolicitacao.ERRO_PROCESSAMENTO.value,
+        ])).order_by(Solicitacao.criado_em.asc())
+    else:
+        consulta = consulta.order_by(Solicitacao.atualizado_em.desc())
+    return [{
+        'id': str(row.id), 'protocol': row.protocolo, 'service_id': row.categoria,
+        'requester_name': row.solicitante_nome, 'student': row.estudante or '',
+        'purpose': row.finalidade, 'status': row.situacao,
+        'created_at': _iso(row.criado_em), 'updated_at': _iso(row.atualizado_em),
+        'version': row.versao_atual,
+    } for row in sessao.execute(consulta).all()]
+
+
 def _servico_existe_gold(sessao: Session, codigo: str) -> bool:
     if not _tabela_existe(sessao, "analytics_gold", "dim_servico_seduc"):
         return False
@@ -415,32 +442,34 @@ def _calcular_indicadores(
     if inicio and fim and inicio > fim:
         raise APIError(422, "A data inicial deve vir antes da data final.")
 
-    solicitacoes = list(
-        sessao.scalars(
-            select(Solicitacao).options(
-                selectinload(Solicitacao.revisoes).selectinload(RevisaoHumana.entrega),
-                selectinload(Solicitacao.pendencias),
-            )
-        ).all()
+    primeira_entrega = (
+        select(RevisaoHumana.solicitacao_id,
+               func.min(EntregaResposta.entregue_em).label('primeira_entrega'))
+        .join(EntregaResposta, EntregaResposta.revisao_id == RevisaoHumana.id)
+        .group_by(RevisaoHumana.solicitacao_id)
+        .subquery()
     )
+    consulta = select(
+        Solicitacao.id, Solicitacao.categoria, Solicitacao.situacao,
+        Solicitacao.criado_em, Solicitacao.avaliacao, Solicitacao.encaminhada,
+        primeira_entrega.c.primeira_entrega,
+    ).outerjoin(primeira_entrega, primeira_entrega.c.solicitacao_id == Solicitacao.id)
+    # O filtro já é aplicado no SQL e não carrega documentos ou histórico.
+    if inicio:
+        limite = datetime.combine(datetime.strptime(inicio, '%Y-%m-%d').date(), dt_time.min, tzinfo=TZ)
+        consulta = consulta.where(Solicitacao.criado_em >= limite.astimezone(UTC))
+    if fim:
+        dia_seguinte = datetime.strptime(fim, '%Y-%m-%d').date() + timedelta(days=1)
+        limite = datetime.combine(dia_seguinte, dt_time.min, tzinfo=TZ)
+        consulta = consulta.where(Solicitacao.criado_em < limite.astimezone(UTC))
+    if categoria:
+        consulta = consulta.where(Solicitacao.categoria == categoria)
+    if situacao:
+        consulta = consulta.where(Solicitacao.situacao == situacao)
+    filtradas = list(sessao.execute(consulta).all())
 
-    filtradas: list[Solicitacao] = []
-    for sol in solicitacoes:
-        criado_local = _iso(sol.criado_em) or ""
-        dia = criado_local[:10]
-        if inicio and dia < inicio:
-            continue
-        if fim and dia > fim:
-            continue
-        if categoria and sol.categoria != categoria:
-            continue
-        if situacao and sol.situacao != situacao:
-            continue
-        filtradas.append(sol)
-
-    def _primeira_entrega(s: Solicitacao) -> datetime | None:
-        datas = [r.entrega.entregue_em for r in s.revisoes if r.entrega is not None]
-        return min(datas) if datas else None
+    def _primeira_entrega(s) -> datetime | None:
+        return s.primeira_entrega
 
     total = len(filtradas)
     respondidas = [s for s in filtradas if s.situacao == SituacaoSolicitacao.RESPONDIDA.value]
@@ -464,7 +493,8 @@ def _calcular_indicadores(
     categories: list[dict[str, Any]] = []
     times: list[dict[str, Any]] = []
     escalations: list[dict[str, Any]] = []
-    for srv in SERVICES:
+    for registro in servicos_do_banco(sessao):
+        srv = {'id': registro['codigo'], 'short': registro['nome']}
         grupo = [s for s in filtradas if s.categoria == srv["id"]]
         duracoes: list[float] = []
         for s in grupo:
@@ -593,6 +623,8 @@ def criar_app(
     storage: ProtocoloStorage | None = None,
     config: Configuracao | None = None,
     config_dados: ConfiguracaoDados | None = None,
+    agente_factory=None,
+    recuperador_documental=None,
 ) -> FastAPI:
     cfg = config or carregar_configuracao()
     cfg_dados = config_dados or carregar_configuracao_dados()
@@ -625,6 +657,10 @@ def criar_app(
     app.state.storage = storage_ativo
     app.state.config = cfg
     app.state.config_dados = cfg_dados
+    # O adaptador RF05 poderá ser instalado após a integração da dev, sem importar sua branch aqui.
+    app.state.recuperador_documental = recuperador_documental if recuperador_documental is not None else RecuperadorPostgresSilo(
+        db_engine, storage_ativo, (cfg_dados.bucket_landing, cfg_dados.bucket_bronze, cfg_dados.bucket_silver))
+    app.state.agente_factory = agente_factory
 
     def obter_sessao() -> Iterator[Session]:
         sessao = fabrica_sessao()
@@ -671,6 +707,7 @@ def criar_app(
 
     @app.middleware("http")
     async def middleware_seguranca(request: Request, call_next):
+        inicio_requisicao = time.perf_counter()
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             if request.headers.get("sec-fetch-site") == "cross-site":
                 return JSONResponse(
@@ -682,6 +719,8 @@ def criar_app(
         response.headers["Referrer-Policy"] = "same-origin"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+            duracao = (time.perf_counter() - inicio_requisicao) * 1000
+            response.headers["Server-Timing"] = f"app;dur={duracao:.1f}"
         return response
 
     # --- Saúde e metadados ---
@@ -708,6 +747,7 @@ def criar_app(
             },
             "demo_accounts_enabled": cfg.ativar_contas_demo,
             "demo_accounts": contas_demo,
+            "assistant": {"framework": "agno", "configured": cfg.agente_ativo and bool(cfg_dados.openai_api_key)},
         }
 
     # --- Autenticação e gestão de contas ---
@@ -841,9 +881,16 @@ def criar_app(
     def listar_servicos(sessao: Session = Depends(obter_sessao)) -> dict[str, Any]:
         fontes = _listar_fontes_acervo(sessao)
         itens = []
-        for srv in SERVICES:
-            relacionadas = [f for f in fontes if srv["id"] in f.get("services", [])]
-            itens.append({**srv, "sources": relacionadas})
+        for registro in servicos_do_banco(sessao):
+            srv = service_for(registro['codigo'])
+            if srv is None:
+                continue
+            relacionadas = [f for f in fontes if registro['codigo'] in f.get('services', [])]
+            # Campos e ícones são configuração de interface; conteúdo vem do banco.
+            itens.append({**srv, 'title': registro['nome'], 'description': registro['descricao'],
+                'guidance': '', 'documents': [],
+                'note': 'Consulte as fontes cadastradas ou a equipe para confirmar os documentos necessários.',
+                'sources': relacionadas})
         return {"items": itens}
 
     @app.get("/api/acervo")
@@ -888,9 +935,7 @@ def criar_app(
                 media_type=mime,
                 headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(nome, safe='')}"},
             )
-        if row["url_origem"]:
-            return RedirectResponse(str(row["url_origem"]))
-        raise APIError(404, "Documento sem arquivo ou URL disponível.")
+        raise APIError(404, "Documento sem original disponível no Silo.")
 
     @app.get("/api/escolas")
     def listar_escolas(
@@ -957,7 +1002,10 @@ def criar_app(
     def listar_solicitacoes(
         usuario: Usuario = Depends(exigir_usuario),
         sessao: Session = Depends(obter_sessao),
+        resumo: bool = False,
     ) -> dict[str, Any]:
+        if resumo:
+            return {"items": _listar_resumos_solicitacoes(sessao, usuario)}
         stmt = (
             select(Solicitacao)
             .options(
@@ -1147,12 +1195,11 @@ def criar_app(
         )
 
     def _executar_processamento(sessao: Session, sol: Solicitacao, autor_id: str) -> None:
-        srv = service_for(sol.categoria)
         fontes_catalogo = _listar_fontes_acervo(sessao, servico=sol.categoria)
         primeiro_nome = (sol.solicitante.nome.split()[0] if sol.solicitante and sol.solicitante.nome else "Cidadão")
         minuta_inicial = (
             f"Olá, {primeiro_nome}.\n\n"
-            f"{srv['guidance'] if srv else ''}\n\n"
+            "A resposta deve ser elaborada após a conferência das informações e das fontes cadastradas.\n\n"
             f"Seu atendimento é identificado pelo protocolo {sol.protocolo}."
         ).strip()
 
@@ -1270,7 +1317,10 @@ def criar_app(
     def listar_fila_revisao(
         usuario: Usuario = Depends(exigir_perfis(PERFIS_GESTAO)),
         sessao: Session = Depends(obter_sessao),
+        resumo: bool = False,
     ) -> dict[str, Any]:
+        if resumo:
+            return {"items": _listar_resumos_solicitacoes(sessao, usuario, revisao=True)}
         registros = list(
             sessao.scalars(
                 select(Solicitacao)
@@ -1513,26 +1563,39 @@ def criar_app(
                     resposta_texto += " A resposta aprovada já está disponível nos detalhes do pedido."
                 extra["request_id"] = str(sol.id)
         else:
-            limpa = normalize(mensagem)
-            melhor_score = 0
-            melhor_srv = None
-            for srv in SERVICES:
-                score = sum(len(p) for p in srv["keywords"] if p in limpa)  # type: ignore[union-attr]
-                if score > melhor_score:
-                    melhor_score = score
-                    melhor_srv = srv
-            if melhor_srv is not None:
-                resposta_texto = str(melhor_srv["guidance"])
-                fontes = _listar_fontes_acervo(sessao, servico=str(melhor_srv["id"]))
-                extra["service_id"] = str(melhor_srv["id"])
-            else:
-                resposta_texto = (
-                    "Sou o assistente virtual da SEDUC-MT. Não encontrei orientação específica "
-                    "para essa pergunta. Posso orientar sobre matrícula, transferência, histórico, "
-                    "certificados, declarações, EJA e Educação Especial, ou você pode abrir uma "
-                    "solicitação para análise da equipe."
-                )
-                extra["escalated"] = True
+            ferramentas = criar_ferramentas(sessao, usuario, calcular_indicadores=_calcular_indicadores,
+                recuperador=app.state.recuperador_documental)
+            historico = list(reversed(sessao.scalars(select(MensagemChat)
+                .where(MensagemChat.conversa_id == conversa.id)
+                .order_by(MensagemChat.id.desc()).limit(8)).all()))
+            inicio = time.monotonic()
+            modelo = cfg.agente_modelo
+            try:
+                if not cfg.agente_ativo:
+                    raise AgenteIndisponivel("Orientações por IA estão temporariamente indisponíveis. Você pode consultar um protocolo ou abrir uma solicitação.")
+                if app.state.agente_factory:
+                    coordenador = app.state.agente_factory(ferramentas)
+                else:
+                    chave = cfg_dados.openai_api_key.get_secret_value() if cfg_dados.openai_api_key else ""
+                    coordenador = CoordenadorAgno(ferramentas, modelo=modelo, chave=chave,
+                        limite_ferramentas=cfg.agente_limite_ferramentas, timeout=cfg.agente_timeout)
+                resultado = ResultadoAgente.model_validate(coordenador.responder(mensagem, [
+                    {"papel": item.papel, "conteudo": item.conteudo[:2000]} for item in historico]))
+                resposta_texto, fontes = resultado.texto, resultado.fontes
+                extra = {"mode": "agno", "escalated": resultado.revisao_necessaria}
+                modelo = resultado.modelo
+                status_execucao, erro_execucao = "concluida", None
+                ferramentas_executadas = resultado.ferramentas
+            except AgenteIndisponivel as error:
+                resposta_texto = str(error)
+                status_execucao, erro_execucao = "falha", "agente_indisponivel"
+                ferramentas_executadas = []
+                extra = {"mode": "indisponivel", "escalated": True}
+            sessao.add(EventoAuditoria(protocolo=f"chat:{conversa.id}", etapa="agente_chat",
+                status=status_execucao, ferramenta="agno", modelo=modelo, versao_prompt=VERSAO_PROMPT,
+                duracao_ms=int((time.monotonic()-inicio)*1000), autor_id=usuario.id,
+                fontes=[fonte["id"] for fonte in fontes], erro=erro_execucao,
+                detalhes={"conversa_id": conversa.id, "ferramentas": ferramentas_executadas}))
 
         sessao.add(
             MensagemChat(
@@ -1540,9 +1603,13 @@ def criar_app(
                 papel="assistente",
                 conteudo=resposta_texto,
                 fontes=fontes,
+                modelo=modelo if extra.get("mode") == "agno" else None,
+                versao_prompt=VERSAO_PROMPT if extra.get("mode") == "agno" else None,
             )
         )
         sessao.flush()
+        if extra.get("mode") == "indisponivel":
+            return JSONResponse(status_code=503, content={"error": resposta_texto, **extra})
         return {"text": resposta_texto, "sources": fontes, **extra}
 
     # --- Dashboard (RF07) e Relatórios Gerenciais (RF08 + RF09) ---

@@ -1,4 +1,4 @@
-# Cliente S3-compativel para Silo (pgsty/silo) e fallback local para testes
+# Cliente S3-compativel para Silo (pgsty/silo) e implementação isolada para testes
 from dataclasses import dataclass
 import hashlib
 from pathlib import Path
@@ -48,6 +48,8 @@ class ProtocoloStorage(Protocol):
     ) -> ResultadoArmazenamento: ...
 
     def ler_bytes(self, bucket: str, chave: str) -> bytes: ...
+
+    def validar_objeto(self, bucket: str, chave: str, *, sha256: str, tamanho_bytes: int) -> bool: ...
 
 
 class ClienteStorageLocal:
@@ -111,6 +113,10 @@ class ClienteStorageLocal:
     def ler_bytes(self, bucket: str, chave: str) -> bytes:
         return self._resolver_caminho(bucket, chave).read_bytes()
 
+    def validar_objeto(self, bucket: str, chave: str, *, sha256: str, tamanho_bytes: int) -> bool:
+        arquivo = self._resolver_caminho(bucket, chave)
+        return arquivo.is_file() and arquivo.stat().st_size == tamanho_bytes and calcular_sha256_bytes(arquivo.read_bytes()) == sha256
+
 
 class ClienteSilo:
     """Cliente S3 compativel com Silo (pgsty/silo) usando boto3 e escrita idempotente."""
@@ -126,7 +132,8 @@ class ClienteSilo:
             aws_access_key_id=self.config.silo_access_key,
             aws_secret_access_key=self.config.silo_secret_key.get_secret_value(),
             region_name=self.config.silo_region,
-            config=Config(s3={"addressing_style": "path"}),
+            config=Config(s3={"addressing_style": "path"}, connect_timeout=5,
+                read_timeout=self.config.pipeline_http_timeout_seconds, retries={"max_attempts": 1}),
         )
 
     def garantir_buckets(self, buckets: tuple[str, ...] | None = None) -> list[str]:
@@ -191,3 +198,7 @@ class ClienteSilo:
     def ler_bytes(self, bucket: str, chave: str) -> bytes:
         resposta = self._s3.get_object(Bucket=bucket, Key=chave)
         return bytes(resposta["Body"].read())
+
+    def validar_objeto(self, bucket: str, chave: str, *, sha256: str, tamanho_bytes: int) -> bool:
+        metadata = self._s3.head_object(Bucket=bucket, Key=chave)
+        return metadata['ContentLength'] == tamanho_bytes and metadata.get('Metadata', {}).get('sha256') == sha256

@@ -153,18 +153,16 @@ def criar_sessao_usuario(sessao: Session, usuario: Usuario, *, horas: int = 8) -
 def obter_usuario_da_sessao(sessao: Session, token: str | None) -> Usuario | None:
     if not token:
         return None
-    registro = sessao.get(SessaoUsuario, hash_token_sessao(token))
-    if registro is None or registro.revogado_em is not None:
-        return None
-    expira = registro.expira_em
-    if expira.tzinfo is None:
-        expira = expira.replace(tzinfo=UTC)
-    if expira <= datetime.now(UTC):
-        return None
-    usuario = sessao.get(Usuario, registro.usuario_id)
-    if usuario is None or not usuario.ativo:
-        return None
-    return usuario
+    return sessao.scalar(
+        select(Usuario)
+        .join(SessaoUsuario, SessaoUsuario.usuario_id == Usuario.id)
+        .where(
+            SessaoUsuario.token_hash == hash_token_sessao(token),
+            SessaoUsuario.revogado_em.is_(None),
+            SessaoUsuario.expira_em > datetime.now(UTC),
+            Usuario.ativo.is_(True),
+        )
+    )
 
 
 def revogar_sessao(sessao: Session, token: str | None) -> None:

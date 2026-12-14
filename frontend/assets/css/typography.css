@@ -1,7 +1,7 @@
 /* Texto de tarefa legível; metadados ficam em uma escala secundária. */
-:root{--muted:#5e6b83}
+:root{--muted:#36445a}
 .brand-name{font-size:1.08rem;white-space:nowrap}
-.brand-subtitle{font-size:.75rem;line-height:1.5}
+
 .nav-section-label,.sidebar-meta,.hero-eyebrow,.eyebrow{font-size:.75rem}
 .btn,.btn-sm,.service-card h3,.service-card p,.service-card .service-link,
 .stat-top,.filterbar .field label,.filterbar input,.filterbar select,
@@ -27,7 +27,7 @@ table,th,.protocol,.chart-panel table td,.chart-panel table th{font-size:.8125re
 .badge-amber{color:#805b20}.badge-blue{color:#49658d}
 .badge-success{background:#e7f2ec;color:#286546}
 /* Paleta institucional inspirada na referência da SEDUC enviada pelo usuário. */
-.topbar{background:linear-gradient(110deg,var(--primary),var(--sidebar));border-bottom:3px solid var(--accent)}
+.topbar{background:var(--primary);border-bottom:3px solid var(--accent)}
 .topbar .breadcrumb,.topbar .breadcrumb strong,.topbar .top-date,.topbar .user-name,.topbar .user-button{color:#fff}
 .topbar .user-role{color:#d9e3f7}
 .topbar .header-divider{background:#ffffff40}
@@ -35,12 +35,12 @@ table,th,.protocol,.chart-panel table td,.chart-panel table th{font-size:.8125re
 .topbar .icon-button,.topbar .btn-secondary{color:#fff;border-color:#ffffff66;background:#ffffff0d}
 .topbar .icon-button:hover,.topbar .btn-secondary:hover{background:#ffffff24}
 .topbar .notification-button:after{background:#59c8ef;border-color:var(--sidebar)}
-.sidebar{background:linear-gradient(180deg,var(--sidebar),#192d73)}
+
 .brand-icon{background:#fff;color:var(--primary)}
 .nav-item.active{background:var(--highlight);color:var(--sidebar);box-shadow:inset 3px 0 var(--accent)}
 .sidebar-help a{color:#d5edfc}
 .demo-light{background:#59c8ef}
-.hero{background:linear-gradient(110deg,var(--deep),var(--primary));border-bottom:3px solid var(--accent)}
+.hero{background:var(--primary);border-bottom:3px solid var(--accent)}
 .hero p{color:#e1e8f7}
 .hero .btn-highlight{background:#dce3e9;color:var(--sidebar)}
 .hero .btn-highlight:hover{background:#fff}
@@ -58,3 +58,66 @@ table,th,.protocol,.chart-panel table td,.chart-panel table th{font-size:.8125re
   .panel>.table-wrap th{white-space:normal}
   .panel>.table-wrap .badge{white-space:normal}
 }
+/* O PNG tem 41 px transparentes à esquerda: enquadramento visível de 492 × 144. */
+.brand.brand-logo-link{flex-shrink:0;flex-direction:column;align-items:flex-start;gap:8px;padding:0 10px 10px}.brand-logo-frame{display:block;width:100%;aspect-ratio:492/144;overflow:hidden}.brand-logo{display:block;width:108.333333%;max-width:none;height:auto;transform:translateX(-7.692308%)}.dialog-top{gap:14px}.dialog-logo.institutional-logo{display:block;background:var(--sidebar);padding:9px 11px;border-radius:8px;max-width:calc(100% - 52px);width:285px}
+
+/* Densidade da navegação em telas baixas, sem reduzir a área de conteúdo. */
+@media(max-height:720px){
+  .sidebar{padding-top:14px;padding-bottom:12px}
+  .brand.brand-logo-link{padding-bottom:10px}
+  .sidebar .nav-section-label{margin-top:8px;margin-bottom:5px;font-size:.6875rem}
+  .nav-item{min-height:44px;margin:2px 0;padding-top:10px;padding-bottom:10px}
+  .sidebar-help{padding:9px;margin-top:8px}
+}
+@media(max-height:660px){
+  .nav-item{min-height:40px;margin:2px 0;padding-top:8px;padding-bottom:8px}
+}
+@media(max-height:620px){
+  .sidebar-bottom{display:none}
+  .brand.brand-logo-link{gap:4px;padding-bottom:6px}
+  .brand-logo-link .brand-logo-frame{max-width:170px}
+}
+@media(max-height:540px){
+  .sidebar{padding-top:10px;padding-bottom:10px}
+  .brand-logo-link .brand-logo-frame{max-width:145px}
+  .nav-item{min-height:36px;margin:1px 0;padding-top:7px;padding-bottom:7px;font-size:.8125rem}
+  .sidebar .nav-section-label{margin-top:6px;margin-bottom:4px;font-size:.625rem}
+}
+
+/* Contraste de texto, controles e foco por teclado. */
+.stat-top{color:var(--muted)}
+input,select,textarea{color:var(--ink);border-color:var(--control-border)}
+input::placeholder,textarea::placeholder{color:#4b5870;opacity:1}
+.btn-secondary,.icon-button,.tab,.chat-suggestion{border-color:var(--control-border)}
+.badge-red{color:#8d302a}.badge-gray{color:var(--muted)}.badge-purple{color:#604480}
+.callout.warning{color:#6e501c}.callout.blue{color:#304f6e}
+.form-error:not(:empty){color:#8d302a}
+.field label,th,.definition-grid dt{font-weight:600}
+.sidebar :focus-visible,.topbar :focus-visible,.hero :focus-visible{outline-color:#fff}
+.sidebar .nav-item.active:focus-visible{box-shadow:0 0 0 6px var(--deep)}
+.chat-messages:focus-visible{outline:3px solid var(--primary);outline-offset:-3px}
+
+
+@media(min-width:1021px) and (max-height:700px){
+  .chat-layout .panel-body{padding:14px}
+  .chat-suggestion{min-height:36px;padding:6px 9px;line-height:1.4}
+  .chat-help{margin-top:10px;padding-top:10px}
+  .chat-help p{display:none}
+}
+
+@media(max-width:760px){.chat-input-form input{font-size:1rem}}
+
+/* Identificação do portal no cabeçalho; a logo fica livre no menu lateral. */
+.header-navigation{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+.topbar .portal-title{display:inline-flex;align-items:center;gap:8px;max-width:100%;color:#fff;font-size:1.125rem;font-weight:700;letter-spacing:-.02em;line-height:1.25;border-radius:4px;white-space:nowrap}
+.portal-title:hover{text-decoration:underline;text-underline-offset:4px}
+.header-navigation .breadcrumb{flex:none;max-width:100%;flex-wrap:nowrap;gap:6px;font-size:.75rem;line-height:1.4}
+.header-navigation .breadcrumb a{flex-shrink:0}
+.header-navigation .breadcrumb-current{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+@media(max-width:760px){.topbar .portal-title{font-size:1rem}.header-navigation{gap:2px}.header-navigation .breadcrumb{font-size:.6875rem}}
+.portal-title span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.top-actions{flex-shrink:0}
+@media(max-width:360px){.topbar .portal-title{font-size:.9375rem;gap:6px}.portal-title svg{width:16px;height:16px}}
+
+@media(min-height:541px) and (max-height:580px){.nav-item{min-height:38px;margin:1px 0;padding-top:7px;padding-bottom:7px}}
+@media(max-height:480px){.nav-item{min-height:32px;padding-top:5px;padding-bottom:5px}}
