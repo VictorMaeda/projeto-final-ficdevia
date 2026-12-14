@@ -5,9 +5,12 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from engenharia_dados.identidade.serializacao_canonica import canonical_json_bytes
+
+if TYPE_CHECKING:
+    from engenharia_dados.recuperacao.contratos_recuperacao import CandidataRevisao
 
 JSONValue = None | bool | int | float | str | list["JSONValue"] | dict[str, "JSONValue"]
 
@@ -142,14 +145,19 @@ class ResultadoFerramenta:
     citacoes: tuple[object, ...] = ()
     erro: ErroFerramenta | None = None
     metadados: dict[str, JSONValue] = field(default_factory=dict)
+    candidatas_revisao: tuple[CandidataRevisao, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.status, StatusFerramenta):
             raise TypeError("status deve ser StatusFerramenta")
         if self.saida is not None:
             object.__setattr__(self, "saida", _json(self.saida, "saida"))
-        if not isinstance(self.evidencias, tuple) or not isinstance(self.citacoes, tuple):
-            raise TypeError("evidencias e citacoes devem ser tuplas")
+        if (
+            not isinstance(self.evidencias, tuple)
+            or not isinstance(self.citacoes, tuple)
+            or not isinstance(self.candidatas_revisao, tuple)
+        ):
+            raise TypeError("evidencias, citacoes e candidatas_revisao devem ser tuplas")
         if self.status is StatusFerramenta.SUCESSO and self.erro is not None:
             raise ValueError("sucesso nao pode conter erro")
         if self.status is StatusFerramenta.FALHA and self.erro is None:

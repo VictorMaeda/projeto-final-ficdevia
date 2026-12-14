@@ -2,9 +2,11 @@ import pytest
 
 from engenharia_dados.agentes import ErroFerramenta, ResultadoFerramenta, StatusFerramenta
 from engenharia_dados.recuperacao import (
+    CandidataRevisao,
     CitacaoRecuperada,
     EstadoRecuperacao,
     EvidenciaRecuperada,
+    MotivoRevisao,
     adaptar_resultado_ferramenta_recuperacao,
 )
 
@@ -18,6 +20,10 @@ def _evidencia():
         1, "a" * 64, "c" * 64, "d" * 64, "conteudo", 0,
         citacoes=(_citacao(),), fonte_autorizada=True, fonte_vigente=True, fonte_confiavel=True,
     )
+
+
+def _candidata():
+    return CandidataRevisao(1, "a" * 64, "d" * 64, "candidata", (_citacao(),), MotivoRevisao.VIGENCIA_INDETERMINADA)
 
 
 def test_sucesso_preserva_evidencias_citacoes_ordem_e_metadados():
@@ -83,3 +89,53 @@ def test_entrada_mutavel_nao_e_compartilhada():
     convertido = adaptar_resultado_ferramenta_recuperacao(resultado)
     metadados["nested"]["ok"] = False
     assert convertido.detalhes["nested"]["ok"] is True
+
+
+def test_adaptador_preserva_candidatas_separadas_de_evidencias():
+    evidencia = _evidencia()
+    candidata = _candidata()
+    convertido = adaptar_resultado_ferramenta_recuperacao(
+        ResultadoFerramenta(
+            StatusFerramenta.REVISAO_HUMANA,
+            evidencias=(evidencia,),
+            citacoes=evidencia.citacoes,
+            candidatas_revisao=(candidata,),
+            erro=ErroFerramenta("REVISAO", "vigencia indeterminada"),
+        )
+    )
+    assert convertido.estado is EstadoRecuperacao.REVISAO_NECESSARIA
+    assert convertido.evidencias == (evidencia,)
+    assert convertido.candidatas_revisao == (candidata,)
+    assert convertido.citacoes == evidencia.citacoes
+
+
+def test_adaptador_rejeita_candidata_sem_tipo_e_erro():
+    with pytest.raises(TypeError):
+        adaptar_resultado_ferramenta_recuperacao(
+            ResultadoFerramenta(
+                StatusFerramenta.REVISAO_HUMANA,
+                candidatas_revisao=(object(),),
+                erro=ErroFerramenta("REVISAO", "revisar"),
+            )
+        )
+
+
+def test_adaptador_nao_promove_somente_candidatas_a_evidencia():
+    convertido = adaptar_resultado_ferramenta_recuperacao(
+        ResultadoFerramenta(
+            StatusFerramenta.REVISAO_HUMANA,
+            candidatas_revisao=(_candidata(),),
+            erro=ErroFerramenta("REVISAO", "vigencia indeterminada"),
+        )
+    )
+    assert convertido.estado is EstadoRecuperacao.REVISAO_NECESSARIA
+    assert not convertido.evidencias
+    assert convertido.candidatas_revisao
+
+    with pytest.raises(ValueError, match="evidencias aceitas"):
+        adaptar_resultado_ferramenta_recuperacao(
+            ResultadoFerramenta(
+                StatusFerramenta.SUCESSO,
+                candidatas_revisao=(_candidata(),),
+            )
+        )

@@ -1,9 +1,11 @@
 import pytest
 
 from engenharia_dados.recuperacao import (
+    CandidataRevisao,
     CitacaoRecuperada,
     EstadoRecuperacao,
     EvidenciaRecuperada,
+    MotivoRevisao,
     RespostaFundamentada,
     ResultadoRecuperacao,
     construir_resposta_fundamentada,
@@ -80,3 +82,41 @@ def test_limitacoes_invalidas_sao_rejeitadas():
         construir_resposta_fundamentada("ok", resultado, limitacoes=["x"])
     with pytest.raises(ValueError):
         construir_resposta_fundamentada("ok", resultado, limitacoes=("x", "x"))
+
+
+def test_candidata_sem_evidencia_aceita_nao_fundamenta_resposta():
+    citacao = CitacaoRecuperada(1, "a" * 64, 2, "b" * 64, 0)
+    candidata = CandidataRevisao(
+        1, "a" * 64, "d" * 64, "pendente", (citacao,), MotivoRevisao.VIGENCIA_INDETERMINADA
+    )
+    resultado = ResultadoRecuperacao(
+        EstadoRecuperacao.REVISAO_NECESSARIA,
+        candidatas_revisao=(candidata,),
+        revisao_necessaria=True,
+        motivo="revisar",
+    )
+    with pytest.raises(ValueError, match="candidatas"):
+        construir_resposta_fundamentada("Resposta provisoria", resultado)
+
+
+def test_resposta_mista_fundamenta_somente_evidencias_aceitas():
+    citacao = CitacaoRecuperada(1, "a" * 64, 2, "b" * 64, 0)
+    evidencia = EvidenciaRecuperada(
+        1, "a" * 64, "c" * 64, "d" * 64, "aceita", 0,
+        citacoes=(citacao,), fonte_autorizada=True, fonte_vigente=True, fonte_confiavel=True,
+    )
+    candidata = CandidataRevisao(
+        1, "a" * 64, "e" * 64, "revisar", (citacao,), MotivoRevisao.SERVICOS_INDISPONIVEIS
+    )
+    resultado = ResultadoRecuperacao(
+        EstadoRecuperacao.REVISAO_NECESSARIA,
+        evidencias=(evidencia,),
+        citacoes=(citacao,),
+        candidatas_revisao=(candidata,),
+        revisao_necessaria=True,
+        motivo="revisar candidata",
+    )
+    resposta = construir_resposta_fundamentada("Resposta apoiada", resultado)
+    assert resposta.revisao_necessaria is True
+    assert resposta.resultado.evidencias == (evidencia,)
+    assert resposta.resultado.candidatas_revisao == (candidata,)

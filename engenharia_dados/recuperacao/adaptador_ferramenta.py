@@ -5,6 +5,7 @@ from __future__ import annotations
 from engenharia_dados.agentes import ErroFerramenta, ResultadoFerramenta, StatusFerramenta
 
 from .contratos_recuperacao import (
+    CandidataRevisao,
     CitacaoRecuperada,
     EstadoRecuperacao,
     EvidenciaRecuperada,
@@ -42,8 +43,25 @@ def adaptar_resultado_ferramenta_recuperacao(
         raise TypeError("evidencias devem ser EvidenciaRecuperada")
     if any(not isinstance(item, CitacaoRecuperada) for item in resultado.citacoes):
         raise TypeError("citacoes devem ser CitacaoRecuperada")
+    if any(not isinstance(item, CandidataRevisao) for item in resultado.candidatas_revisao):
+        raise TypeError("candidatas_revisao devem ser CandidataRevisao")
+
+    if resultado.citacoes != tuple(c for evidencia in resultado.evidencias for c in evidencia.citacoes):
+        raise ValueError("citacoes devem corresponder as evidencias aceitas")
 
     if resultado.status is StatusFerramenta.SUCESSO:
+        if resultado.candidatas_revisao:
+            if not resultado.evidencias:
+                raise ValueError("candidatas exigem evidencias aceitas ou revisao explicita")
+            return ResultadoRecuperacao(
+                EstadoRecuperacao.REVISAO_NECESSARIA,
+                evidencias=tuple(resultado.evidencias),
+                citacoes=tuple(resultado.citacoes),
+                candidatas_revisao=tuple(resultado.candidatas_revisao),
+                revisao_necessaria=True,
+                motivo="revisao humana necessaria",
+                detalhes=_detalhes(resultado),
+            )
         if not resultado.evidencias:
             if resultado.citacoes:
                 raise ValueError("sucesso sem evidencias nao pode conter citacoes")
@@ -60,10 +78,28 @@ def adaptar_resultado_ferramenta_recuperacao(
             detalhes=_detalhes(resultado),
         )
 
-    if resultado.evidencias or resultado.citacoes:
-        raise ValueError("falha ou revisao nao podem expor evidencias aceitas")
     if resultado.erro is None:
         raise ValueError("resultado nao utilizavel exige erro estruturado")
+    if resultado.status is StatusFerramenta.FALHA and (
+        resultado.evidencias or resultado.citacoes or resultado.candidatas_revisao
+    ):
+        raise ValueError("falha nao pode expor evidencias ou candidatas")
+    if (
+        resultado.status is StatusFerramenta.REVISAO_HUMANA
+        and not resultado.candidatas_revisao
+        and (resultado.evidencias or resultado.citacoes)
+    ):
+        raise ValueError("revisao sem candidatas nao pode expor evidencias")
+    if resultado.status is StatusFerramenta.REVISAO_HUMANA and resultado.candidatas_revisao:
+        return ResultadoRecuperacao(
+            EstadoRecuperacao.REVISAO_NECESSARIA,
+            evidencias=tuple(resultado.evidencias),
+            citacoes=tuple(resultado.citacoes),
+            candidatas_revisao=tuple(resultado.candidatas_revisao),
+            revisao_necessaria=True,
+            motivo=resultado.erro.mensagem,
+            detalhes=_detalhes(resultado, resultado.erro),
+        )
     estado = (
         EstadoRecuperacao.NAO_CONFIAVEL
         if resultado.status is StatusFerramenta.FALHA

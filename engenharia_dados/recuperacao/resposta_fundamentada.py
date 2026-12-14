@@ -41,6 +41,8 @@ def construir_resposta_fundamentada(
     """Constrói resposta somente quando o estado de recuperação é explícito."""
     if not isinstance(resultado, ResultadoRecuperacao):
         raise TypeError("resultado deve ser ResultadoRecuperacao")
+    if resultado.candidatas_revisao and not resultado.evidencias:
+        raise ValueError("candidatas sem evidencias aceitas nao podem fundamentar resposta")
     return RespostaFundamentada(
         texto=texto,
         resultado=resultado,
