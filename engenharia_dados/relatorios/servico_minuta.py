@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
 from engenharia_dados.identidade.serializacao_canonica import canonical_json_bytes
@@ -19,6 +21,87 @@ class ProvedorTexto(Protocol):
     def gerar(self, instrucao: str) -> str:
         """Gera texto sem conhecer os contratos de indicadores."""
         ...
+
+
+_NUMERO = re.compile(
+    r"(?<![\w])[-+]?(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)(?:\s*%)?"
+)
+
+
+def _formas_numero(valor: str) -> set[Decimal]:
+    percentual = valor.rstrip().endswith("%")
+    limpo = valor.rstrip().removesuffix("%").replace(" ", "")
+    formas = {limpo}
+    if "," in limpo and "." in limpo:
+        separador_decimal = "," if limpo.rfind(",") > limpo.rfind(".") else "."
+        separador_milhar = "." if separador_decimal == "," else ","
+        formas.add(limpo.replace(separador_milhar, "").replace(separador_decimal, "."))
+    elif "," in limpo:
+        formas.add(limpo.replace(".", "").replace(",", "."))
+        if len(limpo.rsplit(",", 1)[-1]) == 3:
+            formas.add(limpo.replace(",", ""))
+    elif "." in limpo:
+        formas.add(limpo.replace(",", "").replace(".", "."))
+        if len(limpo.rsplit(".", 1)[-1]) == 3:
+            formas.add(limpo.replace(".", ""))
+    resultado: set[Decimal] = set()
+    for forma in formas:
+        try:
+            numero = Decimal(forma)
+        except InvalidOperation:
+            continue
+        resultado.add(numero)
+        if percentual:
+            resultado.add(numero / Decimal(100))
+    return resultado
+
+
+def _numeros_snapshot(snapshot: SnapshotIndicadores) -> set[Decimal]:
+    numeros: set[Decimal] = set()
+
+    def visitar(valor):
+        if isinstance(valor, bool) or valor is None:
+            return
+        if isinstance(valor, (int, float)):
+            try:
+                numero = Decimal(str(valor))
+            except InvalidOperation:
+                return
+            numeros.add(numero)
+            numeros.add(numero * Decimal(100))
+        elif isinstance(valor, str):
+            data = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", valor)
+            if data:
+                numeros.update(Decimal(parte) for parte in data.groups())
+        elif isinstance(valor, dict):
+            for item in valor.values():
+                visitar(item)
+        elif isinstance(valor, (list, tuple)):
+            for item in valor:
+                visitar(item)
+
+    visitar(snapshot.indicadores)
+    visitar(snapshot.denominadores)
+    for data in (snapshot.periodo.inicio, snapshot.periodo.fim):
+        numeros.update((Decimal(data.year), Decimal(data.month), Decimal(data.day)))
+    return numeros
+
+
+def _narrativa_exige_revisao(
+    snapshot: SnapshotIndicadores, texto: str, limitacoes: tuple[str, ...] = ()
+) -> bool:
+    """Verifica números de forma determinística; não valida tendências ou causalidade.
+
+    Números em limitações só são aceitos quando também têm respaldo no snapshot.
+    Casos ambíguos permanecem marcados para revisão humana.
+    """
+    numeros_snapshot = _numeros_snapshot(snapshot)
+    numeros_limitacoes_com_respaldo: set[Decimal] = set()
+    for limitacao in limitacoes:
+        for token in _NUMERO.findall(limitacao):
+            numeros_limitacoes_com_respaldo.update(_formas_numero(token) & numeros_snapshot)
+    permitidos = numeros_snapshot | numeros_limitacoes_com_respaldo
+    return any(not (_formas_numero(token) & permitidos) for token in _NUMERO.findall(texto))
 
 
 def _json_snapshot(snapshot: SnapshotIndicadores, limitacoes: tuple[str, ...]) -> str:
@@ -64,7 +147,11 @@ def gerar_minuta_gerencial(
         snapshot=snapshot,
         texto=texto,
         limitacoes=limitacoes,
-        revisao_necessaria=snapshot.revisao_necessaria or snapshot.estado is EstadoIndicadores.AUSENTE,
+        revisao_necessaria=(
+            snapshot.revisao_necessaria
+            or snapshot.estado is EstadoIndicadores.AUSENTE
+            or _narrativa_exige_revisao(snapshot, texto, limitacoes)
+        ),
     )
 
 
@@ -101,5 +188,9 @@ def gerar_minuta_gerencial_estruturada(
         snapshot=snapshot,
         texto=resposta.texto,
         limitacoes=limitacoes,
-        revisao_necessaria=snapshot.revisao_necessaria or snapshot.estado is EstadoIndicadores.AUSENTE,
+        revisao_necessaria=(
+            snapshot.revisao_necessaria
+            or snapshot.estado is EstadoIndicadores.AUSENTE
+            or _narrativa_exige_revisao(snapshot, resposta.texto, limitacoes)
+        ),
     )

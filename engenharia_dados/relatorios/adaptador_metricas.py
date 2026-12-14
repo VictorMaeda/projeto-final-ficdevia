@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Any
@@ -28,6 +29,30 @@ _CAMPOS = frozenset(
     }
 )
 _CAMPOS_CHAVE = ("data_ref", "categoria", "situacao", "canal_origem")
+_CAMPOS_CATEGORICOS = ("categoria", "situacao", "canal_origem")
+_CAMPOS_TOTAIS = (
+    "total_solicitacoes",
+    "total_duplicadas_evitadas",
+    "total_pendencias",
+    "total_dados_ausentes",
+    "denominador_total",
+)
+
+
+def _validar_metrica(nome: str, valor: Any) -> None:
+    if valor is None:
+        return
+    if nome in _CAMPOS_TOTAIS:
+        if isinstance(valor, bool) or not isinstance(valor, int):
+            raise TypeError(f"{nome} deve ser inteiro ou None")
+        if valor < 0:
+            raise ValueError(f"{nome} nao pode ser negativo")
+        return
+    if nome == "tempo_medio_processamento_ms":
+        if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+            raise TypeError(f"{nome} deve ser numero ou None")
+        if not math.isfinite(valor):
+            raise ValueError(f"{nome} deve ser finito")
 
 
 def adaptar_metricas_gold(
@@ -61,6 +86,13 @@ def adaptar_metricas_gold(
         data_ref = registro["data_ref"]
         if not isinstance(data_ref, date):
             raise TypeError("data_ref deve ser date")
+        if not periodo.inicio <= data_ref <= periodo.fim:
+            raise ValueError("data_ref deve pertencer ao periodo declarado")
+        for nome in _CAMPOS_CATEGORICOS:
+            if not isinstance(registro[nome], str) or not registro[nome].strip():
+                raise TypeError(f"{nome} deve ser texto nao vazio")
+        for nome in _CAMPOS_TOTAIS + ("tempo_medio_processamento_ms",):
+            _validar_metrica(nome, registro[nome])
         linha = dict(registro)
         linha["data_ref"] = data_ref.isoformat()
         normalizados.append(linha)

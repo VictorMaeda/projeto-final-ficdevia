@@ -71,6 +71,49 @@ def test_campos_desconhecidos_ou_ausentes_sao_rejeitados():
         adaptar_metricas_gold((registro,), **_args())
 
 
+@pytest.mark.parametrize("campo", ["categoria", "situacao", "canal_origem"])
+def test_dimensao_categorica_ausente_e_rejeitada(campo):
+    registro = _registro()
+    del registro[campo]
+    with pytest.raises(ValueError):
+        adaptar_metricas_gold((registro,), **_args())
+
+
+@pytest.mark.parametrize(
+    "campo, valor",
+    [
+        ("categoria", None),
+        ("categoria", 7),
+        ("categoria", "   "),
+        ("situacao", None),
+        ("situacao", 7),
+        ("situacao", "   "),
+        ("canal_origem", None),
+        ("canal_origem", 7),
+        ("canal_origem", "   "),
+    ],
+)
+def test_dimensao_categorica_invalida_e_rejeitada(campo, valor):
+    with pytest.raises(TypeError):
+        adaptar_metricas_gold((_registro(**{campo: valor}),), **_args())
+
+
+@pytest.mark.parametrize(
+    "alteracao",
+    [
+        {"total_solicitacoes": 1.5},
+        {"denominador_total": True},
+        {"tempo_medio_processamento_ms": float("nan")},
+        {"tempo_medio_processamento_ms": float("inf")},
+        {"denominador_total": -1},
+        {"data_ref": date(2025, 12, 31)},
+    ],
+)
+def test_rejeita_tipo_valor_nao_finito_ou_data_fora_do_periodo(alteracao):
+    with pytest.raises((TypeError, ValueError)):
+        adaptar_metricas_gold((_registro(**alteracao),), **_args())
+
+
 def test_entradas_nao_sao_mutadas_e_nao_ha_session():
     registro = _registro()
     adaptar_metricas_gold((registro,), **_args())

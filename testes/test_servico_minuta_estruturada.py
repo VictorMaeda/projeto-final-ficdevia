@@ -79,6 +79,63 @@ def test_snapshot_ausente_nao_aceita_indicadores_e_preserva_revisao():
         gerar_minuta_gerencial_estruturada(snapshot, ProvedorFake(invalida))
 
 
+@pytest.mark.parametrize("texto", ["Total: 99", "Taxa: 99,9%", "Saldo: -4"])
+def test_numeros_nao_presentes_no_snapshot_exigem_revisao(texto):
+    snapshot = _snapshot({"total": 2, "taxa": 0.5}, denominadores={"total": 2})
+    resposta = RespostaMinutaEstruturada(texto, {"total": 2, "taxa": 0.5})
+    minuta = gerar_minuta_gerencial_estruturada(snapshot, ProvedorFake(resposta))
+    assert minuta.revisao_necessaria is True
+
+
+def test_numeros_presentes_percentual_data_e_negativo_nao_sao_rejeitados():
+    snapshot = _snapshot(
+        {"total": -4, "taxa": 0.5, "data": "2026-01-15"},
+        denominadores={"total": 2},
+    )
+    resposta = RespostaMinutaEstruturada(
+        "Total: -4; taxa: 50%; periodo 2026-01-15; denominador 2",
+        {"total": -4, "taxa": 0.5, "data": "2026-01-15"},
+    )
+    minuta = gerar_minuta_gerencial_estruturada(snapshot, ProvedorFake(resposta))
+    assert minuta.revisao_necessaria is False
+
+
+def test_numero_relacionado_em_limitacao_e_preservado_sem_revisao():
+    indicadores = {"total": 2, "taxa": 0.5}
+    denominadores = {"total": 2}
+    snapshot = _snapshot(indicadores, denominadores=denominadores)
+    limitacoes = ("O limite operacional aplicado foi 2 registros.",)
+    resposta = RespostaMinutaEstruturada(
+        "Total: 2; limite operacional: 2 registros.",
+        {"total": 2, "taxa": 0.5},
+    )
+
+    minuta = gerar_minuta_gerencial_estruturada(
+        snapshot,
+        ProvedorFake(resposta),
+        limitacoes=limitacoes,
+    )
+
+    assert minuta.revisao_necessaria is False
+    assert minuta.snapshot is snapshot
+    assert minuta.limitacoes == limitacoes
+    assert snapshot.indicadores == indicadores
+    assert snapshot.denominadores == denominadores
+
+
+def test_numero_nao_relacionado_em_limitacao_nao_e_liberado():
+    snapshot = _snapshot({"total": 2}, denominadores={"total": 2})
+    resposta = RespostaMinutaEstruturada("Código externo 999.", {"total": 2})
+
+    minuta = gerar_minuta_gerencial_estruturada(
+        snapshot,
+        ProvedorFake(resposta),
+        limitacoes=("Código externo 999 não faz parte do snapshot.",),
+    )
+
+    assert minuta.revisao_necessaria is True
+
+
 @pytest.mark.parametrize("resposta", [None, "texto", {"texto": "ok"}])
 def test_rejeita_resposta_fora_do_contrato(resposta):
     with pytest.raises(TypeError):
