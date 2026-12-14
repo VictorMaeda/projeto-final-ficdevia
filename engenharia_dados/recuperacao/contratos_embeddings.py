@@ -7,6 +7,7 @@ dimensão é declarada pelo chamador e deve ser confirmada pelo provedor.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -69,6 +70,56 @@ class RespostaEmbeddings:
             raise ErroContratoEmbedding("vetores deve ser tupla não vazia")
         for vetor in self.vetores:
             _vetor(vetor, self.dimensoes)
+
+
+@dataclass(frozen=True)
+class SolicitacaoEmbeddingTrecho:
+    """Identidade e conteúdo efetivo de um trecho físico."""
+
+    trecho_id: int
+    conteudo: str
+    versao_segmentacao: str
+    sha256: str | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.trecho_id, bool) or not isinstance(self.trecho_id, int):
+            raise ErroContratoEmbedding("trecho_id deve ser inteiro")
+        if self.trecho_id < 1:
+            raise ErroContratoEmbedding("trecho_id deve ser positivo")
+        if not isinstance(self.conteudo, str) or not self.conteudo.strip():
+            raise ErroContratoEmbedding("conteudo do trecho deve ser texto não vazio")
+        if not isinstance(self.versao_segmentacao, str) or not self.versao_segmentacao.strip():
+            raise ErroContratoEmbedding("versao_segmentacao deve ser texto não vazio")
+        if self.sha256 is not None and (
+            not isinstance(self.sha256, str)
+            or re.fullmatch(r"[0-9a-fA-F]{64}", self.sha256) is None
+        ):
+            raise ErroContratoEmbedding("sha256 do trecho deve ser hexadecimal de 64 caracteres")
+
+
+@dataclass(frozen=True)
+class EmbeddingTrecho:
+    """Vetor associado explicitamente a um trecho físico."""
+
+    trecho_id: int
+    sha256: str | None
+    modelo_codigo: str
+    dimensoes: int
+    vetor: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        if isinstance(self.trecho_id, bool) or not isinstance(self.trecho_id, int):
+            raise ErroContratoEmbedding("trecho_id deve ser inteiro")
+        if self.trecho_id < 1:
+            raise ErroContratoEmbedding("trecho_id deve ser positivo")
+        if self.sha256 is not None and (
+            not isinstance(self.sha256, str)
+            or re.fullmatch(r"[0-9a-fA-F]{64}", self.sha256) is None
+        ):
+            raise ErroContratoEmbedding("sha256 do trecho deve ser hexadecimal de 64 caracteres")
+        _modelo(self.modelo_codigo)
+        _dimensao(self.dimensoes)
+        _vetor(self.vetor, self.dimensoes)
 
 
 @runtime_checkable

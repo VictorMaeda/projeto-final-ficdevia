@@ -15,10 +15,12 @@ from .consulta_vetorial import (
     TrechoVetorial,
 )
 from .contratos_embeddings import (
+    EmbeddingTrecho,
     ErroContratoEmbedding,
     ProvedorEmbeddings,
     RespostaEmbeddings,
     SolicitacaoEmbedding,
+    SolicitacaoEmbeddingTrecho,
 )
 from .contratos_recuperacao import (
     CandidataRevisao,
@@ -41,7 +43,7 @@ from .provedor_embeddings import ProvedorOpenAIEmbeddings
 from .recuperador_vetorial import RecuperadorVetorialMemoria
 from .resposta_fundamentada import RespostaFundamentada, construir_resposta_fundamentada
 from .selecao import selecionar_evidencias
-from .servico_embeddings import EmbeddingChunk, gerar_embeddings_chunks
+from .servico_embeddings import EmbeddingChunk, gerar_embeddings_chunks, gerar_embeddings_trechos
 
 __all__ = [
     "AdaptadorConsultaVetorial",
@@ -51,6 +53,7 @@ __all__ = [
     "CitacaoRecuperada",
     "DecisaoElegibilidade",
     "EmbeddingChunk",
+    "EmbeddingTrecho",
     "EntradaRecuperacao",
     "ErroContratoEmbedding",
     "EstadoRecuperacao",
@@ -69,6 +72,7 @@ __all__ = [
     "SnapshotEvidenciaRecuperacao",
     "SolicitacaoConsultaVetorial",
     "SolicitacaoEmbedding",
+    "SolicitacaoEmbeddingTrecho",
     "TrechoVetorial",
     "adaptar_resultado_ferramenta_recuperacao",
     "adaptar_snapshot_evidencia",
@@ -76,6 +80,7 @@ __all__ = [
     "avaliar_elegibilidade",
     "construir_resposta_fundamentada",
     "gerar_embeddings_chunks",
+    "gerar_embeddings_trechos",
     "promover_trechos_com_proveniencia",
     "selecionar_evidencias",
 ]

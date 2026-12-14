@@ -1,3 +1,4 @@
+from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +9,9 @@ from engenharia_dados.recuperacao import (
     ProvedorOpenAIEmbeddings,
     RespostaEmbeddings,
     SolicitacaoEmbedding,
+    SolicitacaoEmbeddingTrecho,
     gerar_embeddings_chunks,
+    gerar_embeddings_trechos,
 )
 
 
@@ -121,3 +124,74 @@ def test_provider_openai_valida_ordem_e_resposta_sem_rede():
         SolicitacaoEmbedding(("a", "b"), "modelo-v1", 2)
     )
     assert resposta.vetores == ((1.0, 2.0), (3.0, 4.0))
+
+
+def _trecho(trecho_id: int, conteudo: str = "texto físico") -> SolicitacaoEmbeddingTrecho:
+    return SolicitacaoEmbeddingTrecho(
+        trecho_id=trecho_id,
+        conteudo=conteudo,
+        sha256=sha256(conteudo.encode("utf-8")).hexdigest(),
+        versao_segmentacao="rf05-v1",
+    )
+
+
+def test_servico_trechos_preserva_ids_ordem_e_hash():
+    trechos = (_trecho(11, "primeiro"), _trecho(12, "segundo"))
+    provedor = _FalsoProvedor(((1.0, 2.0), (3.0, 4.0)))
+    resultado = gerar_embeddings_trechos(trechos, provedor, modelo_codigo="m", dimensoes=2)
+    assert [item.trecho_id for item in resultado] == [11, 12]
+    assert [item.sha256 for item in resultado] == [trecho.sha256 for trecho in trechos]
+    assert [item.vetor for item in resultado] == [(1.0, 2.0), (3.0, 4.0)]
+    assert provedor.solicitacao.textos == ("primeiro", "segundo")
+
+
+def test_servico_trechos_rejeita_ids_duplicados():
+    trecho = _trecho(11)
+    with pytest.raises(ErroContratoEmbedding, match="duplicado"):
+        gerar_embeddings_trechos((trecho, trecho), _FalsoProvedor(((1.0, 2.0),) * 2), modelo_codigo="m", dimensoes=2)
+
+
+def test_servico_trechos_rejeita_colecao_vazia():
+    with pytest.raises((ValueError, TypeError, ErroContratoEmbedding)):
+        gerar_embeddings_trechos((), _FalsoProvedor(((1.0, 2.0),)), modelo_codigo="m", dimensoes=2)
+
+
+def test_contrato_trecho_rejeita_conteudo_vazio():
+    with pytest.raises(ErroContratoEmbedding, match="trecho"):
+        SolicitacaoEmbeddingTrecho(11, " ", "rf05-v1")
+
+
+def test_servico_trechos_rejeita_hash_incompativel():
+    trecho = SolicitacaoEmbeddingTrecho(11, "texto", "rf05-v1", "a" * 64)
+    with pytest.raises(ErroContratoEmbedding, match="sha256"):
+        gerar_embeddings_trechos((trecho,), _FalsoProvedor(((1.0, 2.0),)), modelo_codigo="m", dimensoes=2)
+
+
+def test_servico_trechos_reutiliza_um_provider_para_trechos_do_mesmo_chunk():
+    trechos = (_trecho(11, "parte um"), _trecho(12, "parte dois"))
+    provedor = _FalsoProvedor(((1.0, 2.0), (3.0, 4.0)))
+    resultado = gerar_embeddings_trechos(trechos, provedor, modelo_codigo="m", dimensoes=2)
+    assert len(resultado) == 2
+    assert {item.trecho_id for item in resultado} == {11, 12}
+
+
+@pytest.mark.parametrize(
+    "vetores",
+    [((1.0, 2.0),), ((1.0,),), ((float("nan"), 2.0),)],
+)
+def test_servico_trechos_rejeita_respostas_inconsistentes(vetores):
+    with pytest.raises((ErroContratoEmbedding, TypeError)):
+        gerar_embeddings_trechos((_trecho(11), _trecho(12)), _FalsoProvedor(vetores), modelo_codigo="m", dimensoes=2)
+
+
+def test_servico_trechos_nao_muta_entradas_e_propagada_falha():
+    trecho = _trecho(11)
+    original = (trecho.trecho_id, trecho.conteudo, trecho.sha256, trecho.versao_segmentacao)
+
+    class ProvedorFalho:
+        def gerar(self, solicitacao):
+            raise RuntimeError("provider indisponível")
+
+    with pytest.raises(RuntimeError, match="provider indisponível"):
+        gerar_embeddings_trechos((trecho,), ProvedorFalho(), modelo_codigo="m", dimensoes=2)
+    assert (trecho.trecho_id, trecho.conteudo, trecho.sha256, trecho.versao_segmentacao) == original
