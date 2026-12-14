@@ -39,6 +39,7 @@ from .politica_elegibilidade import (
     SnapshotElegibilidade,
     avaliar_elegibilidade,
 )
+from .ponte_consulta_textual import PonteConsultaTextual
 from .provedor_embeddings import ProvedorOpenAIEmbeddings
 from .recuperador_vetorial import RecuperadorVetorialMemoria
 from .repositorio_embeddings import (
@@ -78,6 +79,7 @@ __all__ = [
     "ModeloEmbeddingNaoEncontrado",
     "MotivoElegibilidade",
     "MotivoRevisao",
+    "PonteConsultaTextual",
     "ProvedorEmbeddings",
     "ProvedorOpenAIEmbeddings",
     "ProvenienciaTrecho",
