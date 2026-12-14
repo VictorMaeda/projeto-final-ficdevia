@@ -14,7 +14,7 @@ import time
 import uuid
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import bindparam, create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,8 +23,12 @@ from engenharia_dados.recuperacao import (
     EmbeddingLegadoNaoVerificado,
     EmbeddingTrecho,
     ErroContratoEmbedding,
+    HashEmbeddingIncompativel,
     ModeloEmbeddingNaoEncontrado,
     RepositorioEmbeddings,
+    RespostaEmbeddings,
+    SolicitacaoEmbeddingTrecho,
+    gerar_embeddings_trechos,
 )
 
 URL_ENV = "RF05_PG_EMBEDDINGS_URL"
@@ -268,6 +272,24 @@ def _embedding(dados, *, sha256=None, dimensoes=2, vetor=(1.0, 2.0)):
     )
 
 
+class _ProvedorIntegracao:
+    def __init__(self, vetores=((1.0, 2.0),)):
+        self.vetores = vetores
+        self.chamadas = 0
+        self.solicitacoes = []
+
+    def gerar(self, solicitacao):
+        self.chamadas += 1
+        self.solicitacoes.append(solicitacao)
+        return RespostaEmbeddings(solicitacao.modelo_codigo, solicitacao.dimensoes, self.vetores)
+
+
+def _solicitacao_trecho(dados):
+    return SolicitacaoEmbeddingTrecho(
+        dados["ids"]["trecho"], dados["conteudo"], "rf05-test-v1", dados["sha256"]
+    )
+
+
 def _session(engine):
     return Session(engine)
 
@@ -290,6 +312,197 @@ def test_persistencia_basica_preserva_vetor_modelo_dimensao_e_hash(postgres_engi
         assert row.embedding.replace(" ", "") in {"[1,2]", "[1.0,2.0]"}
         assert row.conteudo_sha256 == dados_sinteticos["sha256"]
     finally:
+        sessao.close()
+
+
+def test_integracao_geracao_real_e_persistencia_preserva_ordem(postgres_engine, dados_sinteticos):
+    sessao = _session(postgres_engine)
+    ids_extras = [100_000_000 + (uuid.uuid4().int % 800_000_000) for _ in range(2)]
+    registros = []
+    try:
+        for indice, trecho_id in enumerate(ids_extras, start=1):
+            conteudo = f"trecho adicional {indice}-{uuid.uuid4().hex}"
+            sha256 = hashlib.sha256(conteudo.encode("utf-8")).hexdigest()
+            registros.append((trecho_id, conteudo, sha256))
+            with postgres_engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "INSERT INTO public.acervo_trechos "
+                        "(id, elemento_id, ordem, conteudo, referencia_origem, sha256, versao_segmentacao) "
+                        "OVERRIDING SYSTEM VALUE VALUES (:id, :elemento, :ordem, :conteudo, :origem, :sha, 'rf05-test-v1')"
+                    ),
+                    {
+                        "id": trecho_id,
+                        "elemento": dados_sinteticos["ids"]["elemento"],
+                        "ordem": indice,
+                        "conteudo": conteudo,
+                        "origem": f"teste/lote-{trecho_id}",
+                        "sha": sha256,
+                    },
+                )
+        entradas = [
+            _solicitacao_trecho(dados_sinteticos),
+            *(
+                SolicitacaoEmbeddingTrecho(trecho_id, conteudo, "rf05-test-v1", sha256)
+                for trecho_id, conteudo, sha256 in registros
+            ),
+        ]
+        vetores = ((1.0, 2.0), (3.0, 4.0), (5.0, 6.0))
+        provedor = _ProvedorIntegracao(vetores)
+        gerados = gerar_embeddings_trechos(
+            tuple(entradas), provedor,
+            modelo_codigo=dados_sinteticos["modelo"], dimensoes=2,
+        )
+        resultado = RepositorioEmbeddings(sessao).persistir(gerados)
+        sessao.commit()
+        assert provedor.chamadas == 1
+        assert provedor.solicitacoes[0].textos == tuple(entrada.conteudo for entrada in entradas)
+        assert [item.trecho_id for item in gerados] == [entrada.trecho_id for entrada in entradas]
+        assert [item.vetor for item in gerados] == list(vetores)
+        assert resultado.inseridos == tuple(entrada.trecho_id for entrada in entradas)
+        row = sessao.execute(
+            text(
+                "SELECT trecho_id, modelo_codigo, dimensoes, conteudo_sha256 "
+                "FROM public.acervo_embeddings WHERE trecho_id = :id"
+            ),
+            {"id": dados_sinteticos["ids"]["trecho"]},
+        ).one()
+        assert (row.trecho_id, row.modelo_codigo, row.dimensoes, row.conteudo_sha256) == (
+            dados_sinteticos["ids"]["trecho"], dados_sinteticos["modelo"], 2, dados_sinteticos["sha256"]
+        )
+        rows = sessao.execute(
+            text(
+                "SELECT trecho_id, modelo_codigo, dimensoes, conteudo_sha256 "
+                "FROM public.acervo_embeddings WHERE trecho_id IN :ids"
+            ).bindparams(bindparam("ids", expanding=True)),
+            {"ids": [entrada.trecho_id for entrada in entradas]},
+        ).all()
+        por_id = {row.trecho_id: row for row in rows}
+        assert set(por_id) == {entrada.trecho_id for entrada in entradas}
+        assert [por_id[entrada.trecho_id].conteudo_sha256 for entrada in entradas] == [
+            entrada.sha256 for entrada in entradas
+        ]
+        assert all(
+            por_id[entrada.trecho_id].modelo_codigo == dados_sinteticos["modelo"]
+            and por_id[entrada.trecho_id].dimensoes == 2
+            for entrada in entradas
+        )
+    finally:
+        with postgres_engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM public.acervo_embeddings WHERE trecho_id IN :ids")
+                .bindparams(bindparam("ids", expanding=True)),
+                {"ids": ids_extras},
+            )
+            connection.execute(
+                text("DELETE FROM public.acervo_trechos WHERE id IN :ids")
+                .bindparams(bindparam("ids", expanding=True)),
+                {"ids": ids_extras},
+            )
+        sessao.rollback()
+        sessao.close()
+
+
+def test_integracao_geracao_e_persistencia_e_idempotente(postgres_engine, dados_sinteticos):
+    sessao = _session(postgres_engine)
+    try:
+        solicitacao = (_solicitacao_trecho(dados_sinteticos),)
+        provedor = _ProvedorIntegracao()
+        repo = RepositorioEmbeddings(sessao)
+        primeiro = repo.persistir(
+            gerar_embeddings_trechos(solicitacao, provedor, modelo_codigo=dados_sinteticos["modelo"], dimensoes=2)
+        )
+        sessao.commit()
+        segundo = repo.persistir(
+            gerar_embeddings_trechos(solicitacao, provedor, modelo_codigo=dados_sinteticos["modelo"], dimensoes=2)
+        )
+        sessao.commit()
+        assert primeiro.inseridos == (dados_sinteticos["ids"]["trecho"],)
+        assert segundo.ja_persistidos == (dados_sinteticos["ids"]["trecho"],)
+        assert provedor.chamadas == 2
+        assert sessao.execute(
+            text("SELECT count(*) FROM public.acervo_embeddings WHERE trecho_id = :id"),
+            {"id": dados_sinteticos["ids"]["trecho"]},
+        ).scalar_one() == 1
+    finally:
+        sessao.rollback()
+        sessao.close()
+
+
+def test_integracao_falha_do_provider_nao_chama_persistencia(postgres_engine, dados_sinteticos):
+    class ProvedorFalho:
+        def gerar(self, solicitacao):
+            raise RuntimeError("provider indisponivel")
+
+    sessao = _session(postgres_engine)
+    persistencia_chamada = False
+    try:
+        with pytest.raises(RuntimeError, match="provider"):
+            gerados = gerar_embeddings_trechos(
+                (_solicitacao_trecho(dados_sinteticos),), ProvedorFalho(),
+                modelo_codigo=dados_sinteticos["modelo"], dimensoes=2,
+            )
+            persistencia_chamada = True
+            RepositorioEmbeddings(sessao).persistir(gerados)
+        assert persistencia_chamada is False
+        assert sessao.execute(
+            text("SELECT count(*) FROM public.acervo_embeddings WHERE trecho_id = :id"),
+            {"id": dados_sinteticos["ids"]["trecho"]},
+        ).scalar_one() == 0
+    finally:
+        sessao.rollback()
+        sessao.close()
+
+
+def test_integracao_rollback_externo_remove_embedding_gerado(postgres_engine, dados_sinteticos):
+    sessao = _session(postgres_engine)
+    verificacao = _session(postgres_engine)
+    try:
+        gerados = gerar_embeddings_trechos(
+            (_solicitacao_trecho(dados_sinteticos),), _ProvedorIntegracao(),
+            modelo_codigo=dados_sinteticos["modelo"], dimensoes=2,
+        )
+        RepositorioEmbeddings(sessao).persistir(gerados)
+        assert verificacao.execute(
+            text("SELECT count(*) FROM public.acervo_embeddings WHERE trecho_id = :id"),
+            {"id": dados_sinteticos["ids"]["trecho"]},
+        ).scalar_one() == 0
+        sessao.rollback()
+        assert verificacao.execute(
+            text("SELECT count(*) FROM public.acervo_embeddings WHERE trecho_id = :id"),
+            {"id": dados_sinteticos["ids"]["trecho"]},
+        ).scalar_one() == 0
+    finally:
+        sessao.rollback()
+        verificacao.rollback()
+        sessao.close()
+        verificacao.close()
+
+
+def test_integracao_hash_do_trecho_alterado_e_rejeitado(postgres_engine, dados_sinteticos):
+    sessao = _session(postgres_engine)
+    try:
+        sessao.execute(
+            text("UPDATE public.acervo_trechos SET conteudo = :conteudo, sha256 = :sha WHERE id = :id"),
+            {"conteudo": "conteudo alterado", "sha": "f" * 64, "id": dados_sinteticos["ids"]["trecho"]},
+        )
+        sessao.commit()
+        gerados = gerar_embeddings_trechos(
+            (_solicitacao_trecho(dados_sinteticos),), _ProvedorIntegracao(),
+            modelo_codigo=dados_sinteticos["modelo"], dimensoes=2,
+        )
+        with pytest.raises(HashEmbeddingIncompativel):
+            RepositorioEmbeddings(sessao).persistir(gerados)
+        sessao.rollback()
+        assert sessao.execute(
+            text(
+                "SELECT count(*) FROM public.acervo_embeddings "
+                "WHERE trecho_id = :id AND modelo_codigo = :modelo"
+            ),
+            {"id": dados_sinteticos["ids"]["trecho"], "modelo": dados_sinteticos["modelo"]},
+        ).scalar_one() == 0
+    finally:
+        sessao.rollback()
         sessao.close()
 
 
