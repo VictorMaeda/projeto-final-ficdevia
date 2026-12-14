@@ -35,6 +35,7 @@ class _ImmutableList(list):
 
 class EstadoRecuperacao(StrEnum):
     EVIDENCIA = "evidencia"
+    REVISAO_NECESSARIA = "revisao_necessaria"
     AUSENCIA = "ausencia"
     NAO_CONFIAVEL = "nao_confiavel"
     CONFLITO = "conflito"
@@ -183,7 +184,7 @@ class EvidenciaRecuperada:
     secao: str | None = None
     metadados: dict[str, JSONValue] = field(default_factory=dict)
     relevancia: float | None = None
-    servicos_relacionados: tuple[str, ...] = ()
+    servicos_relacionados: tuple[str, ...] | None = ()
     fonte_autorizada: bool = False
     fonte_vigente: bool = False
     fonte_confiavel: bool = False
@@ -203,17 +204,48 @@ class EvidenciaRecuperada:
         object.__setattr__(self, "metadados", _json_copiado(self.metadados, "metadados"))
         if self.relevancia is not None and (not isinstance(self.relevancia, (int, float)) or isinstance(self.relevancia, bool) or not math.isfinite(self.relevancia)):
             raise ValueError("relevancia deve ser numero finito ou None")
-        if not isinstance(self.servicos_relacionados, tuple) or any(
+        if self.servicos_relacionados is not None and (not isinstance(self.servicos_relacionados, tuple) or any(
             not isinstance(item, str) or not item.strip() for item in self.servicos_relacionados
-        ):
+        )):
             raise TypeError("servicos_relacionados deve ser tupla de textos nao vazios")
-        if len(set(self.servicos_relacionados)) != len(self.servicos_relacionados):
+        if self.servicos_relacionados is not None and len(set(self.servicos_relacionados)) != len(self.servicos_relacionados):
             raise ValueError("servicos_relacionados nao pode conter duplicidades")
         for nome in ("fonte_autorizada", "fonte_vigente", "fonte_confiavel"):
             if not isinstance(getattr(self, nome), bool):
                 raise TypeError(f"{nome} deve ser booleano")
         if not self.fonte_autorizada or not self.fonte_vigente or not self.fonte_confiavel:
             raise ValueError("evidencia aceita exige fonte autorizada, vigente e confiavel")
+
+
+class MotivoRevisao(StrEnum):
+    VIGENCIA_INDETERMINADA = "vigencia_indeterminada"
+    SERVICOS_INDISPONIVEIS = "servicos_indisponiveis"
+
+
+@dataclass(frozen=True)
+class CandidataRevisao:
+    versao_documento_id: int
+    chunk_id: str
+    generation_id: str
+    conteudo: str
+    citacoes: tuple[CitacaoRecuperada, ...]
+    motivo: MotivoRevisao
+
+    def __post_init__(self) -> None:
+        _id_positivo(self.versao_documento_id, "versao_documento_id")
+        _hash(self.chunk_id, "chunk_id")
+        _hash(self.generation_id, "generation_id")
+        if not isinstance(self.conteudo, str) or not self.conteudo:
+            raise ValueError("conteudo deve ser texto nao vazio")
+        if not isinstance(self.motivo, MotivoRevisao):
+            raise TypeError("motivo deve ser MotivoRevisao")
+        if not isinstance(self.citacoes, tuple) or not self.citacoes or any(
+            not isinstance(c, CitacaoRecuperada)
+            or c.chunk_id != self.chunk_id
+            or c.versao_documento_id != self.versao_documento_id
+            for c in self.citacoes
+        ):
+            raise ValueError("candidata exige citacoes coerentes")
 
 
 @dataclass(frozen=True)
@@ -224,6 +256,7 @@ class ResultadoRecuperacao:
     revisao_necessaria: bool = False
     motivo: str | None = None
     detalhes: dict[str, JSONValue] = field(default_factory=dict)
+    candidatas_revisao: tuple[CandidataRevisao, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.estado, EstadoRecuperacao):
@@ -237,6 +270,18 @@ class ResultadoRecuperacao:
         if self.motivo is not None and (not isinstance(self.motivo, str) or not self.motivo.strip()):
             raise ValueError("motivo deve ser texto nao vazio ou None")
         object.__setattr__(self, "detalhes", _json_copiado(self.detalhes, "detalhes"))
+        if not isinstance(self.candidatas_revisao, tuple) or any(
+            not isinstance(item, CandidataRevisao) for item in self.candidatas_revisao
+        ):
+            raise TypeError("candidatas_revisao deve ser tupla de CandidataRevisao")
+        if self.candidatas_revisao and self.estado is not EstadoRecuperacao.REVISAO_NECESSARIA:
+            raise ValueError("candidatas exigem estado de revisao")
+        if self.estado is EstadoRecuperacao.REVISAO_NECESSARIA:
+            if not self.candidatas_revisao or not self.revisao_necessaria or not self.motivo:
+                raise ValueError("revisao exige candidatas e motivo")
+            esperadas = tuple(c for evidencia in self.evidencias for c in evidencia.citacoes)
+            if self.citacoes != esperadas:
+                raise ValueError("citacoes devem corresponder as evidencias aceitas")
         if self.estado is EstadoRecuperacao.EVIDENCIA:
             if not self.evidencias or self.revisao_necessaria:
                 raise ValueError("estado evidencia exige evidencias e nao pode exigir revisao")

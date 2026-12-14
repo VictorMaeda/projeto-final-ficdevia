@@ -3,10 +3,12 @@ import math
 import pytest
 
 from engenharia_dados.recuperacao.contratos_recuperacao import (
+    CandidataRevisao,
     CitacaoRecuperada,
     EntradaRecuperacao,
     EstadoRecuperacao,
     EvidenciaRecuperada,
+    MotivoRevisao,
     ResultadoRecuperacao,
 )
 
@@ -76,6 +78,22 @@ def test_resultado_de_evidencia_exige_proveniencia_confiavel():
     assert resultado.estado is EstadoRecuperacao.EVIDENCIA
     with pytest.raises(ValueError):
         _evidencia(fonte_confiavel=False)
+
+
+def test_revisao_preserva_aceitas_e_candidatas_separadas():
+    candidata = CandidataRevisao(1, HASH, "c" * 64, "texto", (_citacao(),), MotivoRevisao.VIGENCIA_INDETERMINADA)
+    resultado = ResultadoRecuperacao(
+        EstadoRecuperacao.REVISAO_NECESSARIA,
+        evidencias=(_evidencia(),), citacoes=(_citacao(),),
+        revisao_necessaria=True, motivo="vigência indeterminada",
+        candidatas_revisao=(candidata,),
+    )
+    assert resultado.evidencias == (_evidencia(),)
+    assert resultado.candidatas_revisao == (candidata,)
+    with pytest.raises(ValueError):
+        ResultadoRecuperacao(EstadoRecuperacao.EVIDENCIA, (_evidencia(),), (_citacao(),), candidatas_revisao=(candidata,))
+    with pytest.raises(ValueError):
+        CandidataRevisao(1, HASH, "c" * 64, "texto", (), MotivoRevisao.VIGENCIA_INDETERMINADA)
 
 
 def test_ausencia_e_conflito_exigem_estados_explicitos():

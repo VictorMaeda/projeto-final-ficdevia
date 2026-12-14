@@ -7,9 +7,11 @@ from collections.abc import Sequence
 from engenharia_dados.identidade.serializacao_canonica import canonical_json_bytes
 
 from .contratos_recuperacao import (
+    CandidataRevisao,
     EntradaRecuperacao,
     EstadoRecuperacao,
     EvidenciaRecuperada,
+    MotivoRevisao,
     ResultadoRecuperacao,
 )
 
@@ -37,11 +39,29 @@ def selecionar_evidencias(
 
     por_chunk: dict[str, tuple[object, EvidenciaRecuperada]] = {}
     unicos: list[EvidenciaRecuperada] = []
+    candidatas: list[CandidataRevisao] = []
     for candidato in filtrados:
         if not candidato.fonte_autorizada or not candidato.fonte_vigente or not candidato.fonte_confiavel:
             raise ValueError("candidato inelegivel nao pode ser selecionado")
-        if entrada.servico is not None and entrada.servico not in candidato.servicos_relacionados:
-            continue
+        if entrada.servico is not None:
+            if candidato.servicos_relacionados is None:
+                if not candidato.citacoes:
+                    return ResultadoRecuperacao(
+                        EstadoRecuperacao.NAO_CONFIAVEL,
+                        revisao_necessaria=True,
+                        motivo="servicos indisponiveis e citacoes ausentes",
+                    )
+                candidatas.append(CandidataRevisao(
+                    versao_documento_id=candidato.versao_documento_id,
+                    chunk_id=candidato.chunk_id,
+                    generation_id=candidato.generation_id,
+                    conteudo=candidato.conteudo,
+                    citacoes=candidato.citacoes,
+                    motivo=MotivoRevisao.SERVICOS_INDISPONIVEIS,
+                ))
+                continue
+            if entrada.servico not in candidato.servicos_relacionados:
+                continue
         chave_documental = (
             candidato.versao_documento_id,
             candidato.chunk_id,
@@ -74,6 +94,16 @@ def selecionar_evidencias(
             )
 
     selecionados = tuple(unicos[: entrada.limite])
+    if candidatas:
+        citacoes = tuple(c for evidencia in selecionados for c in evidencia.citacoes)
+        return ResultadoRecuperacao(
+            EstadoRecuperacao.REVISAO_NECESSARIA,
+            evidencias=selecionados,
+            citacoes=citacoes,
+            revisao_necessaria=True,
+            motivo="elegibilidade de candidatas indeterminada",
+            candidatas_revisao=tuple(candidatas[:entrada.limite]),
+        )
     if not selecionados:
         return ResultadoRecuperacao(
             EstadoRecuperacao.AUSENCIA,

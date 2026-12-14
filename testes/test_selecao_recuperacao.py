@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from engenharia_dados.recuperacao.adaptador_evidencia import (
@@ -13,6 +15,24 @@ from engenharia_dados.recuperacao.politica_elegibilidade import SnapshotElegibil
 from engenharia_dados.recuperacao.selecao import selecionar_evidencias
 
 HASH = "a" * 64
+
+
+@pytest.mark.parametrize(
+    ("servicos", "estado"),
+    [
+        (("SED01",), EstadoRecuperacao.EVIDENCIA),
+        (("OUTRO",), EstadoRecuperacao.AUSENCIA),
+        ((), EstadoRecuperacao.AUSENCIA),
+        (None, EstadoRecuperacao.NAO_CONFIAVEL),
+    ],
+)
+def test_selecao_distingue_servicos_conhecidos_e_indisponiveis(servicos, estado):
+    evidencia = replace(_evidencia(), servicos_relacionados=servicos)
+    resultado = selecionar_evidencias(EntradaRecuperacao("q", servico="SED01"), (evidencia,))
+    assert evidencia.servicos_relacionados == servicos
+    assert resultado.estado is estado
+    if servicos is None:
+        assert resultado.revisao_necessaria
 
 
 def _evidencia(**kwargs):
@@ -57,6 +77,21 @@ def test_filtro_por_servico_usa_somente_servicos_declarados():
     resultado = selecionar_evidencias(EntradaRecuperacao("q", servico="SED01"), (candidato,))
     assert resultado.estado is EstadoRecuperacao.EVIDENCIA
     assert resultado.evidencias == (candidato,)
+
+
+def test_servicos_indisponiveis_preservam_aceita_independente():
+    aceita = _evidencia(servicos_relacionados=("SED01",))
+    citacao = CitacaoRecuperada(1, "e" * 64, 3, "f" * 64, 0)
+    pendente = replace(
+        _evidencia(chunk_id="e" * 64, citacoes=(citacao,)),
+        servicos_relacionados=None,
+    )
+    resultado = selecionar_evidencias(EntradaRecuperacao("q", servico="SED01"), (aceita, pendente))
+    assert resultado.estado is EstadoRecuperacao.REVISAO_NECESSARIA
+    assert resultado.evidencias == (aceita,)
+    assert len(resultado.candidatas_revisao) == 1
+    assert resultado.candidatas_revisao[0].citacoes == (citacao,)
+    assert pendente not in resultado.evidencias
 
 
 def test_filtro_por_servico_combinado_com_fonte_e_versao():

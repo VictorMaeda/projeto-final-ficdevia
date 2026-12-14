@@ -16,13 +16,16 @@ from .consulta_vetorial import (
 )
 from .contratos_embeddings import ErroContratoEmbedding, RespostaEmbeddings, SolicitacaoEmbedding
 from .contratos_recuperacao import (
+    CandidataRevisao,
     CitacaoRecuperada,
     EntradaRecuperacao,
     EstadoRecuperacao,
     EvidenciaRecuperada,
+    MotivoRevisao,
     Recuperador,
     ResultadoRecuperacao,
 )
+from .executor_postgres import ExecutorRecuperacaoPostgreSQL
 from .politica_elegibilidade import (
     DecisaoElegibilidade,
     MotivoElegibilidade,
@@ -36,6 +39,7 @@ from .selecao import selecionar_evidencias
 __all__ = [
     "AdaptadorConsultaVetorial",
     "AdaptadorEmbeddings",
+    "CandidataRevisao",
     "CandidatoInelegivel",
     "CitacaoRecuperada",
     "DecisaoElegibilidade",
@@ -43,7 +47,9 @@ __all__ = [
     "ErroContratoEmbedding",
     "EstadoRecuperacao",
     "EvidenciaRecuperada",
+    "ExecutorRecuperacaoPostgreSQL",
     "MotivoElegibilidade",
+    "MotivoRevisao",
     "Recuperador",
     "RecuperadorVetorialMemoria",
     "RespostaEmbeddings",
