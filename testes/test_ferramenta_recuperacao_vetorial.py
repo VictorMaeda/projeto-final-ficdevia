@@ -71,8 +71,10 @@ def test_ferramenta_rejeita_argumentos_invalidos() -> None:
 
 def test_ferramenta_classifica_falha_do_executor_como_recuperavel() -> None:
     def executor(_):
-        raise RuntimeError("banco indisponível")
+        raise RuntimeError("postgresql://usuario:senha@host/interno")
 
     resultado = FerramentaRecuperacaoVetorial(executor).executar(_entrada(**_args()))
     assert resultado.status is StatusFerramenta.FALHA
     assert resultado.erro.recuperavel is True
+    assert resultado.erro.mensagem == "serviço de recuperação indisponível"
+    assert "senha" not in resultado.erro.mensagem

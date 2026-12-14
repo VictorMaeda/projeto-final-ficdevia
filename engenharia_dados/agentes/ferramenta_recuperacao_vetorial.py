@@ -80,10 +80,14 @@ class FerramentaRecuperacaoVetorial:
                 status=StatusFerramenta.FALHA,
                 erro=ErroFerramenta("argumentos_invalidos", str(exc), recuperavel=False),
             )
-        except RuntimeError as exc:
+        except RuntimeError:
             return ResultadoFerramenta(
                 status=StatusFerramenta.FALHA,
-                erro=ErroFerramenta("executor_indisponivel", str(exc), recuperavel=True),
+                erro=ErroFerramenta(
+                    "executor_indisponivel",
+                    "serviço de recuperação indisponível",
+                    recuperavel=True,
+                ),
             )
         return ResultadoFerramenta(
             status=StatusFerramenta.SUCESSO,
