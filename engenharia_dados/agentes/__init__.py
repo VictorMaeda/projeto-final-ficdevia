@@ -1,5 +1,6 @@
 """Contratos puros para coordenação por agente."""
 
+from .composicao_recuperacao_textual import ComposicaoRecuperacaoTextual
 from .contratos_coordenacao import (
     CoordenadorAgente,
     EntradaFerramenta,
@@ -11,9 +12,13 @@ from .contratos_coordenacao import (
     SnapshotExecucaoAgente,
     StatusFerramenta,
 )
-from .ferramenta_recuperacao_vetorial import FerramentaRecuperacaoVetorial
+from .ferramenta_recuperacao_vetorial import (
+    FerramentaRecuperacaoVetorial,
+    adaptar_resultado_recuperacao,
+)
 
 __all__ = [
+    "ComposicaoRecuperacaoTextual",
     "CoordenadorAgente",
     "EntradaFerramenta",
     "ErroFerramenta",
@@ -24,4 +29,5 @@ __all__ = [
     "ResultadoFerramenta",
     "SnapshotExecucaoAgente",
     "StatusFerramenta",
+    "adaptar_resultado_recuperacao",
 ]

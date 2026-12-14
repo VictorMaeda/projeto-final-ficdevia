@@ -44,7 +44,7 @@ class FerramentaRecuperacaoVetorial:
         return valor
 
     @staticmethod
-    def _adaptar_resultado_recuperacao(resultado: ResultadoRecuperacao) -> ResultadoFerramenta:
+    def adaptar_resultado_recuperacao(resultado: ResultadoRecuperacao) -> ResultadoFerramenta:
         estado = resultado.estado
         detalhes = FerramentaRecuperacaoVetorial._json_plano(resultado.detalhes)
         saida = {
@@ -107,6 +107,10 @@ class FerramentaRecuperacaoVetorial:
             ),
             metadados=metadados,
         )
+
+    @staticmethod
+    def _adaptar_resultado_recuperacao(resultado: ResultadoRecuperacao) -> ResultadoFerramenta:
+        return FerramentaRecuperacaoVetorial.adaptar_resultado_recuperacao(resultado)
 
     def especificacao(self) -> EspecificacaoFerramenta:
         return EspecificacaoFerramenta(
@@ -193,3 +197,8 @@ class FerramentaRecuperacaoVetorial:
                 ]
             },
         )
+
+
+def adaptar_resultado_recuperacao(resultado: ResultadoRecuperacao) -> ResultadoFerramenta:
+    """Converte um resultado RF05 para o contrato de saída da ferramenta RF11."""
+    return FerramentaRecuperacaoVetorial.adaptar_resultado_recuperacao(resultado)
