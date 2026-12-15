@@ -120,8 +120,8 @@ def test_filtrar_pendentes_ignora_trechos_ja_persistidos_com_mesmo_hash():
     ]
     sessao.execute.return_value = resultado
 
-    s1 = SolicitacaoEmbeddingTrecho(11, "texto 1", "a" * 64, "rf05-v1")
-    s2 = SolicitacaoEmbeddingTrecho(12, "texto 2", "b" * 64, "rf05-v1")
+    s1 = SolicitacaoEmbeddingTrecho(11, "texto 1", versao_segmentacao="rf05-v1", sha256="a" * 64)
+    s2 = SolicitacaoEmbeddingTrecho(12, "texto 2", versao_segmentacao="rf05-v1", sha256="b" * 64)
     pendentes = RepositorioEmbeddings(sessao).filtrar_pendentes(
         (s1, s2), modelo_codigo="modelo-v1", dimensoes=2
     )
