@@ -194,6 +194,9 @@ python -m engenharia_dados.cli preparar-ambiente
 # Indexar uma versão documental no RAG (RF05, exige OPENAI_API_KEY)
 python -m engenharia_dados.cli indexar-versao --versao-documento-id <ID>
 
+# Indexar em lote todas as versões vigentes e autorizadas no RAG (RF05)
+python -m engenharia_dados.cli indexar-acervo
+
 # Consultar acervo vetorialmente
 python -m engenharia_dados.cli consultar-acervo --pergunta "Quais documentos preciso para matrícula?"
 ```
