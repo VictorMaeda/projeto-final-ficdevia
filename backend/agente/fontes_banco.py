@@ -8,6 +8,7 @@ from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from engenharia_dados.catalogo.acervo_seduc_web import FONTES_WEB_BLOQUEADAS
 from engenharia_dados.storage.silo_cliente import ProtocoloStorage
 from backend.banco.metadados import tabela_existe
 from .contratos import ConsultaDocumental, Evidencia
@@ -87,12 +88,14 @@ class RecuperadorPostgresSilo:
                     WHERE v.vigente = true
                       AND v.pii_detectado = false AND f.autorizado = true
                       AND f.status_vigencia = 'vigente'
+                      AND f.codigo_documento <> ALL(CAST(:fontes_bloqueadas AS text[]))
                       AND (:servico = '' OR CAST(f.servicos_relacionados AS jsonb) ? :servico)
                       AND to_tsvector('portuguese', t.conteudo) @@ plainto_tsquery('portuguese', :pergunta)
                     ORDER BY ts_rank_cd(to_tsvector('portuguese', t.conteudo),
                                         plainto_tsquery('portuguese', :pergunta)) DESC, t.id
                     LIMIT 5
-                """), {'pergunta': pergunta[:2000], 'servico': servico or ''}).mappings().all()
+                """), {'pergunta': pergunta[:2000], 'servico': servico or '',
+                       'fontes_bloqueadas': sorted(FONTES_WEB_BLOQUEADAS)}).mappings().all()
         except SQLAlchemyError:
             return ConsultaDocumental(estado='indisponivel')
         if not rows:

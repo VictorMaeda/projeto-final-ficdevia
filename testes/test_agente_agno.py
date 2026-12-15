@@ -84,6 +84,81 @@ def test_citacao_inventada_bloqueia_resposta_do_modelo():
         client.close()
 
 
+def test_chat_orienta_eja_documentos_e_vagas_sem_chamar_modelo(tmp_path):
+    client, _ = _criar_cliente(tmp_path)
+    model = MagicMock()
+    client.app.state.agente_factory = lambda ferramentas: CoordenadorAgno(
+        ferramentas, modelo="teste", chave="", model=model,
+    )
+    with client:
+        login = client.post("/api/auth/login", json={
+            "email": "cidadao@demo.local", "password": "demo1234",
+        })
+        assert login.status_code == 200
+
+        def perguntar(mensagem):
+            resposta = client.post("/api/chat/mensagens", json={"message": mensagem})
+            assert resposta.status_code == 200
+            dados = resposta.json()
+            assert dados["mode"] == "orientacao" and not dados["escalated"]
+            return dados
+
+        eja = perguntar("Quero saber sobre a EJA.")
+        assert "Educação de Jovens e Adultos" in eja["text"]
+        docs = perguntar("Quais documentos devo apresentar?")
+        assert "EJA" in docs["text"] and "certificação" in docs["text"]
+        assert "CPF" not in docs["text"]
+        vagas = perguntar("quero saber quais escolas tem vaga para o 4 ano")
+        assert "Em qual município" in vagas["text"]
+        assert vagas["sources"][0]["url"].endswith("/hwmconsultavagas.aspx")
+        with client.app.state.session_factory() as session:
+            eventos = session.scalars(select(EventoAuditoria).where(
+                EventoAuditoria.etapa == "agente_chat",
+            )).all()
+            assert len(eventos) == 3
+            assert all(ev.modelo is None and ev.ferramenta == "orientacao_chat" for ev in eventos)
+    assert not model.mock_calls
+
+
+def test_busca_vazia_nao_descarta_evidencia_da_segunda_tentativa(monkeypatch):
+    class Recuperador:
+        def __init__(self):
+            self.servicos = []
+
+        def buscar(self, pergunta, servico):
+            self.servicos.append(servico)
+            if len(self.servicos) == 1:
+                return ConsultaDocumental(estado="ausente")
+            return ConsultaDocumental(estado="evidencia", evidencias=[
+                Evidencia(id="NORMA-EJA", title="Norma da EJA", content="Orientação de matrícula."),
+            ])
+
+    recuperador = Recuperador()
+    ferramentas = ferramentas_exemplo()
+    ferramentas.recuperador = recuperador
+
+    class AgenteTeste:
+        def __init__(self, *, tools, **kwargs):
+            self.recuperar = next(tool for tool in tools if tool.__name__ == "recuperar_documentos")
+
+        def run(self, entrada):
+            self.recuperar("matrícula", "SED01")
+            self.recuperar("requisitos para ingressar na EJA")
+            return SimpleNamespace(content={"texto": "Consulte a norma da EJA.",
+                                            "referencias": ["NORMA-EJA"], "necessita_revisao": False})
+
+    monkeypatch.setattr("backend.agente.coordenador.Agent", AgenteTeste)
+    agente = CoordenadorAgno(ferramentas, modelo="teste", chave="", model=object())
+    resposta = agente.responder("matrícula no ensino médio", [
+        {"papel": "usuario", "conteudo": "Quero saber sobre a EJA."},
+        {"papel": "assistente", "conteudo": "Você quer matrícula ou certificação?"},
+        {"papel": "usuario", "conteudo": "Quais documentos devo apresentar?"},
+    ])
+    assert recuperador.servicos == ["SED08", "SED08"]
+    assert not resposta.revisao_necessaria
+    assert [fonte["id"] for fonte in resposta.fontes] == ["NORMA-EJA"]
+
+
 def test_ferramenta_documental_nao_expoe_candidatas_pendentes_de_revisao():
     class Recuperador:
         def buscar(self, pergunta, servico=None):
@@ -309,3 +384,92 @@ def test_agente_bloqueia_resposta_quando_modelo_marca_fora_de_escopo():
         assert resultado.revisao_necessaria is False
     finally:
         http_client.close()
+
+
+@pytest.mark.parametrize("pergunta", [
+    "Consegue me dizer quais escolas tem vagas pro meu filho estudar?",
+    "Oi, tô procurando uma vaga na escola pra minha filha!",
+    "Quais escolas têm vagas?",
+    "Tem vaga para o 4º ano?",
+])
+def test_vagas_em_linguagem_natural(pergunta):
+    agente = CoordenadorAgno(ferramentas_exemplo(), modelo="teste", chave="", model=object())
+    resposta = agente.responder(pergunta, [])
+    assert "município" in resposta.texto
+    assert not resposta.revisao_necessaria and resposta.modelo is None
+    assert resposta.fontes[0]["id"] == "WEB_SED07_01"
+
+
+def test_chat_vagas_consulta_censo_e_mantem_contexto_sem_garantir_disponibilidade(tmp_path):
+    from engenharia_dados.banco.modelos_dados import DimEscolaMt
+
+    client, _ = _criar_cliente(tmp_path)
+    engine = client.app.state.engine
+    engine.update_execution_options(schema_translate_map={"analytics_gold": None})
+    DimEscolaMt.__table__.create(engine, checkfirst=True)
+    with client.app.state.session_factory.begin() as session:
+        for i, (cidade, situacao, ciclo) in enumerate([
+            ("Cuiabá", "1", "Iniciais"), ("Cuiabá", "1", "Finais"),
+            ("Cuiabá", "3", "Iniciais"), ("Sinop", "1", "Iniciais"),
+        ]):
+            session.add(DimEscolaMt(
+                co_entidade=str(i), no_entidade=f"Escola {i}", no_municipio=cidade,
+                co_municipio="1", dependencia_adm="Estadual", situacao_funcionamento=situacao,
+                etapas_ofertadas=[f"Ensino Fundamental - Anos {ciclo}"], ano_censo=2025,
+            ))
+    client.app.state.agente_factory = lambda ferramentas: CoordenadorAgno(
+        ferramentas, modelo="teste", chave="", model=object(),
+    )
+    with client:
+        client.post("/api/auth/login", json={"email": "cidadao@demo.local", "password": "demo1234"})
+
+        def enviar(mensagem):
+            response = client.post("/api/chat/mensagens", json={"message": mensagem})
+            assert response.status_code == 200
+            data = response.json()
+            assert data["mode"] == "orientacao" and not data["escalated"]
+            return data
+
+        assert "Estou por aqui" in enviar("teste")["text"]
+        inicio = enviar("Consegue me dizer quais escolas tem vagas pro meu filho estudar?")
+        assert "município" in inicio["text"] and "série" in inicio["text"]
+        assert "Cuiabá" in enviar("cuiaba")["text"]
+        resposta = enviar("4º ano")
+        assert "Escola 0" in resposta["text"] and "4º ano" in resposta["text"]
+        assert all(f"Escola {i}" not in resposta["text"] for i in (1, 2, 3))
+        assert "não informa vagas" in resposta["text"]
+        assert "municipio=Cuiab%C3%A1" in resposta["sources"][1]["url"]
+        lista = client.get("/api/escolas?" + resposta["sources"][1]["url"].split("?")[1])
+        assert lista.status_code == 200
+        assert lista.json()["items"][0]["name"] == "Escola 0"
+        assert "Escola 3" in enviar("E em Sinop?")["text"]
+        assert "Escola 1" in enviar("quais escolas têm vagas pro sétimo ano em Cuiabá?")["text"]
+        assert "EJA" in enviar("Quero saber sobre a EJA")["text"]
+
+
+def test_pedido_de_esclarecimento_sem_fonte_nao_publica_texto_livre(monkeypatch):
+    class AgenteTeste:
+        def __init__(self, **kwargs):
+            pass
+
+        def run(self, entrada):
+            return SimpleNamespace(content={"texto": "Há 10 vagas confirmadas.",
+                                            "referencias": [], "esclarecimento": "vagas"})
+
+    monkeypatch.setattr("backend.agente.coordenador.Agent", AgenteTeste)
+    agente = CoordenadorAgno(ferramentas_exemplo(), modelo="teste", chave="", model=object())
+    resposta = agente.responder("Onde ainda consigo uma vaga?", [])
+    assert "10 vagas" not in resposta.texto
+    assert "município" in resposta.texto
+    assert not resposta.revisao_necessaria and resposta.modelo == "teste"
+
+
+@pytest.mark.parametrize("mensagem", [
+    "Quais escolas têm vagas de emprego para professor?",
+    "teste de programação em Python",
+    "está sendo usado a key?",
+])
+def test_orientacao_nao_intercepta_outros_assuntos(mensagem):
+    from backend.agente.orientacao_chat import orientar_chat
+
+    assert orientar_chat(mensagem, [], VERSAO_PROMPT, ferramentas_exemplo()) is None

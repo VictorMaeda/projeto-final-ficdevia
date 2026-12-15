@@ -546,7 +546,8 @@ async function detail(id, token, reviewing = false) {
   const canReview = reviewing && record.status === 'aguardando_revisao' && Boolean(record.analysis);
   const canComplement = !reviewing && (isCitizen() || isAdmin()) && ['aguardando_complementacao', 'erro_processamento', 'recebida'].includes(record.status);
   const fields = Object.entries(record.fields || {}).filter(([, value]) => value);
-  const pending = record.pending?.length ? callout(record.pending.join(' · '), 'warning') : '';
+  const retry = record.processing?.interrupted ? `<div class="callout warning" role="status"><p>O processamento não foi concluído.${record.processing.retryable ? ' Você pode tentar novamente.' : ' A equipe deverá conferir o pedido.'}</p>${record.processing.retryable ? '<button class="btn btn-secondary btn-sm" data-action="retry-processing">Tentar novamente</button>' : ''}</div>` : '';
+  const pending = retry + (record.pending?.length ? callout(record.pending.join(' · '), 'warning') : '');
   const response = record.response ? `<section class="detail-section" id="pedido-resposta"><div class="section-head" style="margin:0 0 17px"><h2>Resposta oficial</h2><span class="badge badge-green">APROVADA</span></div><div class="response-box"><p class="pre-wrap">${e(record.response.text)}</p><p class="field-hint" style="margin-top:15px">Revisada por ${e(record.response.approved_by)} · ${e(datetime(record.response.approved_at))} · Versão ${record.response.version}</p></div><div style="margin-top:17px">${sourceList(record.response.sources)}</div>${isCitizen() || isAdmin() ? `<div style="margin-top:25px"><h3>Avalie este atendimento</h3><div class="rating-buttons" aria-label="Avaliar atendimento">${[1, 2, 3, 4, 5].map(n => `<button class="rating-btn ${record.rating === n ? 'selected' : ''}" data-rating="${n}" data-id="${e(id)}" aria-label="Nota ${n} de 5" aria-pressed="${record.rating === n}">${n}</button>`).join('')}</div></div>` : ''}</section>` : '';
   const extractedAnexos = record.analysis?.dados_extraidos?.anexos || [];
   const extractedHtml = extractedAnexos.length ? `<div style="margin-top:16px"><h3>Extração documental</h3><ul class="audit-list">${extractedAnexos.map(a => `<li><strong>${e(a.arquivo)}</strong> · ${e(a.formato)} (${e(a.metodo_extracao)}) · ${a.total_elementos} elemento(s), ${a.total_tabelas} tabela(s)</li>`).join('')}</ul></div>` : '';
@@ -636,10 +637,16 @@ async function usersPage(token) {
   </div>`;
 }
 
-async function schools(token) {
-  const result = await api('/escolas', { signal: pageController.signal });
+async function schools(token, params) {
+  const filters = new URLSearchParams();
+  for (const key of ['municipio', 'etapa']) {
+    if (params.get(key)) filters.set(key, params.get(key));
+  }
+  const result = await api(`/escolas?${filters}`, { signal: pageController.signal });
   if (token !== routeVersion) return;
   $('#main').innerHTML = heading('Localização de escolas', 'Consulte escolas estaduais de Mato Grosso por município e etapa de ensino.', `<span class="badge badge-green">${result.total} ESCOLAS</span>`, 'ESCOLAS ESTADUAIS') + `<form id="school-filters" class="filterbar"><div class="field search-field"><label for="school-search">Nome ou código INEP</label><div class="search-inline">${icon('search', 17)}<input id="school-search" name="q" placeholder="Busque por nome, município ou código" type="search"></div></div><div class="field"><label for="school-city">Município</label><select name="municipio" id="school-city">${option('', 'Todos os municípios')}${(result.municipios || []).map(c => option(c)).join('')}</select></div><div class="field"><label for="school-stage">Etapa / modalidade</label><select name="etapa" id="school-stage">${option('', 'Todas as etapas')}${(result.etapas || []).map(s => option(s)).join('')}</select></div><button class="btn" type="submit">${icon('search', 16)}Buscar</button></form><p id="school-count" class="text-sm muted" style="margin-bottom:17px"></p><div id="school-results" class="school-grid"></div>`;
+  $('#school-city').value = filters.get('municipio') || '';
+  $('#school-stage').value = filters.get('etapa') || '';
   schoolResults(result.items, result.total);
 }
 function schoolResults(items, total = items.length) {
@@ -657,14 +664,56 @@ function chat() {
   if (!requireRole(['cidadao', 'servidor', 'admin'])) return;
   $('.workspace').classList.add('chat-workspace');
   $('#main').classList.add('chat-page');
-  if (!state.chat.length) state.chat.push({ role: 'assistant', text: `Olá, ${state.user.name.split(' ')[0]}! Sou o assistente virtual da SEDUC-MT. Posso orientar sobre os serviços educacionais e consultar o andamento dos seus protocolos autorizados. Como posso ajudar?`, sources: [] });
-  $('#main').innerHTML = heading('Assistente virtual', 'Tire dúvidas sobre serviços educacionais ou consulte um protocolo.', button('Abrir solicitação', '#/nova', 'plus', 'btn-secondary')) + `<div class="chat-layout"><section class="chat-panel"><div class="chat-head"><span class="bot-avatar">${icon('chat', 22)}</span><div><h2>Assistente SEDUC</h2><p>${state.meta.assistant?.configured ? 'Orientações com IA e fontes' : 'Orientações por IA indisponíveis'}</p></div><span class="badge badge-green" style="margin-left:auto">VIRTUAL</span></div><div class="chat-messages" id="chat-messages" tabindex="0" role="log" aria-label="Conversa com o assistente" aria-live="polite"></div><form class="chat-input-form" id="chat-form"><label for="chat-input" class="sr-only">Sua pergunta</label><input id="chat-input" name="message" maxlength="2000" placeholder="Escreva sua dúvida ou número de protocolo…" autocomplete="off" required><button class="btn" type="submit" aria-label="Enviar pergunta">${icon('send', 17)}</button></form></section><aside class="aside-stack"><section class="panel"><div class="panel-body"><h3>Sugestões</h3>${['Como solicitar uma matrícula?', 'Como pedir meu histórico escolar?', 'Quero saber sobre a EJA.', 'Quais documentos devo apresentar?'].map(s => `<button class="chat-suggestion" data-question="${e(s)}">${e(s)}</button>`).join('')}<div class="chat-help"><p>Precisa de análise de documentos? Abra uma solicitação.</p><a href="#/solicitacoes" class="btn btn-secondary btn-wide">Acompanhar pedidos</a></div></div></section></aside></div>`;
+  if (!state.chat.length) state.chat.push({ role: 'assistant', text: `Olá, ${state.user.name.split(' ')[0]}! Como posso ajudar? Você pode perguntar sobre matrícula, buscar escolas ou enviar o número de um protocolo.`, sources: [] });
+  $('#main').innerHTML = heading('Assistente virtual', 'Tire dúvidas sobre serviços educacionais ou consulte um protocolo.', button('Abrir solicitação', '#/nova', 'plus', 'btn-secondary')) + `<div class="chat-layout"><section class="chat-panel"><div class="chat-head"><span class="bot-avatar">${icon('chat', 22)}</span><div><h2>Assistente SEDUC</h2><p>${state.meta.assistant?.configured ? 'Orientações com IA e fontes' : 'Orientações por IA indisponíveis'}</p></div><span class="badge badge-green" style="margin-left:auto">VIRTUAL</span></div><div class="chat-messages" id="chat-messages" tabindex="0" role="log" aria-label="Conversa com o assistente" aria-live="polite"></div><form class="chat-input-form" id="chat-form"><label for="chat-input" class="sr-only">Sua pergunta</label><input id="chat-input" name="message" maxlength="2000" placeholder="Dúvida ou protocolo…" autocomplete="off" required><button class="btn" type="submit" aria-label="Enviar pergunta">${icon('send', 17)}</button></form></section><aside class="aside-stack"><section class="panel"><div class="panel-body"><h3>Sugestões</h3>${['Como solicitar uma matrícula?', 'Como pedir meu histórico escolar?', 'Quero saber sobre a EJA.', 'Quais escolas têm vagas?'].map(s => `<button class="chat-suggestion" data-question="${e(s)}">${e(s)}</button>`).join('')}<div class="chat-help"><p>Precisa de análise de documentos? Abra uma solicitação.</p><a href="#/solicitacoes" class="btn btn-secondary btn-wide">Acompanhar pedidos</a></div></div></section></aside></div>`;
   renderChat();
 }
+function chatSources(sources = []) {
+  const documents = new Map();
+  for (const source of sources) {
+    const url = source.url || '';
+    const title = source.title?.trim();
+    if (!title) continue;
+    const link = /^(?:https?:\/\/|\/(?!\/|\\)|#\/)/i.test(url) && canFollowLink(url) ? url : '';
+    const key = link || title.toLowerCase();
+    if (!documents.has(key)) documents.set(key, { title, link });
+  }
+  if (!documents.size) return '';
+  const items = Array.from(documents.values(), ({ title, link }) => {
+    const label = e(title.length > 120 ? title.slice(0, 117) + '…' : title);
+    if (!link) return `<li>${label}</li>`;
+    const external = link.startsWith('#/') ? '' : ' target="_blank" rel="noopener noreferrer"';
+    return `<li><a href="${e(link)}"${external}>${icon('document', 15)}<span>${label}</span></a></li>`;
+  });
+  return `<div class="chat-sources"><ul aria-label="Fontes da resposta">${items.join('')}</ul></div>`;
+}
+
+function chatText(message) {
+  if (message.role === 'user') return e(message.text);
+  const text = String(message.text ?? '').replace(/\\\*/g, '*');
+  return e(text).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+}
+
 function renderChat() {
   const container = $('#chat-messages'); if (!container) return;
-  container.innerHTML = state.chat.map(m => `<div class="chat-message ${m.role === 'user' ? 'user' : ''}"><span class="${m.role === 'user' ? 'avatar' : 'bot-avatar'}">${m.role === 'user' ? e(state.user.initials) : icon('chat', 17)}</span><div><div class="bubble"><div class="pre-wrap">${e(m.text)}</div>${m.escalated ? '<p class="field-hint" style="margin-top:10px">Este caso precisa da análise da equipe. Você pode abrir uma solicitação para acompanhamento.</p>' : ''}${m.sources?.length ? sourceList(m.sources) : ''}${m.request_id ? `<a class="btn btn-secondary btn-sm" href="#/solicitacao/${e(m.request_id)}" style="margin-top:12px">Consultar atendimento</a>` : ''}</div><div class="chat-time">${m.role === 'user' ? 'Você' : 'Assistente virtual'}</div></div></div>`).join('') + (state.chatBusy ? '<div class="chat-message"><span class="bot-avatar"><span class="spinner"></span></span><div class="bubble">Consultando…</div></div>' : '');
+  container.innerHTML = state.chat.map(m => {
+    const user = m.role === 'user';
+    const review = m.escalated && canFollowLink('#/nova')
+      ? button('Pedir análise da equipe', '#/nova', 'plus', 'btn-secondary btn-sm') : '';
+    const request = m.request_id
+      ? button('Consultar atendimento', `#/solicitacao/${encodeURIComponent(m.request_id)}`, 'folder', 'btn-secondary btn-sm') : '';
+    return `<div class="chat-message ${user ? 'user' : ''}">
+      <span class="${user ? 'avatar' : 'bot-avatar'}" aria-hidden="true">${user ? e(state.user.initials) : icon('chat', 17)}</span>
+      <div class="bubble">
+        <span class="sr-only">${user ? 'Você' : 'Assistente virtual'}</span>
+        <div class="pre-wrap">${chatText(m)}</div>
+        ${chatSources(m.sources)}${review}${request}
+      </div>
+    </div>`;
+  }).join('') + (state.chatBusy ? '<div class="chat-message"><span class="bot-avatar"><span class="spinner"></span></span><div class="bubble">Consultando…</div></div>' : '');
+  const last = container.lastElementChild;
   container.scrollTop = container.scrollHeight;
+  if (last && last.offsetHeight > container.clientHeight) last.scrollIntoView({ block: 'start' });
   const submit = $('#chat-form button'); if (submit) submit.disabled = state.chatBusy;
 }
 async function sendChat(message) {
@@ -708,7 +757,7 @@ async function route() {
       case 'relatorio': await reportDetail(id, token); break;
       case 'usuarios': await usersPage(token); break;
       case 'chat': chat(); break;
-      case 'escolas': await schools(token); break;
+      case 'escolas': await schools(token, new URLSearchParams(search)); break;
       case 'acervo': await acervo(token); break;
       default: $('#main').innerHTML = heading('Página não encontrada', 'Volte à visão geral ou consulte os serviços.') + button('Voltar ao início', '#/inicio', 'home');
     }
@@ -763,6 +812,7 @@ document.addEventListener('click', async event => {
       case 'generate-report': target.disabled = true; try { const report = await api('/relatorios', { method: 'POST', body: { filters: state.lastFilters } }); location.hash = `#/relatorio/${report.id}`; toast('Relatório gerado.'); } finally { target.disabled = false; } break;
       case 'export-dashboard': { const data = state.lastDashboard; if (!data) break; const rows = [['Serviço', 'Quantidade', 'Participação (%)'], ...data.categories.map(r => [r.label, r.count, r.rate ?? ''])]; download('\uFEFF' + rows.map(row => row.map(c => '"' + String(c).replaceAll('"', '""') + '"').join(';')).join('\r\n'), 'atendimentos-por-servico.csv', 'text/csv;charset=utf-8'); toast('CSV exportado.'); break; }
       case 'download-report': if (state.currentReport?.status === 'aprovado') download(`${state.currentReport.title}\nVersão ${state.currentReport.version}\n\n${state.currentReport.text}\n`, 'relatorio-aprovado.txt', 'text/plain;charset=utf-8'); break;
+      case 'retry-processing': target.disabled = true; try { await api(`/solicitacoes/${state.current.id}/retomar`, { method: 'POST', body: {} }); toast('Processamento retomado.'); } finally { route(); } break;
       case 'finalize-request': await api(`/solicitacoes/${state.current.id}/envio`, { method: 'POST', body: {} }); route(); toast('Envio concluído.'); break;
       case 'reapply-request-example': applyRequestExample($('#request-example').value); break;
       case 'clear-request-form':

@@ -14,6 +14,8 @@ from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from engenharia_dados.catalogo.acervo_seduc_web import FONTES_WEB_BLOQUEADAS
+from engenharia_dados.recuperacao.contratos_embeddings import ProvedorEmbeddings
 from engenharia_dados.recuperacao.contratos_recuperacao import (
     EstadoRecuperacao,
     EvidenciaRecuperada,
@@ -21,7 +23,6 @@ from engenharia_dados.recuperacao.contratos_recuperacao import (
 )
 from engenharia_dados.recuperacao.executor_postgres import ExecutorRecuperacaoPostgreSQL
 from engenharia_dados.recuperacao.ponte_consulta_textual import PonteConsultaTextual
-from engenharia_dados.recuperacao.contratos_embeddings import ProvedorEmbeddings
 from engenharia_dados.recuperacao.provedor_embeddings import ProvedorOpenAIEmbeddings
 
 from .contratos import ConsultaDocumental, Evidencia, RecuperadorDocumental
@@ -71,6 +72,8 @@ def adaptar_resultado_rf05(
     servico_limpo = servico.strip() if servico else ""
     selecionadas: list[Evidencia] = []
     for item in resultado.evidencias:
+        if item.codigo_documento in FONTES_WEB_BLOQUEADAS:
+            continue
         if servico_limpo:
             if not item.servicos_relacionados or servico_limpo not in item.servicos_relacionados:
                 continue
@@ -126,7 +129,7 @@ class AdaptadorRecuperacaoRF05:
         consulta: str,
         servico: str | None,
     ) -> ConsultaDocumental | None:
-        """Usa public.buscar_acervo_vetorial quando a tabela RF05 ainda nao existe."""
+        """Aplica os filtros de fonte antes de ordenar e limitar a busca legada."""
         if not self._openai_api_key:
             return None
         row_modelo = sessao.execute(
@@ -156,11 +159,21 @@ class AdaptadorRecuperacaoRF05:
         rows = sessao.execute(
             text(
                 """
-                SELECT b.trecho_id, b.conteudo, b.identificador, b.titulo, b.distancia
-                FROM public.buscar_acervo_vetorial(:modelo, CAST(:vetor AS vector), :limite) b
+                SELECT t.id, t.conteudo, t.identificador, t.titulo
+                FROM public.acervo_embeddings e
+                JOIN public.vw_acervo_recuperavel t ON t.id = e.trecho_id
+                JOIN catalogo_local.fontes_acervo f ON f.id = t.fonte_id
+                JOIN acervo_estruturado.documentos_versoes v ON v.id = t.versao_documento_id
+                WHERE e.modelo_codigo = :modelo AND e.dimensoes = :dimensoes
+                  AND f.status_vigencia = 'vigente' AND v.pii_detectado = false
+                  AND f.codigo_documento <> ALL(CAST(:fontes_bloqueadas AS text[]))
+                  AND (:servico = '' OR CAST(f.servicos_relacionados AS jsonb) ? :servico)
+                ORDER BY e.embedding OPERATOR(public.<=>) CAST(:vetor AS public.vector), t.id
+                LIMIT :limite
                 """
             ),
-            {"modelo": modelo_cod, "vetor": vetor_sql, "limite": self._limite},
+            {"modelo": modelo_cod, "dimensoes": dims, "vetor": vetor_sql, "limite": self._limite,
+             "servico": servico or "", "fontes_bloqueadas": sorted(FONTES_WEB_BLOQUEADAS)},
         ).all()
         if not rows:
             return ConsultaDocumental(estado="ausente")
@@ -189,7 +202,9 @@ class AdaptadorRecuperacaoRF05:
         if self.engine.dialect.name != "postgresql":
             return ConsultaDocumental(estado="indisponivel")
 
-        consulta = pergunta.strip()[:2000]
+        from engenharia_dados.extracao.pii import mascarar_pii
+
+        consulta = mascarar_pii(pergunta.strip()[:2000]).texto_mascarado
         if not consulta:
             return ConsultaDocumental(estado="ausente")
 

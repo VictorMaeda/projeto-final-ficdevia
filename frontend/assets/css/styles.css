@@ -27,3 +27,34 @@ button.nav-item:hover{background:#ffffff0d}
 .service-card .service-start{border:0;background:transparent;text-align:left;padding:12px 0 0;align-self:flex-start;line-height:1.5}
 .service-start:hover{text-decoration:underline;text-underline-offset:3px}
 .service-card .service-unavailable{color:var(--muted);font-weight:400;cursor:default}
+
+.chat-message .bubble { max-width: 68ch; min-width: 0; color: var(--ink); }
+.chat-message .bubble > .btn { margin-top: 0.75rem; }
+.chat-sources ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  list-style: none;
+  margin: 0.65rem 0 0;
+  padding: 0;
+  font-size: 0.8125rem;
+}
+.chat-sources li { min-width: 0; }
+.chat-sources a {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--primary);
+  line-height: 1.35;
+  font-weight: 600;
+}
+.chat-sources svg { flex-shrink: 0; }
+.chat-sources a:hover { text-decoration: underline; border-color: var(--primary); }
+@media (max-width: 760px) {
+  .chat-page .page-heading p, .chat-panel .chat-head { display: none; }
+  .chat-page .page-heading { margin-bottom: 12px; }
+}

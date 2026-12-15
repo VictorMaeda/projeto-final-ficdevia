@@ -78,6 +78,8 @@ from backend.servicos.estados import (
 from backend.servicos.relatorios_rf08 import gerar_minuta_portal_rf08
 from engenharia_dados.configuracao_dados import ConfiguracaoDados, carregar_configuracao_dados
 from engenharia_dados.extracao.estruturador_solicitacao import ProcessadorSolicitacaoDados
+from engenharia_dados.banco.modelos_dados import DimEscolaMt
+from engenharia_dados.extracao.pii import mascarar_pii
 from engenharia_dados.extracao.validador_entrada import (
     EXTENSOES_SUPORTADAS,
     ErroValidacaoEntrada,
@@ -970,17 +972,13 @@ def criar_app(
     ) -> dict[str, Any]:
         if not _tabela_existe(sessao, "analytics_gold", "dim_escola_mt"):
             return {"items": [], "municipios": [], "etapas": [], "total": 0}
+        escola = DimEscolaMt
         linhas = sessao.execute(
-            text(
-                """
-                SELECT co_entidade, no_entidade, no_municipio, dependencia_adm,
-                       situacao_funcionamento, etapas_ofertadas, tempo_integral,
-                       unidade_certificadora_eja, ano_censo
-                FROM analytics_gold.dim_escola_mt
-                WHERE is_current = true
-                ORDER BY no_municipio, no_entidade
-                """
-            )
+            select(escola.co_entidade, escola.no_entidade, escola.no_municipio,
+                   escola.dependencia_adm, escola.situacao_funcionamento, escola.etapas_ofertadas,
+                   escola.tempo_integral, escola.unidade_certificadora_eja, escola.ano_censo)
+            .where(escola.is_current.is_(True))
+            .order_by(escola.no_municipio, escola.no_entidade)
         ).mappings().all()
 
         busca = normalize(q)
@@ -1725,10 +1723,13 @@ def criar_app(
                     chave = cfg_dados.openai_api_key.get_secret_value() if cfg_dados.openai_api_key else ""
                     coordenador = CoordenadorAgno(ferramentas, modelo=modelo, chave=chave,
                         limite_ferramentas=cfg.agente_limite_ferramentas, timeout=cfg.agente_timeout)
-                resultado = ResultadoAgente.model_validate(coordenador.responder(mensagem, [
-                    {"papel": item.papel, "conteudo": item.conteudo[:2000]} for item in historico]))
+                resultado = ResultadoAgente.model_validate(coordenador.responder(mascarar_pii(mensagem).texto_mascarado, [
+                    {"papel": item.papel, "conteudo": mascarar_pii(item.conteudo[:2000]).texto_mascarado,
+                     "assunto": "vagas" if any(f.get("id") == "WEB_SED07_01" for f in item.fontes or []) else ""}
+                    for item in historico]))
                 resposta_texto, fontes = resultado.texto, resultado.fontes
-                extra = {"mode": "agno", "escalated": resultado.revisao_necessaria}
+                extra = {"mode": "agno" if resultado.modelo else "orientacao",
+                         "escalated": resultado.revisao_necessaria}
                 modelo = resultado.modelo
                 status_execucao, erro_execucao = "concluida", None
                 ferramentas_executadas = resultado.ferramentas
@@ -1738,7 +1739,8 @@ def criar_app(
                 ferramentas_executadas = []
                 extra = {"mode": "indisponivel", "escalated": True}
             sessao.add(EventoAuditoria(protocolo=f"chat:{conversa.id}", etapa="agente_chat",
-                status=status_execucao, ferramenta="agno", modelo=modelo, versao_prompt=VERSAO_PROMPT,
+                status=status_execucao, ferramenta="orientacao_chat" if extra.get("mode") == "orientacao" else "agno",
+                modelo=modelo, versao_prompt=VERSAO_PROMPT,
                 duracao_ms=int((time.monotonic()-inicio)*1000), autor_id=usuario.id,
                 fontes=[fonte["id"] for fonte in fontes], erro=erro_execucao,
                 detalhes={"conversa_id": conversa.id, "ferramentas": ferramentas_executadas}))
@@ -1750,7 +1752,7 @@ def criar_app(
                 conteudo=resposta_texto,
                 fontes=fontes,
                 modelo=modelo if extra.get("mode") == "agno" else None,
-                versao_prompt=VERSAO_PROMPT if extra.get("mode") == "agno" else None,
+                versao_prompt=VERSAO_PROMPT if extra.get("mode") in {"agno", "orientacao"} else None,
             )
         )
         sessao.flush()

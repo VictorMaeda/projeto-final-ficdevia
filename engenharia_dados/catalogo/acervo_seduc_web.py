@@ -1,9 +1,8 @@
 # Ingestao idempotente do acervo web oficial dos servicos SEDUC-MT (COMUM + SED01 a SED10)
+import json
+import time
 from dataclasses import dataclass
 from datetime import date
-import json
-from pathlib import Path
-import time
 from typing import Any
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -46,6 +45,8 @@ HEADERS_WEB_OFICIAL = {
 CATALOGO_ACERVO_WEB_SEDUC: list[dict[str, Any]] = [
     {
         "codigo": "WEB_COMUM_01",
+        "status_vigencia": "desatualizado",
+        "autorizado": False,
         "titulo": "Carta de Servicos ao Usuario da SEDUC-MT",
         "orgao": "SEDUC-MT",
         "tipo": "Carta de Servicos",
@@ -275,6 +276,13 @@ CATALOGO_ACERVO_WEB_SEDUC: list[dict[str, Any]] = [
         "prioridade": 1,
     },
 ]
+
+
+FONTES_WEB_BLOQUEADAS = frozenset(
+    fonte["codigo"]
+    for fonte in CATALOGO_ACERVO_WEB_SEDUC
+    if not fonte.get("autorizado", True) or fonte.get("status_vigencia", "vigente") != "vigente"
+)
 
 
 @dataclass(frozen=True)

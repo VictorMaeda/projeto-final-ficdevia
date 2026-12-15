@@ -22,7 +22,9 @@ AGENTE_TIMEOUT=25
 
 O timeout vale para cada chamada ao modelo, sem repetição automática. O limite de ferramentas restringe o ciclo de consultas. Agno gerencia o ciclo modelo → ferramenta → modelo e usa saída estruturada; não recebe uma conexão SQL genérica nem ferramentas de escrita. Referências: [Agent](https://docs.agno.com/reference/agents/agent) e [ferramentas](https://docs.agno.com/tools/agent).
 
-Sem chave, com o agente desativado ou com falha do provedor, orientações por IA retornam indisponibilidade explícita. O chat não substitui a IA por respostas por palavras-chave. Consultas explícitas de protocolo continuam determinísticas e disponíveis sem IA, com a mesma autorização do portal.
+Sem chave, com o agente desativado ou com falha do provedor, orientações por IA retornam indisponibilidade explícita. Com o agente ativo e configurado, o portal trata saudações, esclarecimentos iniciais sobre EJA e busca de vagas sem uma chamada ao modelo. A auditoria identifica essas respostas como `orientacao_chat`. A busca usa município e etapa para listar até três exemplos do Censo Escolar e abre o catálogo filtrado. A disponibilidade por turno deve ser conferida na [Matrícula Web](https://matricula.seduc.mt.gov.br/matweb/hwmconsultavagas.aspx).
+
+O modelo também pode solicitar um esclarecimento predefinido. O portal usa uma pergunta própria e descarta o texto livre sem fonte. Consultas explícitas de protocolo continuam determinísticas e disponíveis sem IA, com a mesma autorização do portal.
 
 ## Quadro PEAS (RF11)
 
@@ -52,16 +54,16 @@ As ferramentas são:
 
 O agente pode orientar e consultar. Ele não aprova, publica, altera pedidos, cria usuários ou emite documentos oficiais. Fontes da resposta vêm das ferramentas, nunca de URLs inventadas pelo modelo. Referências desconhecidas são bloqueadas. Sem evidências válidas, ou quando a recuperação exige revisão, a saída é conservadora e encaminha à equipe.
 
-## Política consolidada de Guardrails (`seduc-agno-v2`)
+## Política consolidada de Guardrails (`seduc-agno-v5`)
 
 Todas as travas de segurança e escopo do agente ficam centralizadas nesta camada (`backend/agente/`):
 
 1. **Escopo estrito SEDUC-MT (`coordenador.py` + `contratos.py`):** o agente atende apenas serviços educacionais `SED01`–`SED10`, acervo institucional vigente, protocolos e indicadores autorizados. Perguntas fora do domínio retornam `fora_de_escopo=true` e o backend substitui o texto por `ORIENTACAO_FORA_DE_ESCOPO` (determinístico, sem fontes).
 2. **Filtro de relevância no catálogo (`fontes_banco.py`):** `catalogo_do_banco` remove stopwords e tokens curtos (< 3 caracteres) antes do match, evitando falsos positivos em perguntas fora do contexto (ex.: palavras como `como`, `de`, `para`).
-3. **Validação obrigatória de evidências (`coordenador.py`):** toda resposta dentro do escopo exige `RespostaEstruturada` válida com `referencias` não vazias e 100% presentes nas evidências coletadas naquela rodada; URLs são sempre reconstruídas da ferramenta, nunca do texto do LLM.
+3. **Validação obrigatória de evidências (`coordenador.py`):** toda resposta factual do modelo exige `RespostaEstruturada` válida com `referencias` não vazias e 100% presentes nas evidências coletadas naquela rodada; URLs são sempre reconstruídas da ferramenta, nunca do texto do LLM.
 4. **RBAC e isolamento em código (`ferramentas.py`):** o agente não tem ferramentas de escrita; `consultar_protocolo` e `consultar_indicadores` verificam perfil (`cidadao`, `servidor`, `admin`) e titularidade em Python antes de consultar o banco.
 5. **Anti-prompt-injection e minimização de dados:** conteúdo de documentos, histórico (máx. 8 mensagens da própria sessão) e retornos de ferramentas são tratados como dados não autoritativos; dados pessoais são mascarados na extração (`engenharia_dados/extracao/pii.py`).
-6. **Limites operacionais e auditoria (RF12):** limite de 6 chamadas de ferramenta, timeout de 25s sem retries automáticos, registro de modelo, versão do prompt (`seduc-agno-v2`), ferramentas acionadas e fontes em `public.auditoria_eventos`.
+6. **Limites operacionais e auditoria (RF12):** limite de 6 chamadas de ferramenta, timeout de 25s sem retries automáticos, registro de modelo, versão do prompt (`seduc-agno-v5`), ferramentas acionadas e fontes em `public.auditoria_eventos`.
 
 As últimas oito mensagens da conversa autenticada são fornecidas como contexto não autoritativo. Elas não são misturadas entre contas. Uma chamada de IA pode enviar a mensagem e essas mensagens anteriores ao provedor configurado; as ferramentas de protocolo não enviam anexos ou descrições privadas. A auditoria registra nomes das ferramentas, não seus argumentos completos.
 

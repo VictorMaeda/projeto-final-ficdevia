@@ -29,6 +29,7 @@ class RespostaEstruturada(BaseModel):
     referencias: list[str] = Field(default_factory=list, max_length=12)
     necessita_revisao: bool = True
     fora_de_escopo: bool = False
+    esclarecimento: Literal["servico", "documentos", "vagas", "eja"] | None = None
 
 
 class ResultadoAgente(BaseModel):
@@ -36,8 +37,14 @@ class ResultadoAgente(BaseModel):
     fontes: list[dict[str, str]] = Field(default_factory=list)
     revisao_necessaria: bool = True
     ferramentas: list[str] = Field(default_factory=list)
-    modelo: str
+    modelo: str | None
     versao_prompt: str
+
+
+@dataclass(frozen=True)
+class EscolasMunicipio:
+    municipio: str
+    nomes: tuple[str, ...]
 
 
 @dataclass
@@ -46,3 +53,4 @@ class FerramentasPortal:
     protocolo: Callable[[str], dict[str, Any]]
     indicadores: Callable[[], dict[str, Any]]
     recuperador: RecuperadorDocumental | None = None
+    localizar_escolas: Callable[[list[str], str], EscolasMunicipio | None] | None = None

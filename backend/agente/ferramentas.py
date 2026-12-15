@@ -5,10 +5,12 @@ from collections.abc import Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.banco.metadados import tabela_existe
 from backend.banco.modelos import Solicitacao, Usuario
-from backend.domain import STATUS
+from backend.domain import STATUS, normalize
+from engenharia_dados.banco.modelos_dados import DimEscolaMt
 
-from .contratos import Evidencia, FerramentasPortal, RecuperadorDocumental
+from .contratos import EscolasMunicipio, Evidencia, FerramentasPortal, RecuperadorDocumental
 from .fontes_banco import catalogo_do_banco
 
 
@@ -39,5 +41,32 @@ def criar_ferramentas(sessao: Session, usuario: Usuario, *,
                 "pendentes": snapshot["pending"], "em_revisao": snapshot["review"],
                 "gerado_em": snapshot["generated_at"], "versao_dados": snapshot["data_version"]}
 
+    def localizar_escolas(mensagens: list[str], etapa: str) -> EscolasMunicipio | None:
+        """Busca no cadastro público do Censo, que não informa saldos de vagas."""
+        if not tabela_existe(sessao, "analytics_gold", "dim_escola_mt"):
+            return None
+        escola = DimEscolaMt
+        municipios = sessao.scalars(
+            select(escola.no_municipio).where(escola.is_current.is_(True)).distinct()
+        ).all()
+        # A mensagem mais recente prevalece. Nomes compostos têm prioridade.
+        nomes = sorted(municipios, key=len, reverse=True)
+        municipio = next((nome for texto in mensagens for nome in nomes
+                          if f" {normalize(nome)} " in f" {texto} "), None)
+        if not municipio:
+            return None
+        unidades = []
+        if etapa:
+            linhas = sessao.execute(
+                select(escola.no_entidade, escola.etapas_ofertadas)
+                .where(escola.no_municipio == municipio, escola.is_current.is_(True),
+                       escola.situacao_funcionamento.in_(("1", "Em Atividade", "Em atividade")),
+                       escola.dependencia_adm == "Estadual")
+                .order_by(escola.no_entidade)
+            )
+            unidades = [nome for nome, etapas in linhas if etapa in (etapas or [])]
+        return EscolasMunicipio(municipio, tuple(unidades[:3]))
+
     return FerramentasPortal(catalogo=catalogo, protocolo=protocolo,
-                            indicadores=indicadores, recuperador=recuperador)
+                            indicadores=indicadores, recuperador=recuperador,
+                            localizar_escolas=localizar_escolas)
