@@ -234,6 +234,8 @@ sqlalchemy==2.1.10
     # via
     #   alembic
     #   seduc-engenharia-dados
+sqlglot==30.40.0
+    # via seduc-engenharia-dados
 starlette==1.10.0
     # via fastapi
 tabulate==0.10.0

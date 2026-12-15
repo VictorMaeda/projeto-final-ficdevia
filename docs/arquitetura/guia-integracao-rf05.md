@@ -1,6 +1,6 @@
 # Guia de integração RF05
 
-Este guia descreve o que está implementado na branch `fabricio-mauro` para o RF05 e o que ainda depende de integração com banco, embeddings e recuperação física.
+Este guia descreve o RF05 integrado ao portal: ingestão, chunking, projeção de trechos, embeddings e recuperação com proveniência.
 
 ## Fluxo canônico
 
@@ -34,14 +34,16 @@ O reconhecimento idempotente é separado: consulta geração concluída por `gen
 
 Os contratos em `engenharia_dados/recuperacao/contratos_recuperacao.py` definem `EntradaRecuperacao`, `EvidenciaRecuperada`, `CitacaoRecuperada`, `ResultadoRecuperacao` e `Recuperador`. `politica_elegibilidade.py` separa autorização, vigência, confiabilidade, versão, geração concluída e indexabilidade. `adaptador_evidencia.py` converte snapshots elegíveis; `selecao.py` aplica filtros de fonte, versão e serviço, deduplicação determinística e conflito explícito. `adaptador_ferramenta.py` conecta resultados RF11 sem acoplar o agente ao banco.
 
-Esses componentes são contratos e seleção em memória. Ainda não existe nesta branch consulta textual física, produtor de embeddings, índice pgvector ou integração PostgreSQL da recuperação.
+A recuperação física está implementada em `executor_postgres.py`, `ponte_consulta_textual.py` e `pipeline_local.py`. O portal utiliza `backend/agente/adaptador_rf05.py` tanto no chat quanto na análise individual. As consultas enviadas para embeddings são mascaradas.
 
 ## Integração com embeddings
 
-Na referência remota de Victor, `public.acervo_trechos` é uma camada de trechos derivados de elementos, enquanto `public.acervo_embeddings` armazena vetores por trecho e modelo, e `public.modelos_embedding` registra código e dimensão. A migration 001 cria trechos; a 002 cria vetores, índices HNSW e a função de busca. Essa estrutura não foi integrada automaticamente à branch atual.
+As migrations `001` e `002` definem `public.acervo_trechos`, `public.acervo_embeddings`, modelos e busca vetorial. As migrations `003` a `005` acrescentam gerações de chunking, associações de proveniência e hashes dos embeddings. A projeção preserva a referência entre os spans canônicos e os trechos físicos, sem criar outra fonte canônica.
 
-A decisão comunicada pela equipe é manter embeddings no schema `public` e dados operacionais separados. Antes da integração, é necessário definir a referência formal entre `DocumentoChunk`/versão documental e `acervo_trechos`, a chave de atualização sem duplicação, o modelo/dimensão aceitos e os filtros de autorização. Não criar uma segunda fonte canônica de chunks.
+A sequência reproduzível está no README: preparar o ambiente, sincronizar o manifesto local, listar versões, indexar uma versão e consultar o acervo. `MANIFEST.json` contém hashes e metadados explícitos. Fontes desconhecidas sem metadados são rejeitadas; arquivos fora do diretório do acervo também são rejeitados. A ingestão repetida preserva a identidade da versão e atualiza a vigência sem duplicação.
+
+A minuta individual usa somente resultados com estado `evidencia`. Ausência, indisponibilidade ou conflito produzem encaminhamento à conferência humana, sem chamada de redação ao modelo. O revisor continua responsável por aprovar a versão individual.
 
 ## Limitações e testes
 
-Os testes unitários e SQLite cobrem determinismo, proveniência, transações sequenciais, rollback externo, idempotência lógica e contratos de recuperação. Permanecem pendentes validação PostgreSQL 16, concorrência entre sessões, planos vetoriais, consulta física, atualização do índice e integração ponta a ponta com ingestão e geração.
+Os testes unitários e SQLite cobrem determinismo, proveniência, transações sequenciais, rollback externo, idempotência lógica e contratos de recuperação. Testes PostgreSQL 16 verificam concorrência, projeção e embeddings quando suas variáveis de conexão estão configuradas. O funcionamento com serviços reais deve ser validado no ambiente de implantação; SQLite e provedores simulados não comprovam planos vetoriais ou concorrência PostgreSQL.

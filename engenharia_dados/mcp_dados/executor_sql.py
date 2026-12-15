@@ -2,27 +2,26 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-import re
 from typing import Any
 from uuid import UUID
 
 import psycopg
+from sqlglot import exp, parse
+from sqlglot.errors import ParseError
+from sqlglot.optimizer.scope import traverse_scope
 
 from engenharia_dados.mcp_dados.catalogo import (
     RELACIONAMENTOS,
     SCHEMAS_PERMITIDOS,
     TABELAS_MAPEADAS,
-    TABELAS_SENSIVEIS_BLOQUEADAS,
 )
 
-_COMANDOS_PROIBIDOS_RE = re.compile(
-    r"\b("
-    r"insert|update|delete|drop|alter|truncate|create|grant|revoke|"
-    r"copy|call|do|execute|vacuum|analyze|cluster|reindex|lock|set\s+role|"
-    r"pg_read_file|pg_ls_dir|lo_import|lo_export|dblink"
-    r")\b",
-    re.IGNORECASE,
-)
+_FUNCOES_PERMITIDAS = frozenset({
+    "COUNT", "SUM", "AVG", "MIN", "MAX", "ROUND", "ABS", "COALESCE", "NULLIF",
+    "LOWER", "UPPER", "LENGTH", "CAST", "TRY_CAST", "EXTRACT", "DATE_TRUNC",
+    "TIMESTAMP_TRUNC", "CONCAT", "CONCAT_WS", "SUBSTRING", "TRIM", "REPLACE",
+    "JSON_EXTRACT", "JSON_EXTRACT_SCALAR", "ARRAY_CONTAINS", "CURRENT_DATE",
+})
 
 
 def _serializar_valor(valor: Any) -> Any:
@@ -36,32 +35,48 @@ def _serializar_valor(valor: Any) -> Any:
 
 
 def validar_sql_leitura(sql: str) -> str:
-    """Valida que a consulta e apenas SELECT/WITH unica, sem DML/DDL nem tabelas sensiveis."""
-    if not sql or not sql.strip():
+    """Autoriza a árvore SQL inteira; somente tabelas públicas do catálogo analítico.
+
+    CTEs e subconsultas são resolvidas por escopo. A consulta reemitida pelo parser
+    é a que será executada. O papel restrito no PostgreSQL é uma segunda barreira.
+    """
+    if not sql or not sql.strip() or len(sql) > 12000:
         raise ValueError("Consulta SQL vazia.")
-
-    limpa = re.sub(r"/\*.*?\*/", " ", sql, flags=re.DOTALL)
-    limpa = re.sub(r"--[^\n]*", " ", limpa).strip()
-    if not limpa:
-        raise ValueError("Consulta SQL sem instrucoes validas.")
-
-    sem_final = limpa[:-1].strip() if limpa.endswith(";") else limpa
-    if ";" in sem_final:
+    try:
+        instrucoes = [item for item in parse(sql, read="postgres") if item is not None]
+    except ParseError as exc:
+        raise ValueError("Consulta SQL inválida.") from exc
+    if len(instrucoes) != 1:
         raise ValueError("Apenas uma instrucao SQL por chamada e permitida.")
-
-    prefixo = sem_final.lstrip("(").strip().lower()
-    if not (prefixo.startswith("select") or prefixo.startswith("with")):
-        raise ValueError("Somente consultas SELECT ou WITH sao permitidas.")
-
-    proibido = _COMANDOS_PROIBIDOS_RE.search(sem_final)
-    if proibido:
-        raise ValueError(f"Palavra-chave nao permitida em consulta somente leitura: {proibido.group(1)}")
-
-    for bloqueada in TABELAS_SENSIVEIS_BLOQUEADAS:
-        if re.search(rf"\b{re.escape(bloqueada)}\b", sem_final, re.IGNORECASE):
-            raise ValueError(f"Acesso bloqueado a tabela operacional/sensivel: {bloqueada}")
-
-    return sem_final
+    arvore = instrucoes[0]
+    if not isinstance(arvore, (exp.Select, exp.Union, exp.Intersect, exp.Except)):
+        raise ValueError("Somente consultas SELECT são permitidas.")
+    for no in arvore.walk():
+        if isinstance(no, (exp.DML, exp.DDL, exp.Command, exp.Into, exp.Lock)):
+            raise ValueError("Operação SQL não autorizada.")
+        if isinstance(no, exp.With) and no.args.get("recursive"):
+            raise ValueError("CTE recursiva não autorizada.")
+        if isinstance(no, exp.Func):
+            nome = no.name.upper() if isinstance(no, exp.Anonymous) else no.sql_name()
+            if nome not in _FUNCOES_PERMITIDAS or isinstance(no.parent, exp.Dot):
+                raise ValueError("Função SQL não autorizada.")
+        if isinstance(no, exp.Cast):
+            if no.args["to"].sql(dialect="postgres").upper() not in {
+                "TEXT", "VARCHAR", "INT", "BIGINT", "SMALLINT", "DECIMAL", "REAL",
+                "DOUBLE PRECISION", "BOOLEAN", "DATE", "TIMESTAMP", "TIMESTAMPTZ",
+            }:
+                raise ValueError("Conversão SQL não autorizada.")
+    tabelas = 0
+    for escopo in traverse_scope(arvore):
+        for fonte in escopo.sources.values():
+            if isinstance(fonte, exp.Table):
+                if (fonte.catalog or not isinstance(fonte.this, exp.Identifier)
+                        or f"{fonte.db}.{fonte.name}" not in TABELAS_MAPEADAS):
+                    raise ValueError("Tabela não autorizada para consulta analítica.")
+                tabelas += 1
+    if not tabelas:
+        raise ValueError("Informe uma tabela analítica autorizada.")
+    return arvore.sql(dialect="postgres", comments=False)
 
 
 def listar_tabelas_estruturadas() -> dict[str, Any]:
@@ -82,8 +97,10 @@ def executar_sql_leitura(
     consulta_validada = validar_sql_leitura(sql)
     limite_efetivo = max(1, min(int(limite), 100))
 
-    with psycopg.connect(database_url) as conn, conn.cursor() as cur:
+    with psycopg.connect(database_url, connect_timeout=5) as conn, conn.cursor() as cur:
         cur.execute("SET TRANSACTION READ ONLY;")
+        cur.execute("SET LOCAL ROLE seduc_analytics_reader;")
+        cur.execute("SET LOCAL search_path = pg_catalog, analytics_gold;")
         cur.execute("SET LOCAL statement_timeout = '5000ms';")
         cur.execute(f"SELECT * FROM ({consulta_validada}) AS _mcp_subq LIMIT {limite_efetivo};")
         colunas = [desc.name for desc in cur.description]

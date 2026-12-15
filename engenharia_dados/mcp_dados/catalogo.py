@@ -114,7 +114,7 @@ RELACIONAMENTOS: list[str] = [
 ]
 
 SCHEMAS_PERMITIDOS: frozenset[str] = frozenset(
-    {"analytics_gold", "catalogo_local", "public"}
+    {"analytics_gold"}
 )
 
 TABELAS_SENSIVEIS_BLOQUEADAS: frozenset[str] = frozenset(

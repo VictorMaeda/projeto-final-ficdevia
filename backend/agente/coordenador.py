@@ -1,21 +1,13 @@
 """Coordenação Agno com ferramentas somente de consulta e fontes verificáveis."""
 
 import json
-import os
 from typing import Any
 
 from agno.agent import Agent
 from agno.models.openai import OpenAIChat
 
 from engenharia_dados.extracao.pii import mascarar_pii
-try:
-    from engenharia_dados.mcp_dados.executor_sql import (
-        executar_sql_leitura,
-        listar_tabelas_estruturadas,
-    )
-    _TEM_MCP_DADOS = True
-except ImportError:
-    _TEM_MCP_DADOS = False
+from engenharia_dados.mcp_dados.executor_sql import listar_tabelas_estruturadas
 
 from .contratos import (
     ConsultaDocumental,
@@ -124,14 +116,9 @@ class CoordenadorAgno:
         def consultar_dados_analiticos(sql: str) -> str:
             """Executa SELECT/WITH somente leitura em analytics_gold (escolas, IDEB, DREs, projetos, censo)."""
             registrar("consultar_dados_analiticos")
-            db_url = os.environ.get("DATABASE_URL", "")
-            if not db_url.startswith("postgresql"):
-                return json.dumps({"erro": "Banco analitico disponivel apenas em PostgreSQL."})
-            db_psycopg = db_url.replace("postgresql+psycopg://", "postgresql://", 1)
-            try:
-                res = executar_sql_leitura(sql, db_psycopg, limite=30)
-            except Exception as exc:
-                return json.dumps({"erro": str(exc)}, ensure_ascii=False)
+            if self.ferramentas.dados_analiticos is None:
+                return '{"erro":"Consulta indisponível."}'
+            res = self.ferramentas.dados_analiticos(sql)
             if res.get("total_retornado", 0) > 0:
                 res["fonte_id"] = "ANALYTICS_GOLD"
                 evidencias["ANALYTICS_GOLD"] = Evidencia(
@@ -153,7 +140,7 @@ class CoordenadorAgno:
             kwargs_modelo["reasoning_effort"] = "none"
 
         tools_agente = [consultar_servicos, consultar_protocolo, consultar_indicadores, recuperar_documentos]
-        if _TEM_MCP_DADOS:
+        if self.ferramentas.dados_analiticos is not None:
             tools_agente.extend([listar_tabelas_analiticas, consultar_dados_analiticos])
 
         agent = Agent(

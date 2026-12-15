@@ -53,4 +53,5 @@ class FerramentasPortal:
     protocolo: Callable[[str], dict[str, Any]]
     indicadores: Callable[[], dict[str, Any]]
     recuperador: RecuperadorDocumental | None = None
+    dados_analiticos: Callable[[str], dict[str, Any]] | None = None
     localizar_escolas: Callable[[list[str], str], EscolasMunicipio | None] | None = None

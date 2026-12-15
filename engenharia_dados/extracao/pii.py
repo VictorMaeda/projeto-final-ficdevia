@@ -1,6 +1,6 @@
 # Deteccao e mascaramento deterministico de PII (LGPD) e sinalizacao de conteudo externo
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 
 _RE_CPF = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
 _RE_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -44,3 +44,22 @@ def mascarar_pii(texto: str) -> ResultadoPII:
         pii_detectado=bool(tipos),
         tipos_detectados=tuple(tipos),
     )
+
+
+def minimizar_para_modelo(valor):
+    """Remove campos pessoais identificáveis e mascara PII em estruturas JSON.
+
+    Preserva o conteúdo operacional necessário à análise. A estrutura original
+    permanece no banco; a cópia minimizada é usada somente na saída para modelos.
+    """
+    if isinstance(valor, dict):
+        restritos = {"nome", "name", "estudante", "student", "solicitante", "cpf", "rg",
+                     "email", "telefone", "phone", "endereco", "endereço", "data_nascimento",
+                     "nascimento", "responsavel", "responsável"}
+        return {chave: minimizar_para_modelo(item) for chave, item in valor.items()
+                if str(chave).casefold() not in restritos}
+    if isinstance(valor, (list, tuple)):
+        return [minimizar_para_modelo(item) for item in valor]
+    if isinstance(valor, str):
+        return mascarar_pii(valor).texto_mascarado
+    return valor

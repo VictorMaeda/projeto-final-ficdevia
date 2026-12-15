@@ -86,3 +86,11 @@ uv run --locked pytest -q
 ```
 
 `testes/test_agente_agno.py` e `testes/test_integracao_rf05_rf08_portal.py` cobrem o loop Agno com transporte OpenAI simulado, mapeamento de todos os estados RF05, isolamento por sessão/perfil, geração estruturada de minutas RF08 (sucesso, rejeição de divergência e recorte ausente) e persistência em auditoria sem chamadas pagas.
+
+## Processamento individual e privacidade
+
+O coordenador persistido de atendimento usa extração, recuperação e redação como ferramentas, salvando checkpoints por versão. A rota autenticada `POST /api/solicitacoes/{id}/retomar` retoma somente execuções interrompidas e autorizadas. Falhas e referências ficam correlacionadas em auditoria.
+
+Mensagens e histórico do chat, consultas para embeddings e dados enviados à redação são minimizados. A redação recebe os trechos reais de `trechos_origem`, valida os IDs citados e não chama o modelo quando faltam evidências elegíveis. Sem IA, uma minuta determinística preserva trechos literais e referências para conferência humana.
+
+As consultas analíticas são analisadas por árvore SQL, incluindo CTEs e subconsultas, e limitadas às tabelas de `TABELAS_MAPEADAS`. A execução aplica `SET LOCAL ROLE seduc_analytics_reader`, transação somente leitura e timeout. Não há fallback para privilégios administrativos se a migration `007` estiver ausente.

@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("preparar-ambiente", help="Cria schemas/tabelas Postgres, buckets Silo e seed SED01-10")
 
     p_acervo = sub.add_parser("sincronizar-acervo", help="Sincroniza acervo/MANIFEST.json")
-    p_acervo.add_argument("--acervo", default="../../acervo", help="Diretorio do acervo")
+    p_acervo.add_argument("--acervo", default=str(Path(__file__).resolve().parents[1] / "acervo docs seduc"), help="Diretorio do acervo")
     p_acervo.add_argument(
         "--apenas-local",
         action="store_true",
@@ -76,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     p_consultar.add_argument("--limite", type=int, default=5)
     p_consultar.add_argument("--database-url")
     p_consultar.add_argument("--database-name")
+    sub.add_parser("listar-versoes-acervo", help="Lista IDs, fontes e elegibilidade das versões ingeridas")
 
     p_proj = sub.add_parser(
         "sincronizar-projetos",
@@ -117,7 +118,25 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("consolidar-gold", help="Consolida metricas operacionais na Gold")
 
     args = parser.parse_args(argv)
+    if args.comando == "sincronizar-acervo" and args.apenas_local:
+        if not (Path(args.acervo) / "MANIFEST.json").is_file():
+            parser.error("MANIFEST.json não encontrado no diretório do acervo local.")
     config = carregar_configuracao_dados()
+
+    if args.comando == "listar-versoes-acervo":
+        from sqlalchemy import select
+
+        from engenharia_dados.banco.modelos_dados import DocumentoVersao
+
+        fabrica = criar_fabrica_sessao_dados(criar_engine_dados())
+        with abrir_sessao_dados(fabrica) as sessao:
+            versoes = sessao.scalars(select(DocumentoVersao).order_by(DocumentoVersao.id)).all()
+            print(json.dumps([{
+                "id": v.id, "codigo": v.fonte.codigo_documento, "titulo": v.fonte.titulo,
+                "vigente": v.vigente, "autorizado": v.fonte.autorizado,
+                "confiavel": not v.nao_confiavel,
+            } for v in versoes], ensure_ascii=False))
+        return 0
 
     if args.comando in {"indexar-versao", "consultar-acervo"}:
         modelo_codigo = (

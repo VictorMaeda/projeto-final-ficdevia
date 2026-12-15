@@ -1,0 +1,377 @@
+[
+  {
+    "arquivo": "SED01 — Matrícula escolar/(PRIORIDADE 1) Portaria nº 6632026GSSEDUC-MT.pdf",
+    "sha256": "b3385fce00705bb10cb2820226b83215c0f650153ca3cf974576796bc2c424f9",
+    "url": "https://iomat.mt.gov.br/legislacao/diario_oficial/detalhes/1019746",
+    "metadados": {
+      "codigo": "LOCAL_SED01_04",
+      "titulo": "Diario Oficial IOMAT (Detalhe 1019746) — Normativa de Matricula",
+      "orgao": "SEDUC-MT / IOMAT",
+      "tipo": "Portaria",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED01",
+        "SED02",
+        "SED03",
+        "SED10"
+      ],
+      "finalidade": "Normativa oficial de matricula, transferencia, rematricula e documentacao exigida."
+    },
+    "arquivos_equivalentes": [
+      "SED02 — Transferência escolar/(PRIORIDADE 1) Portaria nº 6632026GSSEDUC-MT.pdf",
+      "SED03 — Renovação de matrícula/(PRIORIDADE 1) Portaria nº 6632026GSSEDUC-MT.pdf",
+      "SED10 — Documentação para matrícula/(PRIORIDADE 1) Portaria nº 6632026GSSEDUC-MT.pdf"
+    ]
+  },
+  {
+    "arquivo": "SED01 — Matrícula escolar/(PRIORIDADE 2) Manual de matrícula web 2026.pdf",
+    "sha256": "3e3b30b1042dd7ef5e8750a59b6721bd738b2b1b90f931cf0e16f80137ec2be8",
+    "url": "https://www3.seduc.mt.gov.br/documents/d/seduc/manual-matricula-web-2026-cadastro",
+    "metadados": {
+      "codigo": "LOCAL_SED01_02",
+      "titulo": "Manual Matricula Web 2026 — Cadastro",
+      "orgao": "SEDUC-MT",
+      "tipo": "Manual",
+      "status_vigencia": "historico",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED01"
+      ],
+      "finalidade": "Passo a passo de cadastro de usuario e responsavel no Matricula Web."
+    }
+  },
+  {
+    "arquivo": "SED01 — Matrícula escolar/(PRIORIDADE 3) Manual de solicitação de matrícula 2027.pdf",
+    "sha256": "62c6618d2cc58870f587d28b9986767896882f2e7caa11abd5690cc2facebef9",
+    "url": "https://www3.seduc.mt.gov.br/documents/d/seduc/manual_matricula_web_2027_-_solicitacao_de_matricula-1-",
+    "metadados": {
+      "codigo": "LOCAL_SED01_03",
+      "titulo": "Manual Matricula Web 2027 — Solicitacao de Matricula",
+      "orgao": "SEDUC-MT",
+      "tipo": "Manual",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED01",
+        "SED10"
+      ],
+      "finalidade": "Manual vigente para solicitacao de matricula escolar ciclo 2027."
+    }
+  },
+  {
+    "arquivo": "SED01 — Matrícula escolar/(PRIORIDADE 4) Carta de Serviços ao Usuário da SEDUC.pdf",
+    "sha256": "0604e83172d040ca2437cd10ddd269837b236e49e1eab6e453fd3ec26703d9aa",
+    "url": "https://www3.seduc.mt.gov.br/documents/8125245/18170130/Carta%2Bde%2BServi%C3%A7os%2Bao%2BUsu%C3%A1rio%2Bda%2BSEDUC/d88b6df2-dd10-7b3a-ec22-cb48ea315b37",
+    "metadados": {
+      "codigo": "LOCAL_COMUM_01",
+      "titulo": "Carta de Servicos ao Usuario da SEDUC-MT",
+      "orgao": "SEDUC-MT",
+      "tipo": "Carta de Servicos",
+      "status_vigencia": "desatualizado",
+      "autorizado": false,
+      "confiavel": true,
+      "servicos": [
+        "SED01",
+        "SED02",
+        "SED03",
+        "SED04",
+        "SED05",
+        "SED06",
+        "SED07",
+        "SED08",
+        "SED09",
+        "SED10"
+      ],
+      "finalidade": "Referência histórica: contém orientações com prazos de 2021; não fundamentar procedimentos atuais."
+    },
+    "arquivos_equivalentes": [
+      "SED02 — Transferência escolar/(PRIORIDADE 4) Carta de Serviços ao Usuário da SEDUC.pdf",
+      "SED03 — Renovação de matrícula/(PRIORIDADE 4) Carta de Serviços ao Usuário da SEDUC.pdf",
+      "SED04 — Histórico escolar/(PRIORIDADE 3) Carta de Serviços ao Usuário da SEDUC.pdf",
+      "SED05 — Certificado de conclusão/(PRIORIDADE 3) Carta de Serviços ao Usuário da SEDUC.pdf",
+      "SED06 — Declaração escolar/(PRIORIDADE 4) Carta de Serviços ao Usuário da SEDUC.pdf"
+    ]
+  },
+  {
+    "arquivo": "SED02 — Transferência escolar/(PRIORIDADE 2) LEI Nº 7.338 prazo para concessão de transferencia escolar.pdf",
+    "sha256": "704fea4d98bf356936386c5f9554c0b438a05dd83c11d2647f05cb365d6bd675",
+    "url": "https://www3.seduc.mt.gov.br/documents/8125245/9121200/lei-7338-2000.pdf/c7d9409e-18d8-d243-d2b9-5d3ab2fe6364",
+    "metadados": {
+      "codigo": "LOCAL_SED02_02",
+      "titulo": "Lei Estadual n 7.338/2000 — Transferencia Escolar",
+      "orgao": "Estado de Mato Grosso / ALMT",
+      "tipo": "Lei",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED02"
+      ],
+      "finalidade": "Base legal para transferencia escolar na rede estadual de Mato Grosso."
+    }
+  },
+  {
+    "arquivo": "SED02 — Transferência escolar/(PRIORIDADE 3) Orientação de solicitação do serviço de transferência de estudante entre escolas da rede Eestadual.pdf",
+    "sha256": "6acc46cb90653cad92af4f61b7647227dae9f696233d3dc7cf5718d432d2b8c4",
+    "url": "https://portal.mt.gov.br/catalog/solicitar-transferencia-de-estudante-entre-escolas-da-rede-estadual",
+    "metadados": {
+      "codigo": "LOCAL_SED02_01",
+      "titulo": "Portal MT — Solicitar Transferencia de Estudante entre Escolas",
+      "orgao": "Governo de MT / SEDUC-MT",
+      "tipo": "Catalogo de Servicos",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED02"
+      ],
+      "finalidade": "Requisitos, etapas e documentos para transferencia escolar na rede estadual."
+    }
+  },
+  {
+    "arquivo": "SED03 — Renovação de matrícula/(PRIORIDADE 2) Orientação para solicitar rematrícula escolar.pdf",
+    "sha256": "ae8ba988d8a77e59278cbb6ac79f949f155c5bf641bf9ce0cea9203e5242e821",
+    "url": "https://portal.mt.gov.br/catalog/solicitar-rematricula-escolar",
+    "metadados": {
+      "codigo": "LOCAL_SED03_01",
+      "titulo": "Portal MT — Solicitar Rematricula Escolar",
+      "orgao": "Governo de MT / SEDUC-MT",
+      "tipo": "Catalogo de Servicos",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED03"
+      ],
+      "finalidade": "Orientacoes oficiais para renovacao de matricula (rematricula)."
+    }
+  },
+  {
+    "arquivo": "SED03 — Renovação de matrícula/(PRIORIDADE 3) Decreto Estadual nº 7232020.pdf",
+    "sha256": "421098a1340a2117d1d7f3e6ce31abfee0083bb9607b647af979648805d50967",
+    "url": "https://www3.seduc.mt.gov.br/documents/8125245/23409181/DECRETO%2B723_Processo%2Bde%2Bmatr%C3%ADculas%2Be%2Bde%2Bforma%C3%A7%C3%A3o%2Bde%2Bturmas%2Bna%2BEduca%C3%A7%C3%A3o%2BB%C3%A1sica.pdf/e9c8fb89-40f3-9d8d-1c16-b481ea011b47",
+    "metadados": {
+      "codigo": "LOCAL_SED03_02",
+      "titulo": "Decreto n 723 — Processo de Matriculas e Formacao de Turmas",
+      "orgao": "Estado de Mato Grosso / SEDUC-MT",
+      "tipo": "Decreto",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED01",
+        "SED03",
+        "SED10"
+      ],
+      "finalidade": "Regulamentacao de matriculas, rematriculas e formacao de turmas na educacao basica."
+    }
+  },
+  {
+    "arquivo": "SED04 — Histórico escolar/(PRIORIDADE 1) RESOLUÇÃO NORMATIVA Nº 018-2025-Emissão, registro e  expedição de histórico escolar de certificados e-ou diplomas GABINETE.pdf",
+    "sha256": "e8fd9009dddc418deca41e2727839f49a8166fed5530defcafab59bcd42e3905",
+    "url": "https://www3.seduc.mt.gov.br/documents/9390542/70677412/RESOLU%C3%87%C3%83O%2BNORMATIVA%2BN%C2%BA%2B018-2025-Emiss%C3%A3o%2C%2Bregistro%2Be%2B%2Bexpedi%C3%A7%C3%A3o%2Bde%2Bhist%C3%B3rico%2Bescolar%2Bde%2Bcertificados%2Be-ou%2Bdiplomas%2BGABINETE.pdf/8eaac454-8ece-db6b-867f-987985c7ded4",
+    "metadados": {
+      "codigo": "LOCAL_SED04_02",
+      "titulo": "Resolucao Normativa n 018/2025 — Historico, Certificados e Diplomas",
+      "orgao": "CEE-MT / SEDUC-MT",
+      "tipo": "Resolucao Normativa",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED04",
+        "SED05",
+        "SED06"
+      ],
+      "finalidade": "Normas para emissao, registro e expedicao de historico escolar, certificados, diplomas e declaracoes."
+    },
+    "arquivos_equivalentes": [
+      "SED05 — Certificado de conclusão/(PRIORIDADE 1) RESOLUÇÃO NORMATIVA Nº 018-2025-Emissão, registro e  expedição de histórico escolar de certificados e-ou diplomas.pdf",
+      "SED06 — Declaração escolar/(PRIORIDADE 1) RESOLUÇÃO NORMATIVA Nº 018-2025-Emissão, registro e  expedição de histórico escolar de certificados e-ou diplomas GABINETE.pdf"
+    ]
+  },
+  {
+    "arquivo": "SED04 — Histórico escolar/(PRIORIDADE 2) Orientação de como Solicitar Histórico Escolar de Escola Estadual.pdf",
+    "sha256": "885671ac85b18f306795aa848ccab4a04026a2fed2f542419acc23ed69813c9a",
+    "url": "https://portal.mt.gov.br/catalog/solicitar-historico-escolar-de-escola-estadual",
+    "metadados": {
+      "codigo": "LOCAL_SED04_01",
+      "titulo": "Portal MT — Solicitar Historico Escolar de Escola Estadual",
+      "orgao": "Governo de MT / SEDUC-MT",
+      "tipo": "Catalogo de Servicos",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED04"
+      ],
+      "finalidade": "Requisitos e canais para emissao de historico escolar."
+    }
+  },
+  {
+    "arquivo": "SED05 — Certificado de conclusão/(PRIORIDADE 2) Orientação de como solicitar-certificado-de-conclusao-do-ensino-medio.pdf",
+    "sha256": "10b227c8b21ab0b2220ad35e8ae3f104373ea7b59037aeb40c08af4309970c2a",
+    "url": "https://portal.mt.gov.br/catalog/solicitar-certificado-de-conclusao-do-ensino-medio",
+    "metadados": {
+      "codigo": "LOCAL_SED05_01",
+      "titulo": "Portal MT — Solicitar Certificado de Conclusao do Ensino Medio",
+      "orgao": "Governo de MT / SEDUC-MT",
+      "tipo": "Catalogo de Servicos",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED05"
+      ],
+      "finalidade": "Procedimento oficial para obtencao de certificado de conclusao do ensino medio."
+    }
+  },
+  {
+    "arquivo": "SED06 — Declaração escolar/(PRIORIDADE 2) Como solicitar-atestado-de-matricula-de-escola-estadual.pdf",
+    "sha256": "d550b34699215e4bba525a0f43be5971e1aaa5542fc51328dfecd20c5a9ed726",
+    "url": "https://portal.mt.gov.br/catalog/solicitar-atestado-de-matricula-de-escola-estadual",
+    "metadados": {
+      "codigo": "LOCAL_SED06_01",
+      "titulo": "Portal MT — Solicitar Atestado de Matricula de Escola Estadual",
+      "orgao": "Governo de MT / SEDUC-MT",
+      "tipo": "Catalogo de Servicos",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED06"
+      ],
+      "finalidade": "Orientacoes para obtencao de atestado/declaracao de matricula."
+    }
+  },
+  {
+    "arquivo": "SED06 — Declaração escolar/(PRIORIDADE 3) Como solicitar-atestado-de-frequencia-escolar-de-escola-estadual.pdf",
+    "sha256": "d89bc0ef60ecc303a93e9cd3485c85e766a913c4d8c91f07b7790e09bdf02da7",
+    "url": "https://portal.mt.gov.br/catalog/solicitar-atestado-de-frequencia-escolar-de-escola-estadual",
+    "metadados": {
+      "codigo": "LOCAL_SED06_02",
+      "titulo": "Portal MT — Solicitar Atestado de Frequencia Escolar",
+      "orgao": "Governo de MT / SEDUC-MT",
+      "tipo": "Catalogo de Servicos",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED06"
+      ],
+      "finalidade": "Orientacoes para obtencao de atestado/declaracao de frequencia escolar."
+    }
+  },
+  {
+    "arquivo": "SED07 — Localização de escolas/RELAÇÃO DE ESCOLAS 2024 COM ENDEREÇO.xlsx",
+    "sha256": "3ff6701b51b8ba8d52e2e03956c1a04b3a982ad4fd3056c8f386858e3d262dae",
+    "url": null,
+    "metadados": {
+      "codigo": "LOCAL_ESCOLAS_2024",
+      "titulo": "Relação de escolas 2024 com endereço",
+      "orgao": "SEDUC-MT",
+      "tipo": "Planilha de escolas",
+      "status_vigencia": "desatualizado",
+      "autorizado": false,
+      "confiavel": false,
+      "servicos": [
+        "SED07"
+      ],
+      "finalidade": "Referência histórica de 2024; utilizar a base atual do portal para localização de escolas."
+    }
+  },
+  {
+    "arquivo": "SED08 — Educação de Jovens e Adultos/(PRIORIDADE 1) Diretrizes operacionais nacionais da EJA.pdf",
+    "sha256": "b3927e0a12b048162b0731d8ab5b5bbe6f68e9730e266571ae4338a911e3e804",
+    "url": "https://www.gov.br/mec/pt-br/cne/2025/abril/rceb003_25.pdf",
+    "metadados": {
+      "codigo": "LOCAL_SED08_01",
+      "titulo": "Resolucao CNE/CEB n 003/2025 — Diretrizes EJA",
+      "orgao": "MEC / CNE",
+      "tipo": "Resolucao Federal",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED08"
+      ],
+      "finalidade": "Diretrizes operacionais nacionais para Educacao de Jovens e Adultos (EJA)."
+    }
+  },
+  {
+    "arquivo": "SED08 — Educação de Jovens e Adultos/(PRIORIDADE 2) Como Solicitar Matrícula para Educação de Jovens e Adultos.pdf",
+    "sha256": "e8c43cecd81e4c9235b4281fa2ef853c889bd73716d0413fcf131503459ba9d5",
+    "url": "https://portal.mt.gov.br/catalog/solicitar-matricula-para-educacao-de-jovens-e-adultos",
+    "metadados": {
+      "codigo": "LOCAL_SED08_03",
+      "titulo": "Portal MT — Solicitar Matricula para Educacao de Jovens e Adultos",
+      "orgao": "Governo de MT / SEDUC-MT",
+      "tipo": "Catalogo de Servicos",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED08"
+      ],
+      "finalidade": "Requisitos e orientacoes para matricula na EJA na rede estadual."
+    }
+  },
+  {
+    "arquivo": "SED08 — Educação de Jovens e Adultos/(PRIORIDADE 3) Regras estaduais para EJA a distância.pdf",
+    "sha256": "c225240ab00365799f4a39aae4dc5e5091969c89bdd2f077d939dbf40deea709",
+    "url": "https://www.cee.mt.gov.br/documents/d/cee/portaria-n-066-2025-disciplina-eja-ead-aj-3diario_oficial_2025-12-11_pag_41_42",
+    "metadados": {
+      "codigo": "LOCAL_SED08_02",
+      "titulo": "Portaria n 066/2025 CEE-MT — Disciplina EJA EaD",
+      "orgao": "CEE-MT",
+      "tipo": "Portaria",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED08"
+      ],
+      "finalidade": "Regulamentacao estadual da oferta de EJA a distancia em Mato Grosso."
+    }
+  },
+  {
+    "arquivo": "SED09 — Educação Especial/(PRIORIDADE 1) RESOLUC¸AO NORMATIVA Nº 010-2023-CEE-MT- Educac¸a~o Especial.pdf",
+    "sha256": "38ce9d140702cc9adf7923919719bcb447e9be47bace2f1c0a059a6b50468788",
+    "url": "https://www.cee.mt.gov.br/documents/9390542/17010078/RESOLUC%C2%B8A%7EO+NORMATIVA+N%C2%BA+010-2023-CEE-MT-+Educac%C2%B8a%7Eo+Especial.pdf/67d3cbac-5c4c-05f7-3770-035efdebeee5?t=1739210624769",
+    "metadados": {
+      "codigo": "LOCAL_SED09_01",
+      "titulo": "Resolucao Normativa n 010/2023 CEE-MT — Educacao Especial",
+      "orgao": "CEE-MT",
+      "tipo": "Resolucao Normativa",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED09"
+      ],
+      "finalidade": "Normas estaduais de Educacao Especial e Atendimento Educacional Especializado (AEE)."
+    }
+  },
+  {
+    "arquivo": "SED09 — Educação Especial/(PRIORIDADE 3) Sala de Recursos _ Orientativo 2026 (1).pdf",
+    "sha256": "0aa1f118b1523756d881034e357571f9be76da88d471892cc4ef4cd3bb687192",
+    "url": "https://www3.seduc.mt.gov.br/documents/d/seduc/sala-de-recursos-_-orientativo-2026-1-",
+    "metadados": {
+      "codigo": "LOCAL_SED09_03",
+      "titulo": "Orientativo Sala de Recursos 2026 — Educacao Especial",
+      "orgao": "SEDUC-MT",
+      "tipo": "Orientativo",
+      "status_vigencia": "vigente",
+      "autorizado": true,
+      "confiavel": true,
+      "servicos": [
+        "SED09"
+      ],
+      "finalidade": "Orientativo tecnico 2026 sobre Salas de Recursos Multifuncionais e AEE."
+    }
+  }
+]

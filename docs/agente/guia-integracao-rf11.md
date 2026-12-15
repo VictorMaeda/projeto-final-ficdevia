@@ -2,7 +2,7 @@
 
 ## Escopo desta branch
 
-Fabricio implementou contratos e pontos de integração; a implementação interna e implantação do agente central permanecem sob responsabilidade de Gabriel conforme a redistribuição prática comunicada pela equipe. Não há agente funcional nesta branch.
+Os contratos da engenharia de dados estão integrados ao portal. O chat utiliza `CoordenadorAgno`; o processamento individual utiliza `CoordenadorProcessamento`, com ferramentas delimitadas, checkpoint persistido e revisão humana.
 
 `engenharia_dados/agentes/contratos_coordenacao.py` define:
 
@@ -22,12 +22,16 @@ Os DTOs são imutáveis, validam JSON canônico e não importam Session, SQLAlch
 
 O vínculo entre citações e evidências é validado pelo contrato de `ResultadoRecuperacao`. Metadados são copiados; colisões com chaves reservadas de erro são rejeitadas em vez de sobrescritas.
 
-## Integração esperada com Gabriel
+## Coordenação operacional
 
 O agente central pode implementar `CoordenadorAgente`, selecionar ferramentas permitidas e encaminhar `EntradaFerramenta`. Ao receber `ResultadoFerramenta`, deve respeitar estados, erros, limites e revisão humana e pode usar a ponte RF05 quando o resultado transportar evidências/citações de recuperação.
 
-Não há contrato local aprovado para prompts, workflow interno, MCP, persistência de execuções ou `public.execucoes_agente`. A migration remota de Victor com essa tabela é dependência externa e requer alinhamento antes de integração.
+`backend/agente/processamento.py` registra a execução em `public.execucoes_agente`, correlaciona eventos e executa extração/validação, recuperação, redação e encaminhamento. A chave por solicitação e versão evita duplicação; um bloqueio da solicitação serializa chamadas concorrentes no PostgreSQL. Cada ferramenta recebe os resultados JSON das etapas anteriores e devolve um objeto JSON persistível.
+
+Falhas revertem apenas a ferramenta por savepoint e preservam as etapas concluídas. A retomada reutiliza a extração e refaz a recuperação para impedir o uso de fontes revogadas durante a interrupção. `POST /api/solicitacoes/{id}/retomar` exige autenticação e acesso ao pedido; o botão de nova tentativa usa essa rota. O coordenador impõe limites acumulados de chamadas, tentativas e tempo entre etapas. Ao esgotar o orçamento, encaminha à revisão humana. Uma interrupção antes do commit reverte a transação, e a próxima chamada pode repetir o fluxo com segurança.
+
+Nenhuma ferramenta publica respostas. A aprovação, a versão e a disponibilização continuam protegidas pelo backend e pelos triggers PostgreSQL. As ferramentas SQL utilizam apenas as tabelas públicas mapeadas e o papel de leitura da migration `007`; não recebem permissões de consultas a registros pessoais.
 
 ## Limitações
 
-Permissões, transições, idempotência operacional, fila de revisão, autenticação e implantação do agente não são implementadas pelos contratos. MCP foi discutido como possibilidade de expor dados complementares, mas não é tratado aqui como requisito independente nem está implementado.
+Os contratos puros não substituem a autorização nem os controles de estado do backend. O timeout por chamada ao modelo é configurado separadamente do orçamento acumulado do fluxo; uma ferramenta em andamento só é interrompida pelos próprios limites do seu provedor.

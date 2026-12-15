@@ -62,7 +62,7 @@ docker exec seduc-silo sh -c 'mc alias set local http://localhost:9000 "$MINIO_R
 
 ---
 
-## 4. Aplicar as migrations do banco (`001` a `006`)
+## 4. Aplicar as migrations do banco (`001` a `007`)
 
 Execute as migrations em ordem numérica usando o próprio container `seduc-postgres` (não exige `psql` instalado localmente):
 
@@ -74,7 +74,8 @@ $migrations = @(
   "003_rf05_chunking.sql",
   "004_rf05_proveniencia_trechos.sql",
   "005_rf05_embeddings_hash.sql",
-  "006_perfis_autenticacao_portal.sql"
+  "006_perfis_autenticacao_portal.sql",
+  "007_consultas_analiticas_restritas.sql"
 )
 foreach ($m in $migrations) {
   Get-Content "engenharia_dados/banco/migrations/$m" -Raw | docker exec -i seduc-postgres psql -U seduc_admin -d seduc_dados -v ON_ERROR_STOP=1
@@ -89,7 +90,8 @@ for m in \
   003_rf05_chunking.sql \
   004_rf05_proveniencia_trechos.sql \
   005_rf05_embeddings_hash.sql \
-  006_perfis_autenticacao_portal.sql; do
+  006_perfis_autenticacao_portal.sql \
+  007_consultas_analiticas_restritas.sql; do
   docker exec -i seduc-postgres psql -U seduc_admin -d seduc_dados -v ON_ERROR_STOP=1 < "engenharia_dados/banco/migrations/$m"
 done
 ```
@@ -180,7 +182,7 @@ python run.py
 
 ### Dashboard Gerencial (Apache Superset — RF07)
 
-O painel oficial de indicadores (5 tabelas e 5 gráficos) roda em **Apache Superset**.
+O dashboard gerencial utiliza **Apache Superset**, mantido pela equipe responsável em `superset/`.
 
 - **Ambiente local do gestor:** consulte [`superset/gestor-local/compose.yml`](superset/gestor-local/compose.yml)
 - **Deploy, assets versionados e atualização do dashboard:** consulte [`superset/README.md`](superset/README.md)
@@ -191,7 +193,13 @@ O painel oficial de indicadores (5 tabelas e 5 gráficos) roda em **Apache Super
 # Garantir buckets, schemas e seed inicial SED01-SED10
 python -m engenharia_dados.cli preparar-ambiente
 
-# Indexar uma versão documental no RAG (RF05, exige OPENAI_API_KEY)
+# Ingerir os documentos locais e seus metadados, sem baixar fontes web
+python -m engenharia_dados.cli sincronizar-acervo --apenas-local
+
+# Listar IDs e elegibilidade das versões ingeridas
+python -m engenharia_dados.cli listar-versoes-acervo
+
+# Indexar uma versão vigente, autorizada e confiável (RF05, exige OPENAI_API_KEY)
 python -m engenharia_dados.cli indexar-versao --versao-documento-id <ID>
 
 # Consultar acervo vetorialmente
@@ -199,6 +207,10 @@ python -m engenharia_dados.cli consultar-acervo --pergunta "Quais documentos pre
 ```
 
 *(Se usar `uv`, prefixe os comandos acima com `uv run`.)*
+
+O manifesto em `acervo docs seduc/MANIFEST.json` referencia os originais por SHA-256 e agrupa cópias idênticas. A Carta de Serviços com prazos de 2021, o manual de 2026 e a planilha de escolas de 2024 permanecem como referências históricas. A consulta utiliza somente fontes autorizadas, vigentes e elegíveis.
+
+A migration `007` cria o papel `seduc_analytics_reader`, utilizado em toda consulta SQL do agente. Execute-a com a conta que aplica as migrations; se o portal utilizar outra conta, conceda a ela associação a esse papel. A preparação das tabelas concede leitura somente aos objetos institucionais explicitamente mapeados.
 
 ---
 

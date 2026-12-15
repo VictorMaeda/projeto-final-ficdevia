@@ -49,6 +49,19 @@ def criar_tabelas_dados(engine: Engine) -> None:
 
     garantir_schemas_postgres(engine)
     Base.metadata.create_all(engine)
+    if engine.dialect.name == "postgresql":
+        # A migration 007 pode ter sido aplicada antes da criação das dimensões.
+        # Concede somente os objetos explicitamente mapeados, inclusive nesse caso.
+        from engenharia_dados.mcp_dados.catalogo import TABELAS_MAPEADAS
+
+        with engine.begin() as conn:
+            if conn.scalar(text("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'seduc_analytics_reader')")):
+                for nome in TABELAS_MAPEADAS:
+                    if conn.scalar(text("SELECT to_regclass(:nome)"), {"nome": nome}):
+                        schema, tabela = nome.split(".")
+                        preparador = engine.dialect.identifier_preparer
+                        identificador = f"{preparador.quote_schema(schema)}.{preparador.quote(tabela)}"
+                        conn.execute(text(f"GRANT SELECT ON TABLE {identificador} TO seduc_analytics_reader"))
 
 
 def criar_fabrica_sessao_dados(engine: Engine) -> sessionmaker[Session]:

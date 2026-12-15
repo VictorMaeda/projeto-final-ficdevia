@@ -1,14 +1,16 @@
 # Sincronizacao idempotente do acervo documental (acervo/MANIFEST.json) com Silo e PostgreSQL
+import json
+import time
 from dataclasses import dataclass
 from datetime import date
-import json
 from pathlib import Path
-import time
 from typing import Any
 from uuid import uuid4
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from engenharia_dados.banco.modelos_dados import DocumentoVersao
 from engenharia_dados.banco.repositorios_dados import (
     RepositorioAcervoEstruturado,
     RepositorioCatalogo,
@@ -206,21 +208,35 @@ class ResumoSincronizacaoAcervo:
 def _resolver_metadados_item(item: dict[str, Any], idx_novo: int) -> tuple[str, dict[str, Any]]:
     caminho_rel = item["arquivo"]
     nome_arquivo = Path(caminho_rel).name
+    if "metadados" in item:
+        from typing import Literal
+
+        from pydantic import BaseModel, ConfigDict
+
+        from backend.dominio.seduc import CodigoServico
+
+        class MetadadosFonte(BaseModel):
+            model_config = ConfigDict(extra="forbid", strict=True)
+            codigo: str
+            titulo: str
+            orgao: str
+            tipo: str
+            status_vigencia: Literal["vigente", "historico", "desatualizado", "minuta", "revogado", "pendente"]
+            autorizado: bool
+            confiavel: bool = False
+            servicos: list[str]
+            finalidade: str
+
+        dados = MetadadosFonte.model_validate(item["metadados"]).model_dump()
+        if not dados["codigo"].strip() or not dados["titulo"].strip():
+            raise ValueError("Código e título da fonte são obrigatórios.")
+        for servico in dados["servicos"]:
+            CodigoServico(servico)
+        return nome_arquivo, dados
     if nome_arquivo in REGRAS_CATALOGO_ACERVO:
         return nome_arquivo, REGRAS_CATALOGO_ACERVO[nome_arquivo]
 
-    codigo = f"NOVO{idx_novo:02d}"
-    titulo = nome_arquivo.replace("NOVO-", "").rsplit(".", 1)[0].replace("-", " ").title()
-    return nome_arquivo, {
-        "codigo": codigo,
-        "titulo": titulo,
-        "orgao": "SEDUC-MT",
-        "tipo": "Documento/Pagina Oficial",
-        "status_vigencia": "vigente",
-        "autorizado": True,
-        "servicos": ["SED01", "SED05", "SED07", "SED08"],
-        "finalidade": f"Fonte complementar coletada em {item.get('coletado', '2026-12-09')}.",
-    }
+    raise ValueError(f"Metadados explícitos obrigatórios para fonte não catalogada: {caminho_rel}")
 
 
 def sincronizar_acervo_local(
@@ -253,6 +269,8 @@ def sincronizar_acervo_local(
     for idx_item, item in enumerate(itens, start=1):
         caminho_rel = item["arquivo"]
         caminho_arq = diretorio_acervo / caminho_rel
+        if not caminho_arq.resolve().is_relative_to(diretorio_acervo.resolve()):
+            raise ValueError("O arquivo do manifesto deve pertencer ao diretório do acervo.")
         nome_arquivo, meta_regra = _resolver_metadados_item(item, idx_novo)
         if caminho_rel.startswith("novos/") and nome_arquivo not in REGRAS_CATALOGO_ACERVO:
             idx_novo += 1
@@ -303,6 +321,17 @@ def sincronizar_acervo_local(
                 caminho_silo=armazenado.uri_s3,
                 tamanho_bytes=len(conteudo),
                 metodo_extracao=validado.formato_detectado,
+            )
+            # Confiança diz respeito à procedência autorizada, nunca à autoridade
+            # de instruções que estejam no documento. Fontes novas exigem metadados.
+            versao_doc.nao_confiavel = not (
+                meta_regra.get("confiavel", False) and fonte.autorizado and bool(item.get("sha256"))
+            )
+            ultima_versao = sessao.scalar(select(func.max(DocumentoVersao.numero_versao)).where(
+                DocumentoVersao.fonte_id == fonte.id,
+            ))
+            versao_doc.vigente = (
+                fonte.status_vigencia == "vigente" and versao_doc.numero_versao == ultima_versao
             )
 
             if not criada_agora:

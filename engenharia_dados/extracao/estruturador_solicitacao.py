@@ -1,5 +1,4 @@
 # Servico de processamento documental de solicitacoes: RF02 + RF03 + RF10 (estruturacao/persistencia) + RF12
-from pathlib import Path
 import time
 from typing import Any
 from uuid import uuid4
@@ -18,10 +17,11 @@ from backend.banco.repositorios import RepositorioAuditoria, RepositorioDicionar
 from backend.dominio.seduc.servicos import CodigoServico
 from backend.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
 from backend.esquemas.dicionario_resposta import VERSAO_ESQUEMA_RESPOSTA, DicionarioResposta
-from backend.esquemas.solicitacao import FormatoEntrada, SituacaoSolicitacao
+from backend.esquemas.solicitacao import SituacaoSolicitacao
 from backend.servicos.estados import mudar_estado
 from engenharia_dados.banco.repositorios_dados import RepositorioPipelineAuditoria
 from engenharia_dados.configuracao_dados import ConfiguracaoDados, carregar_configuracao_dados
+from engenharia_dados.extracao.campos_solicitacao import extrair_campos
 from engenharia_dados.extracao.extratores import extrair_conteudo_multiformato
 from engenharia_dados.extracao.openai_adaptador import AdaptadorOpenAI
 from engenharia_dados.extracao.pii import mascarar_pii
@@ -153,10 +153,12 @@ class ProcessadorSolicitacaoDados:
         observacoes_internas: list[str] = []
         erros_leitura = 0
         textos_para_estruturar: list[str] = []
+        evidencias_campos: list[dict[str, Any]] = []
 
         if solicitacao.texto_solicitacao:
             info_pii = mascarar_pii(solicitacao.texto_solicitacao)
             textos_para_estruturar.append(info_pii.texto_mascarado)
+            evidencias_campos.append({"arquivo": "texto_solicitacao", "texto": info_pii.texto_mascarado})
             fontes_rastreadas.append(
                 {
                     "origem": "texto_solicitacao",
@@ -194,6 +196,10 @@ class ProcessadorSolicitacaoDados:
                     metodo_tabela = "ocr"
 
                 for el in resultado.elementos[:50]:
+                    evidencias_campos.append({
+                        "arquivo": anexo.nome_original, "pagina": el.pagina,
+                        "linha": el.linha_inicio, "ordem": el.ordem, "texto": el.conteudo_texto,
+                    })
                     ref = f"{anexo.nome_original}"
                     if el.pagina:
                         ref += f" · pág. {el.pagina}"
@@ -303,19 +309,30 @@ class ProcessadorSolicitacaoDados:
                 modelo_usado = resp.modelo
                 versao_prompt = resp.versao_prompt
 
+        campos_estruturados, verificacoes_campos, conflitos = extrair_campos(
+            evidencias_campos, campos_estruturados,
+        )
+        verificacoes.extend(verificacoes_campos)
+        pendencias.extend(conflitos)
+        if (campos_estruturados.get("servico_identificado")
+                and campos_estruturados["servico_identificado"] != solicitacao.categoria):
+            pendencias.append("A classificação sugerida difere do serviço selecionado; conferir em revisão humana.")
+
         categoria = CodigoServico(solicitacao.categoria)
         if categoria != CodigoServico.OUTROS and not solicitacao.servico_codigo:
             solicitacao.servico_codigo = categoria.value
         campos_formulario = dict(solicitacao.dados_formulario or {})
         campos_exigidos = CAMPOS_OBRIGATORIOS_POR_SERVICO.get(categoria, ())
+        campos_ausentes = False
         for campo in campos_exigidos:
             tem_no_formulario = bool(
                 campos_formulario.get(campo)
                 or (campo == "etapa_ensino" and campos_formulario.get("etapa"))
                 or (campo == "escola_citada" and (campos_formulario.get("escola") or campos_formulario.get("escola_origem")))
             )
-            if not campos_estruturados.get(campo) and not tem_no_formulario and not dados_anexos:
+            if not campos_estruturados.get(campo) and not tem_no_formulario:
                 pendencias.append(f"Campo obrigatorio ausente para {categoria.value}: '{campo}'.")
+                campos_ausentes = True
 
         pendencias_existentes = set(
             self.sessao.scalars(
@@ -359,7 +376,7 @@ class ProcessadorSolicitacaoDados:
 
         situacao_destino = (
             SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO
-            if (erros_leitura > 0 or (not solicitacao.texto_solicitacao and not dados_anexos))
+            if (erros_leitura > 0 or campos_ausentes or (not solicitacao.texto_solicitacao and not dados_anexos))
             else SituacaoSolicitacao.AGUARDANDO_REVISAO
         )
 

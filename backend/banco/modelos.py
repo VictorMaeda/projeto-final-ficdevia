@@ -104,6 +104,7 @@ class Solicitacao(Base):
     )
 
     solicitante: Mapped[Solicitante] = relationship(back_populates="solicitacoes")
+    execucoes: Mapped[list["ExecucaoAgente"]] = relationship()
     anexos: Mapped[list["Anexo"]] = relationship(
         back_populates="solicitacao", cascade="all, delete-orphan"
     )

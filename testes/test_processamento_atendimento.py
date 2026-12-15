@@ -1,0 +1,245 @@
+from datetime import UTC, datetime
+from unittest.mock import Mock
+
+import pytest
+from sqlalchemy import func, select
+
+from backend.agente.contratos import ConsultaDocumental, Evidencia, ResultadoAgente
+from backend.banco.modelos import (
+    DicionarioRespostaTabela,
+    EventoAuditoria,
+    ExecucaoAgente,
+    ExtracaoDocumento,
+    RelatorioGerencial,
+    Solicitacao,
+    Usuario,
+)
+from testes.test_integracao_web_dados import _criar_cliente
+
+
+def login(client, perfil="cidadao"):
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={
+                "email": f"{perfil}@demo.local",
+                "password": "demo1234",
+            },
+        ).status_code
+        == 200
+    )
+
+
+def abrir_pedido(client):
+    resposta = client.post(
+        "/api/solicitacoes",
+        json={
+            "service_id": "SED10",
+            "purpose": "Orientação",
+            "description": "Preciso conferir os documentos para matrícula. CPF 123.456.789-01.",
+            "student": "Estudante Fictício",
+            "fields": {
+                "ano_letivo": "2027",
+                "municipio": "Cuiabá",
+                "etapa": "Ensino Fundamental",
+                "serie": "6º ano",
+                "situacao": "Novo ingresso",
+            },
+        },
+    )
+    assert resposta.status_code == 201
+    return resposta.json()["id"]
+
+
+def test_falha_redacao_persiste_checkpoint_e_retoma_sem_duplicar(tmp_path):
+    client, _ = _criar_cliente(tmp_path)
+    recuperador = Mock()
+    recuperador.buscar.return_value = ConsultaDocumental(
+        estado="evidencia",
+        evidencias=[
+            Evidencia(id="DOC-1", title="Manual", content="Confira os documentos com a escola."),
+        ],
+    )
+    provedor = Mock()
+    provedor.gerar.side_effect = [
+        RuntimeError("falha externa"),
+        {
+            "resultado_proposto": "Conferir documentação",
+            "minuta_resposta": "Consulte a escola [DOC-1].",
+            "referencias": ["DOC-1"],
+        },
+    ]
+    client.app.state.recuperador_documental = recuperador
+    client.app.state.provedor_minuta_individual = provedor
+    with client:
+        login(client)
+        req = abrir_pedido(client)
+        client.post(
+            f"/api/solicitacoes/{req}/anexos",
+            files=[
+                (
+                    "files",
+                    ("dados.json", b'{"municipio":"Cuiaba","documento":"RG"}', "application/json"),
+                ),
+            ],
+        )
+        erro = client.post(f"/api/solicitacoes/{req}/envio")
+        assert erro.status_code == 503 and erro.json()["retryable"]
+        with client.app.state.session_factory() as sessao:
+            execucao = sessao.scalar(select(ExecucaoAgente))
+            assert execucao.estado == "erro" and execucao.tentativa == 1
+            assert set(execucao.checkpoint["resultados"]) == {"extrair_validar", "recuperar_fontes"}
+            assert sessao.scalar(select(func.count(ExtracaoDocumento.id))) == 1
+            evento = sessao.scalar(select(EventoAuditoria).where(EventoAuditoria.status == "falha"))
+            assert evento.execucao_id == execucao.id and evento.versao_prompt
+        retomada = client.post(f"/api/solicitacoes/{req}/retomar")
+        assert retomada.status_code == 200
+        assert retomada.json()["response"] is None
+        assert recuperador.buscar.call_count == 2
+        assert "123.456.789-01" not in recuperador.buscar.call_args.args[0]
+        with client.app.state.session_factory() as sessao:
+            execucao = sessao.scalar(select(ExecucaoAgente))
+            assert execucao.estado == "revisao_humana" and execucao.tentativa == 2
+            assert execucao.chamadas == 6
+            assert sessao.scalar(select(func.count(DicionarioRespostaTabela.id))) == 1
+            assert sessao.scalar(select(func.count(ExtracaoDocumento.id))) == 1
+        assert client.post(f"/api/solicitacoes/{req}/retomar").status_code == 409
+        login(client, "servidor")
+        detalhe = client.get(f"/api/solicitacoes/{req}").json()
+        assert "[DOC-1]" in detalhe["analysis"]["minuta_resposta"]
+        assert any(f.get("id") == "DOC-1" for f in detalhe["analysis"]["fontes"])
+
+
+def test_anexo_arbitrario_nao_dispensa_campo_obrigatorio(tmp_path):
+    client, _ = _criar_cliente(tmp_path)
+    with client:
+        login(client)
+        req = abrir_pedido(client)
+        client.post(
+            f"/api/solicitacoes/{req}/anexos",
+            files=[
+                ("files", ("qualquer.json", b'{"outro":"conteudo"}', "application/json")),
+            ],
+        )
+        assert client.post(f"/api/solicitacoes/{req}/envio").status_code == 200
+        login(client, "servidor")
+        analise = client.get(f"/api/solicitacoes/{req}").json()["analysis"]
+        assert any("documentos_mencionados" in p for p in analise["pendencias"])
+
+
+@pytest.mark.parametrize("filtros", [{}, {"fim": "2026-12-01"}, {"inicio": "2026-01-01"}])
+def test_relatorio_periodo_corresponde_a_todos_os_registros_contados(tmp_path, filtros):
+    client, _ = _criar_cliente(tmp_path)
+    with client:
+        login(client, "servidor")
+        with client.app.state.session_factory.begin() as sessao:
+            usuario = sessao.scalar(select(Usuario).where(Usuario.email == "cidadao@demo.local"))
+            sessao.add(
+                Solicitacao(
+                    protocolo="PERIODO-ANTIGO",
+                    solicitante_id=usuario.solicitante_id,
+                    categoria="SED01",
+                    criado_em=datetime(2026, 2, 1, 15, tzinfo=UTC),
+                )
+            )
+        resposta = client.post("/api/relatorios", json={"filters": filtros})
+        assert resposta.status_code == 201
+        snapshot = resposta.json()["snapshot"]
+        assert snapshot["total"] == 1
+        assert snapshot["filters"]["inicio"] <= "2026-02-01" <= snapshot["filters"]["fim"]
+        with client.app.state.session_factory() as sessao:
+            rel = sessao.scalar(select(RelatorioGerencial))
+            criado = datetime(2026, 2, 1, 15)
+            assert rel.periodo_inicio <= criado <= rel.periodo_fim
+
+
+def test_chat_minimiza_mensagem_e_historico_antes_do_coordenador(tmp_path):
+    client, _ = _criar_cliente(tmp_path)
+    chamadas = []
+
+    class AgenteTeste:
+        def __init__(self, ferramentas):
+            pass
+
+        def responder(self, mensagem, historico):
+            chamadas.append((mensagem, historico))
+            return ResultadoAgente(
+                texto="Informe o serviço desejado.", modelo="teste", versao_prompt="teste"
+            )
+
+    client.app.state.agente_factory = AgenteTeste
+    with client:
+        login(client)
+        assert (
+            client.post(
+                "/api/chat/mensagens",
+                json={"message": "CPF 123.456.789-01 email pessoa@teste.local"},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/api/chat/mensagens", json={"message": "Como solicitar matrícula?"}
+            ).status_code
+            == 200
+        )
+    assert "123.456.789-01" not in str(chamadas)
+    assert "pessoa@teste.local" not in str(chamadas)
+
+
+def test_limite_de_tentativas_encaminha_para_revisao_e_isola_outro_cidadao(tmp_path):
+    client, _ = _criar_cliente(tmp_path)
+    recuperador = Mock()
+    recuperador.buscar.return_value = ConsultaDocumental(
+        estado="evidencia",
+        evidencias=[
+            Evidencia(id="DOC-1", title="Manual", content="Confira os documentos."),
+        ],
+    )
+    provedor = Mock()
+    provedor.gerar.side_effect = RuntimeError("falha externa")
+    client.app.state.recuperador_documental = recuperador
+    client.app.state.provedor_minuta_individual = provedor
+    with client:
+        login(client)
+        req = abrir_pedido(client)
+        assert client.post(f"/api/solicitacoes/{req}/envio").status_code == 503
+        client.post("/api/auth/logout")
+        client.post(
+            "/api/auth/cadastro",
+            json={
+                "name": "Outro cidadão",
+                "email": "outro@teste.local",
+                "password": "senha123456",
+            },
+        )
+        assert client.post(f"/api/solicitacoes/{req}/retomar").status_code == 403
+        login(client)
+        assert client.post(f"/api/solicitacoes/{req}/retomar").status_code == 503
+        ultima = client.post(f"/api/solicitacoes/{req}/retomar")
+        assert ultima.status_code == 503 and not ultima.json()["retryable"]
+        assert client.post(f"/api/solicitacoes/{req}/retomar").status_code == 409
+        with client.app.state.session_factory() as sessao:
+            execucao = sessao.scalar(select(ExecucaoAgente))
+            assert execucao.tentativa == 3 and execucao.estado == "revisao_humana"
+            assert sessao.scalar(select(func.count(DicionarioRespostaTabela.id))) == 1
+
+
+def test_falha_na_extracao_pode_ser_retomada_sem_perder_protocolo(tmp_path, monkeypatch):
+    from engenharia_dados.extracao.estruturador_solicitacao import ProcessadorSolicitacaoDados
+
+    client, _ = _criar_cliente(tmp_path)
+    original = ProcessadorSolicitacaoDados.processar_solicitacao
+    falha = Mock(side_effect=TimeoutError("falha simulada"))
+    with client:
+        login(client)
+        req = abrir_pedido(client)
+        monkeypatch.setattr(ProcessadorSolicitacaoDados, "processar_solicitacao", falha)
+        assert client.post(f"/api/solicitacoes/{req}/envio").status_code == 503
+        detalhe = client.get(f"/api/solicitacoes/{req}").json()
+        assert detalhe["status"] == "erro_processamento" and detalhe["processing"]["retryable"]
+        monkeypatch.setattr(ProcessadorSolicitacaoDados, "processar_solicitacao", original)
+        assert client.post(f"/api/solicitacoes/{req}/retomar").status_code == 200
+        with client.app.state.session_factory() as sessao:
+            assert sessao.scalar(select(func.count(Solicitacao.id))) == 1
+            assert sessao.scalar(select(func.count(DicionarioRespostaTabela.id))) == 1

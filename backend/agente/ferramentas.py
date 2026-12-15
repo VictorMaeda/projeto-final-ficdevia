@@ -9,6 +9,7 @@ from backend.banco.metadados import tabela_existe
 from backend.banco.modelos import Solicitacao, Usuario
 from backend.domain import STATUS, normalize
 from engenharia_dados.banco.modelos_dados import DimEscolaMt
+from engenharia_dados.mcp_dados.executor_sql import executar_sql_leitura
 
 from .contratos import EscolasMunicipio, Evidencia, FerramentasPortal, RecuperadorDocumental
 from .fontes_banco import catalogo_do_banco
@@ -41,6 +42,18 @@ def criar_ferramentas(sessao: Session, usuario: Usuario, *,
                 "pendentes": snapshot["pending"], "em_revisao": snapshot["review"],
                 "gerado_em": snapshot["generated_at"], "versao_dados": snapshot["data_version"]}
 
+    def dados_analiticos(sql: str) -> dict:
+        # Somente dados institucionais públicos; registros pessoais não pertencem
+        # ao catálogo autorizado. A conexão usa o mesmo banco da sessão do portal.
+        bind = sessao.get_bind()
+        if bind.dialect.name != "postgresql":
+            return {"erro": "Banco analítico indisponível."}
+        url = bind.url.set(drivername="postgresql").render_as_string(hide_password=False)
+        try:
+            return executar_sql_leitura(sql, url, limite=30)
+        except Exception:
+            return {"erro": "Consulta não autorizada ou base analítica indisponível."}
+
     def localizar_escolas(mensagens: list[str], etapa: str) -> EscolasMunicipio | None:
         """Busca no cadastro público do Censo, que não informa saldos de vagas."""
         if not tabela_existe(sessao, "analytics_gold", "dim_escola_mt"):
@@ -69,4 +82,4 @@ def criar_ferramentas(sessao: Session, usuario: Usuario, *,
 
     return FerramentasPortal(catalogo=catalogo, protocolo=protocolo,
                             indicadores=indicadores, recuperador=recuperador,
-                            localizar_escolas=localizar_escolas)
+                            dados_analiticos=dados_analiticos, localizar_escolas=localizar_escolas)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from engenharia_dados.extracao.pii import mascarar_pii
+
 from .adaptador_embeddings import AdaptadorEmbeddings
 from .consulta_vetorial import SolicitacaoConsultaVetorial
 from .contratos_embeddings import ProvedorEmbeddings, RespostaEmbeddings, SolicitacaoEmbedding
@@ -38,7 +40,7 @@ class PonteConsultaTextual:
         if not isinstance(consulta, str) or not consulta.strip():
             raise ValueError("consulta deve ser texto nao vazio")
         solicitacao_embedding = SolicitacaoEmbedding(
-            textos=(consulta,),
+            textos=(mascarar_pii(consulta).texto_mascarado,),
             modelo_codigo=self.modelo_codigo,
             dimensoes=self.dimensoes,
         )

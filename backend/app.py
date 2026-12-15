@@ -1,7 +1,6 @@
 """API FastAPI do portal SEDUC Atende, integrada ao PostgreSQL, Silo e extratores."""
 
 import hashlib
-import json
 import mimetypes
 import re
 import time
@@ -22,6 +21,12 @@ from sqlalchemy import Engine, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
+from backend.agente.adaptador_rf05 import AdaptadorRecuperacaoRF05
+from backend.agente.contratos import ConsultaDocumental, ResultadoAgente
+from backend.agente.coordenador import VERSAO_PROMPT, AgenteIndisponivel, CoordenadorAgno
+from backend.agente.ferramentas import criar_ferramentas
+from backend.agente.fontes_banco import RecuperadorPostgresSilo, servicos_do_banco
+from backend.agente.processamento import CoordenadorProcessamento, FerramentaProcessamento
 from backend.banco.conexao import criar_engine_banco, criar_fabrica_sessao, criar_tabelas
 from backend.banco.metadados import tabela_existe
 from backend.banco.modelos import (
@@ -31,6 +36,7 @@ from backend.banco.modelos import (
     DicionarioRespostaTabela,
     EntregaResposta,
     EventoAuditoria,
+    ExecucaoAgente,
     HistoricoEstado,
     MensagemChat,
     Pendencia,
@@ -43,11 +49,6 @@ from backend.banco.modelos import (
 )
 from backend.banco.repositorios import RepositorioAuditoria, gerar_protocolo
 from backend.configuracao import Configuracao, carregar_configuracao
-from backend.agente.adaptador_rf05 import AdaptadorRecuperacaoRF05
-from backend.agente.coordenador import AgenteIndisponivel, CoordenadorAgno, VERSAO_PROMPT
-from backend.agente.contratos import ResultadoAgente
-from backend.agente.ferramentas import criar_ferramentas
-from backend.agente.fontes_banco import RecuperadorPostgresSilo, servicos_do_banco
 from backend.domain import STATUS, TZ, normalize, now, service_for
 from backend.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
 from backend.esquemas.dicionario_resposta import (
@@ -74,6 +75,13 @@ from backend.servicos.estados import (
     definir_contexto_sessao_pg,
     mudar_estado,
     trigger_historico_ativo,
+)
+from backend.servicos.minuta_individual import (
+    VERSAO_PROMPT as VERSAO_PROMPT_INDIVIDUAL,
+)
+from backend.servicos.minuta_individual import (
+    ProvedorOpenAIRedacao,
+    redigir_minuta,
 )
 from backend.servicos.relatorios_rf08 import gerar_minuta_portal_rf08
 from engenharia_dados.configuracao_dados import ConfiguracaoDados, carregar_configuracao_dados
@@ -262,6 +270,7 @@ def _carregar_solicitacao(sessao: Session, solicitacao_id: int) -> Solicitacao:
         .execution_options(populate_existing=True)
         .options(
             selectinload(Solicitacao.solicitante),
+            selectinload(Solicitacao.execucoes),
             selectinload(Solicitacao.anexos).selectinload(Anexo.extracoes),
             selectinload(Solicitacao.dicionarios),
             selectinload(Solicitacao.revisoes).selectinload(RevisaoHumana.entrega),
@@ -377,6 +386,12 @@ def _serializar_solicitacao(sol: Solicitacao, user: Usuario) -> dict[str, Any]:
         "rating": sol.avaliacao,
         "escalated": sol.encaminhada,
         "response": _resposta_publica_verificada(sol),
+    }
+    execucao = max(sol.execucoes, key=lambda item: item.id, default=None)
+    payload["processing"] = {
+        "interrupted": bool(execucao and execucao.erro),
+        "retryable": bool(execucao and execucao.estado == "erro"
+                          and execucao.tentativa < execucao.max_tentativas),
     }
     if user.perfil in PERFIS_GESTAO:
         payload["analysis"] = dict(dic_atual.dados_json) if dic_atual else None
@@ -632,6 +647,7 @@ def criar_app(
     agente_factory=None,
     recuperador_documental=None,
     provedor_minuta=None,
+    provedor_minuta_individual=None,
 ) -> FastAPI:
     cfg = config or carregar_configuracao()
     cfg_dados = config_dados or carregar_configuracao_dados()
@@ -687,6 +703,7 @@ def criar_app(
         )
     app.state.agente_factory = agente_factory
     app.state.provedor_minuta = provedor_minuta
+    app.state.provedor_minuta_individual = provedor_minuta_individual
 
     def obter_sessao() -> Iterator[Session]:
         sessao = fabrica_sessao()
@@ -1032,6 +1049,7 @@ def criar_app(
             select(Solicitacao)
             .options(
                 selectinload(Solicitacao.solicitante),
+            selectinload(Solicitacao.execucoes),
                 selectinload(Solicitacao.anexos).selectinload(Anexo.extracoes),
                 selectinload(Solicitacao.dicionarios),
                 selectinload(Solicitacao.revisoes).selectinload(RevisaoHumana.entrega),
@@ -1216,173 +1234,164 @@ def criar_app(
             },
         )
 
-    def _gerar_minuta_individual_ia(
-        sessao: Session,
-        sol: Solicitacao,
-        dicionario: DicionarioResposta,
-        minuta_fallback: str,
-    ) -> None:
-        if not cfg.agente_ativo or cfg_dados.openai_api_key is None:
-            return
-        chave = cfg_dados.openai_api_key.get_secret_value().strip()
-        if not chave:
-            return
-
-        resumo_anexos = []
-        for ax in dicionario.dados_extraidos.get("anexos", [])[:5]:
-            texto_ax = str(ax.get("texto_extraido") or ax.get("resumo") or "")[:1200]
-            if texto_ax.strip():
-                resumo_anexos.append(f"[{ax.get('arquivo', 'anexo')}] {texto_ax}")
-
-        consulta = " ".join(
-            p for p in [
-                sol.categoria,
-                sol.finalidade or "",
-                (sol.texto_solicitacao or "")[:600],
-                " ".join(resumo_anexos)[:600],
-            ] if p
-        ).strip()
-
-        evidencias_rag: list[dict[str, str]] = []
-        if app.state.recuperador_documental is not None and consulta:
-            try:
-                res_rag = app.state.recuperador_documental.buscar(consulta, servico=sol.categoria)
-                for ev in getattr(res_rag, "evidencias", [])[:5]:
-                    evidencias_rag.append(
-                        {"id": ev.id, "title": ev.title, "content": ev.content[:900], "url": ev.url}
-                    )
-            except Exception:
-                evidencias_rag = []
-
-        contexto_fontes = "\n\n".join(
-            f"[{e['id']} - {e['title']}]\n{e['content']}" for e in evidencias_rag
-        ) or "Nenhuma evidencia RAG adicional recuperada."
-
-        primeiro_nome = (
-            sol.solicitante.nome.split()[0]
-            if sol.solicitante and sol.solicitante.nome
-            else "Cidadao"
+    def _executar_processamento(sessao: Session, sol: Solicitacao, autor_id: str,
+                               *, versao_retomada: int | None = None) -> ExecucaoAgente:
+        # O bloqueio também serializa a criação da execução idempotente no PostgreSQL.
+        sessao.scalar(select(Solicitacao).where(Solicitacao.id == sol.id).with_for_update())
+        sessao.refresh(sol, attribute_names=["situacao", "versao_atual"])
+        versao = sol.versao_atual
+        if sol.situacao in {"aguardando_complementacao", "em_correcao", "reprovada", "respondida"}:
+            versao += 1
+        if versao_retomada is not None:
+            if (versao_retomada not in {sol.versao_atual, sol.versao_atual + 1}
+                    or sol.situacao in {"aprovada", "respondida"}):
+                raise APIError(409, "A solicitação foi atualizada; recarregue antes de retomar.")
+            versao = versao_retomada
+        coordenador = CoordenadorProcessamento(
+            sessao, sol, autor_id=autor_id, tarefa="atendimento_individual", versao=versao,
         )
-        prompt_usuario = json.dumps(
-            {
-                "protocolo": sol.protocolo,
-                "solicitante": primeiro_nome,
-                "categoria": sol.categoria,
-                "finalidade": sol.finalidade,
-                "texto_solicitacao": (sol.texto_solicitacao or "")[:1500],
-                "campos_formulario": dicionario.dados_extraidos.get("campos_formulario", {}),
-                "anexos_extraidos": resumo_anexos,
-                "pendencias": dicionario.pendencias,
-            },
-            ensure_ascii=False,
-        )
+        if coordenador.execucao.estado == "erro":
+            # Uma fonte pode ter sido revogada durante a interrupção. Reutilizar
+            # a extração é seguro; as evidências institucionais devem ser atuais.
+            checkpoint = dict(coordenador.execucao.checkpoint)
+            resultados = checkpoint.get("resultados", {})
+            coordenador.execucao.checkpoint = {
+                **checkpoint,
+                "resultados": {nome: valor for nome, valor in resultados.items()
+                               if nome == "extrair_validar"},
+            }
 
-        from openai import OpenAI
-
-        cliente = OpenAI(api_key=chave, timeout=cfg.agente_timeout, max_retries=0)
-        try:
-            resp = cliente.chat.completions.create(
-                model=cfg.agente_modelo,
-                max_completion_tokens=1200,
-                response_format={"type": "json_object"},
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "Voce redige minutas de resposta individual da SEDUC-MT para revisao humana. "
-                            "Analise os dados da solicitacao, anexos extraidos, pendencias e evidencias RAG. "
-                            "Responda APENAS com um JSON contendo duas chaves: "
-                            '"resultado_proposto" (frase curta com o parecer sugerido) e '
-                            '"minuta_resposta" (texto claro, educado e fundamentado dirigido ao solicitante, '
-                            "incluindo saudacao com o primeiro nome, numero do protocolo, analise do pedido, "
-                            "orientacoes/documentos faltantes se houver e citacao dos IDs das fontes usadas). "
-                            "Nunca invente normas, prazos ou dados ausentes."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": f"Evidencias institucionais:\n{contexto_fontes}\n\nSolicitacao:\n{prompt_usuario}",
-                    },
-                ],
-            )
-            bruto = resp.choices[0].message.content or "{}"
-            dados_ia = json.loads(bruto)
-            nova_minuta = str(dados_ia.get("minuta_resposta") or "").strip()
-            novo_resultado = str(dados_ia.get("resultado_proposto") or "").strip()
-            if not nova_minuta:
-                return
-        except Exception:
-            return
-        finally:
-            cliente.close()
-
-        dic_row = sessao.scalar(
-            select(DicionarioRespostaTabela).where(
+        def carregar_dicionario():
+            return sessao.scalar(select(DicionarioRespostaTabela).where(
                 DicionarioRespostaTabela.solicitacao_id == sol.id,
-                DicionarioRespostaTabela.versao == dicionario.versao,
-            )
-        )
-        if dic_row is None:
-            return
-        conteudo = dict(dic_row.dados_json or {})
-        conteudo["minuta_resposta"] = nova_minuta
-        if novo_resultado:
-            conteudo["resultado_proposto"] = novo_resultado[:300]
-        if evidencias_rag:
-            fontes_atuais = list(conteudo.get("fontes") or [])
-            for e in evidencias_rag:
-                fontes_atuais.append({"origem": e["id"], "titulo": e["title"], "url": e["url"]})
-            conteudo["fontes"] = fontes_atuais
-        dic_row.dados_json = DicionarioResposta.model_validate(conteudo).model_dump(mode="json")
-        sessao.flush()
+                DicionarioRespostaTabela.versao == versao,
+            ))
 
-    def _executar_processamento(sessao: Session, sol: Solicitacao, autor_id: str) -> None:
-        fontes_catalogo = _listar_fontes_acervo(sessao, servico=sol.categoria)
-        primeiro_nome = (sol.solicitante.nome.split()[0] if sol.solicitante and sol.solicitante.nome else "Cidadão")
-        minuta_inicial = (
-            f"Olá, {primeiro_nome}.\n\n"
-            "A resposta deve ser elaborada após a conferência das informações e das fontes cadastradas.\n\n"
-            f"Seu atendimento é identificado pelo protocolo {sol.protocolo}."
-        ).strip()
-
-        if sol.finalidade == "Conferência de documentos" and not sol.anexos:
-            desc = "Envie os documentos para conferência documental."
-            ja_existe = sessao.scalar(
-                select(Pendencia.id).where(
-                    Pendencia.solicitacao_id == sol.id,
-                    Pendencia.descricao == desc,
+        def extrair(_resultados):
+            if sol.finalidade == "Conferência de documentos" and not sol.anexos:
+                desc = "Envie os documentos para conferência documental."
+                if not sessao.scalar(select(Pendencia.id).where(
+                    Pendencia.solicitacao_id == sol.id, Pendencia.descricao == desc,
                     Pendencia.resolvida_em.is_(None),
-                )
-            )
-            if ja_existe is None:
-                sessao.add(Pendencia(solicitacao_id=sol.id, descricao=desc, campo="anexos"))
-            mudar_estado(
-                sessao,
-                sol,
-                SituacaoSolicitacao.EM_PROCESSAMENTO,
-                motivo="Verificação inicial de anexos",
+                )):
+                    sessao.add(Pendencia(solicitacao_id=sol.id, descricao=desc, campo="anexos"))
+                mudar_estado(sessao, sol, SituacaoSolicitacao.EM_PROCESSAMENTO,
+                             motivo="Verificação inicial de anexos", autor_id=autor_id)
+                mudar_estado(sessao, sol, SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO,
+                             motivo="Conferência documental sem anexos enviados", autor_id=autor_id)
+                return {"sem_anexos": True}
+            dicionario = ProcessadorSolicitacaoDados(sessao, storage_ativo, config=cfg_dados).processar_solicitacao(
+                sol, usar_openai_estruturacao=cfg.agente_ativo,
                 autor_id=autor_id,
+                minuta_padrao="A equipe deverá conferir os dados e as evidências antes de responder.",
+                resultado_proposto="Encaminhar orientação para revisão humana",
             )
-            mudar_estado(
-                sessao,
-                sol,
-                SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO,
-                motivo="Conferência documental sem anexos enviados",
-                autor_id=autor_id,
-            )
-            return
+            return {"dicionario": dicionario is not None}
 
-        processador = ProcessadorSolicitacaoDados(sessao, storage_ativo, config=cfg_dados)
-        dicionario = processador.processar_solicitacao(
-            sol,
-            usar_openai_estruturacao=False,
-            autor_id=autor_id,
-            minuta_padrao=minuta_inicial,
-            resultado_proposto="Encaminhar orientação para revisão humana",
-            fontes_extras=fontes_catalogo,
-        )
-        if dicionario is not None:
-            _gerar_minuta_individual_ia(sessao, sol, dicionario, minuta_inicial)
+        def recuperar(resultados):
+            if not resultados["extrair_validar"].get("dicionario"):
+                return ConsultaDocumental(estado="ausente").model_dump()
+            consulta = mascarar_pii(
+                f"{sol.categoria} {sol.finalidade or ''} {(sol.texto_solicitacao or '')[:1000]}"
+            ).texto_mascarado
+            inicio = time.monotonic()
+            try:
+                resposta = ConsultaDocumental.model_validate(
+                    app.state.recuperador_documental.buscar(consulta, servico=sol.categoria)
+                )
+            except Exception:
+                resposta = ConsultaDocumental(estado="indisponivel")
+            # Conteúdo de candidatas/conflitos nunca passa para a redação ou checkpoint.
+            if resposta.estado != "evidencia":
+                resposta.evidencias = []
+            sessao.add(EventoAuditoria(
+                execucao_id=coordenador.execucao.id, protocolo=sol.protocolo,
+                etapa="recuperacao_individual", ferramenta="recuperador_documental",
+                status="concluida" if resposta.estado == "evidencia" else "falha",
+                fontes=[f.id for f in resposta.evidencias], autor_id=autor_id,
+                duracao_ms=int((time.monotonic() - inicio) * 1000),
+                detalhes={"estado_recuperacao": resposta.estado},
+            ))
+            return resposta.model_dump()
+
+        def redigir(resultados):
+            registro = carregar_dicionario()
+            if registro is None:
+                return {"sem_dicionario": True}
+            dicionario = DicionarioResposta.model_validate(registro.dados_json)
+            consulta = ConsultaDocumental.model_validate(resultados["recuperar_fontes"])
+            chave = cfg_dados.openai_api_key.get_secret_value().strip() if cfg_dados.openai_api_key else ""
+            provedor = app.state.provedor_minuta_individual
+            if provedor is None and cfg.agente_ativo and chave:
+                provedor = ProvedorOpenAIRedacao(chave=chave, modelo=cfg.agente_modelo, timeout=cfg.agente_timeout)
+            inicio = time.monotonic()
+            resultado, minuta, referencias = redigir_minuta(dicionario, consulta, provedor=provedor)
+            conteudo = dicionario.model_dump(mode="json")
+            conteudo["resultado_proposto"] = resultado
+            primeiro_nome = (sol.solicitante.nome or "Cidadão").split()[0]
+            conteudo["minuta_resposta"] = f"Olá, {primeiro_nome}.\n\n{minuta}\n\nProtocolo: {sol.protocolo}."
+            conteudo["fontes"] = [f for f in conteudo["fontes"] if f.get("origem") != "rag"]
+            conteudo["fontes"].extend(
+                {"origem": "rag", "id": f.id, "titulo": f.title, "url": f.url}
+                for f in consulta.evidencias if f.id in referencias
+            )
+            registro.dados_json = DicionarioResposta.model_validate(conteudo).model_dump(mode="json")
+            usou_ia = provedor is not None and bool(referencias)
+            sessao.add(EventoAuditoria(
+                execucao_id=coordenador.execucao.id, protocolo=sol.protocolo,
+                etapa="minuta_individual", ferramenta="redigir_minuta", status="concluida",
+                modelo=cfg.agente_modelo if usou_ia else None,
+                versao_prompt=VERSAO_PROMPT_INDIVIDUAL, fontes=referencias, autor_id=autor_id,
+                duracao_ms=int((time.monotonic() - inicio) * 1000),
+                detalhes={"origem": "ia" if usou_ia else "deterministica", "versao": versao},
+            ))
+            return {"referencias": referencias, "versao": versao}
+
+        def encaminhar(_resultados):
+            return {"situacao": sol.situacao, "publicada": False}
+
+        execucao = coordenador.executar([
+            FerramentaProcessamento("extrair_validar", extrair),
+            FerramentaProcessamento("recuperar_fontes", recuperar),
+            FerramentaProcessamento("gerar_minuta", redigir, cfg.agente_modelo, VERSAO_PROMPT_INDIVIDUAL),
+            FerramentaProcessamento("encaminhar_revisao", encaminhar),
+        ])
+        if execucao.erro and "extrair_validar" not in execucao.checkpoint.get("resultados", {}):
+            if sol.situacao != SituacaoSolicitacao.ERRO_PROCESSAMENTO.value:
+                if sol.situacao != SituacaoSolicitacao.EM_PROCESSAMENTO.value:
+                    mudar_estado(sessao, sol, SituacaoSolicitacao.EM_PROCESSAMENTO,
+                                 motivo="Processamento interrompido", autor_id=autor_id)
+                mudar_estado(sessao, sol, SituacaoSolicitacao.ERRO_PROCESSAMENTO,
+                             motivo="Falha de processamento; revisão ou retomada necessária", autor_id=autor_id)
+        return execucao
+
+    def _falha_processamento(execucao: ExecucaoAgente):
+        if execucao.erro:
+            return JSONResponse(status_code=503, content={
+                "error": "Não foi possível concluir o processamento. Tente novamente ou solicite revisão à equipe.",
+                "retryable": execucao.estado == "erro" and execucao.tentativa < execucao.max_tentativas,
+            })
+        return None
+
+    @app.post("/api/solicitacoes/{solicitacao_id}/retomar", response_model=None)
+    def retomar_processamento(
+        solicitacao_id: int,
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ):
+        sol = _carregar_solicitacao(sessao, solicitacao_id)
+        _autorizar_solicitacao(usuario, sol)
+        execucao = sessao.scalar(select(ExecucaoAgente).where(
+            ExecucaoAgente.solicitacao_id == sol.id,
+            ExecucaoAgente.estado == "erro",
+        ).order_by(ExecucaoAgente.id.desc()))
+        if (execucao is None
+                or execucao.checkpoint.get("versao") not in {sol.versao_atual, sol.versao_atual + 1}
+                or sol.situacao in {"aprovada", "respondida"}):
+            raise APIError(409, "Não há processamento interrompido para retomar.")
+        execucao = _executar_processamento(sessao, sol, usuario.id,
+                                          versao_retomada=execucao.checkpoint["versao"])
+        return _falha_processamento(execucao) or _serializar_solicitacao(_carregar_solicitacao(sessao, sol.id), usuario)
 
     @app.post("/api/solicitacoes/{solicitacao_id}/envio")
     def concluir_envio(
@@ -1393,9 +1402,11 @@ def criar_app(
         sol = _carregar_solicitacao(sessao, solicitacao_id)
         _autorizar_solicitacao(usuario, sol, escrita_cidadao=True)
         try:
-            _executar_processamento(sessao, sol, usuario.id)
+            execucao = _executar_processamento(sessao, sol, usuario.id)
         except ErroTransicaoInvalida as exc:
             raise APIError(409, str(exc)) from exc
+        if falha := _falha_processamento(execucao):
+            return falha
         return _serializar_solicitacao(_carregar_solicitacao(sessao, sol.id), usuario)
 
     @app.post("/api/solicitacoes/{solicitacao_id}/complementacoes")
@@ -1410,6 +1421,10 @@ def criar_app(
         texto_comp = payload.text.strip()
         if not texto_comp:
             raise APIError(422, "Descreva a informação complementar.")
+        if sol.situacao == SituacaoSolicitacao.ERRO_PROCESSAMENTO.value:
+            # Dados novos abrem uma versão e um orçamento próprios, sem reutilizar
+            # o checkpoint da entrada que falhou ou esgotou suas tentativas.
+            sol.versao_atual += 1
         sessao.add(
             Complementacao(
                 solicitacao_id=sol.id,
@@ -1426,9 +1441,11 @@ def criar_app(
                 pend.resolucao = texto_comp
         sessao.flush()
         try:
-            _executar_processamento(sessao, sol, usuario.id)
+            execucao = _executar_processamento(sessao, sol, usuario.id)
         except ErroTransicaoInvalida as exc:
             raise APIError(409, str(exc)) from exc
+        if falha := _falha_processamento(execucao):
+            return falha
         return _serializar_solicitacao(_carregar_solicitacao(sessao, sol.id), usuario)
 
     @app.post("/api/solicitacoes/{solicitacao_id}/avaliacao")
@@ -1470,6 +1487,7 @@ def criar_app(
                 select(Solicitacao)
                 .options(
                     selectinload(Solicitacao.solicitante),
+            selectinload(Solicitacao.execucoes),
                     selectinload(Solicitacao.anexos).selectinload(Anexo.extracoes),
                     selectinload(Solicitacao.dicionarios),
                     selectinload(Solicitacao.revisoes).selectinload(RevisaoHumana.entrega),
@@ -1634,18 +1652,20 @@ def criar_app(
         }:
             raise APIError(409, "Este pedido não pode ser reaberto no estado atual.")
         try:
-            _executar_processamento(sessao, sol, usuario.id)
+            execucao = _executar_processamento(sessao, sol, usuario.id)
         except ErroTransicaoInvalida as exc:
             raise APIError(409, str(exc)) from exc
         RepositorioAuditoria(sessao).registrar_evento(
             NovoEventoAuditoria(
                 protocolo=sol.protocolo,
                 etapa="reabrir_revisao",
-                status=StatusEtapa.CONCLUIDA,
+                status=StatusEtapa.FALHA if execucao.erro else StatusEtapa.CONCLUIDA,
                 autor_id=usuario.id,
                 detalhes={"motivo": payload.reason.strip(), "versao": sol.versao_atual},
             )
         )
+        if falha := _falha_processamento(execucao):
+            return falha
         return _serializar_solicitacao(_carregar_solicitacao(sessao, sol.id), usuario)
 
     # --- Chat (RF06 — persistido em conversas e mensagens_chat) ---
@@ -1814,19 +1834,22 @@ def criar_app(
             categoria=filtros.get("categoria", ""),
             situacao=filtros.get("situacao", ""),
         )
-        agora = datetime.now(UTC)
-        p_inicio = (
-            datetime.combine(datetime.strptime(filtros["inicio"], "%Y-%m-%d").date(), dt_time.min, tzinfo=TZ).astimezone(UTC)
-            if filtros.get("inicio")
-            else agora - timedelta(days=30)
+        # Datas abertas abrangem exatamente os dados consultados, inclusive quando
+        # o painel solicita todo o histórico. O snapshot registra o mesmo período.
+        dias = [item["label"] for item in snapshot["volume"]]
+        hoje = datetime.now(TZ).date().isoformat()
+        filtros.setdefault("inicio", min(dias) if dias else filtros.get("fim", hoje))
+        filtros.setdefault("fim", max([hoje, filtros["inicio"], *dias]))
+        snapshot = _calcular_indicadores(
+            sessao, inicio=filtros["inicio"], fim=filtros["fim"],
+            categoria=filtros.get("categoria", ""), situacao=filtros.get("situacao", ""),
         )
-        p_fim = (
-            datetime.combine(datetime.strptime(filtros["fim"], "%Y-%m-%d").date(), dt_time.max, tzinfo=TZ).astimezone(UTC)
-            if filtros.get("fim")
-            else agora
-        )
-        if p_fim <= p_inicio:
-            p_fim = p_inicio + timedelta(days=1)
+        p_inicio = datetime.combine(
+            datetime.strptime(filtros["inicio"], "%Y-%m-%d").date(), dt_time.min, tzinfo=TZ,
+        ).astimezone(UTC)
+        p_fim = datetime.combine(
+            datetime.strptime(filtros["fim"], "%Y-%m-%d").date(), dt_time.max, tzinfo=TZ,
+        ).astimezone(UTC)
 
         chave_openai = (
             app.state.config_dados.openai_api_key.get_secret_value()

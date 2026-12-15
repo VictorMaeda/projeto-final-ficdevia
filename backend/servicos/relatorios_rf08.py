@@ -10,6 +10,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from openai import OpenAI
 
@@ -45,8 +46,8 @@ def construir_snapshot_rf08(
     filtros: dict[str, str],
 ) -> tuple[SnapshotIndicadores, tuple[str, ...]]:
     """Converte o dicionário de indicadores do portal para `SnapshotIndicadores` (RF08)."""
-    data_inicio = periodo_inicio.date()
-    data_fim = periodo_fim.date()
+    data_inicio = periodo_inicio.astimezone(ZoneInfo("America/Cuiaba")).date()
+    data_fim = periodo_fim.astimezone(ZoneInfo("America/Cuiaba")).date()
     if data_fim < data_inicio:
         data_fim = data_inicio
 
