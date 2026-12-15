@@ -57,6 +57,6 @@ jobs:
               test -f \"$PORTAL_DIR/.env\" || { echo \"Arquivo .env nao encontrado em $PORTAL_DIR\"; exit 1; }
               sudo docker compose --env-file .env -f deploy/docker-compose.portal.yml up -d --build --remove-orphans
               sudo cp deploy/caddy/Caddyfile.core \"$DADOS_DIR/deploy/caddy/Caddyfile.core\" 2>/dev/null || true
-              sudo docker exec seduc-core-caddy caddy reload --config /etc/caddy/Caddyfile 2>/dev/null || true
+              sudo docker restart seduc-core-caddy 2>/dev/null || true
               sudo docker image prune -f
             '"

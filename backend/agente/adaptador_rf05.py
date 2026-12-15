@@ -120,6 +120,64 @@ class AdaptadorRecuperacaoRF05:
         self._provedor_embeddings = provedor_embeddings
         self._fallback_textual = fallback_textual
 
+    def _buscar_acervo_vetorial_publico(
+        self,
+        sessao: Session,
+        consulta: str,
+        servico: str | None,
+    ) -> ConsultaDocumental | None:
+        """Usa public.buscar_acervo_vetorial quando a tabela RF05 ainda nao existe."""
+        if not self._openai_api_key:
+            return None
+        row_modelo = sessao.execute(
+            text(
+                "SELECT codigo, dimensoes FROM public.modelos_embedding "
+                "ORDER BY criado_em DESC LIMIT 1"
+            )
+        ).first()
+        if row_modelo is None:
+            return None
+        modelo_cod, dims = str(row_modelo[0]), int(row_modelo[1])
+        modelo_openai = (
+            "text-embedding-3-large"
+            if "large" in modelo_cod
+            else "text-embedding-3-small"
+        )
+        cliente = OpenAI(api_key=self._openai_api_key, timeout=self._timeout, max_retries=0)
+        try:
+            emb = cliente.embeddings.create(
+                model=modelo_openai,
+                input=consulta,
+                dimensions=dims,
+            ).data[0].embedding
+        finally:
+            cliente.close()
+        vetor_sql = "[" + ",".join(f"{x:.8f}" for x in emb) + "]"
+        rows = sessao.execute(
+            text(
+                """
+                SELECT b.trecho_id, b.conteudo, b.identificador, b.titulo, b.distancia
+                FROM public.buscar_acervo_vetorial(:modelo, CAST(:vetor AS vector), :limite) b
+                """
+            ),
+            {"modelo": modelo_cod, "vetor": vetor_sql, "limite": self._limite},
+        ).all()
+        if not rows:
+            return ConsultaDocumental(estado="ausente")
+        evidencias = [
+            Evidencia(
+                id=f"{r[2]}:trecho:{r[0]}"[:200],
+                title=(r[3] or "Documento oficial")[:300],
+                content=(r[1] or "")[:1500],
+                url=f"/api/acervo/{quote(str(r[2]), safe='')}/documento",
+            )
+            for r in rows
+            if (r[1] or "").strip()
+        ]
+        if not evidencias:
+            return ConsultaDocumental(estado="ausente")
+        return ConsultaDocumental(estado="evidencia", evidencias=evidencias)
+
     def _delegar_textual_ou_indisponivel(
         self, pergunta: str, servico: str | None
     ) -> ConsultaDocumental:
@@ -145,6 +203,9 @@ class AdaptadorRecuperacaoRF05:
                 sessao.execute(text("SET LOCAL statement_timeout = '10s'"))
                 conexao = sessao.connection()
                 if not inspect(conexao).has_table(_TABELA_PROVENIENCIA_RF05, schema=_SCHEMA_ACERVO):
+                    vetorial = self._buscar_acervo_vetorial_publico(sessao, consulta, servico)
+                    if vetorial is not None:
+                        return vetorial
                     return self._delegar_textual_ou_indisponivel(consulta, servico)
 
                 if self._provedor_embeddings is not None:
