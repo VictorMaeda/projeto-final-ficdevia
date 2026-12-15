@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, fields, is_dataclass
+from collections.abc import Sequence
+from dataclasses import fields, is_dataclass
 from datetime import date, datetime
 from enum import Enum
 from typing import Any
@@ -36,7 +37,12 @@ from .repositorio_embeddings import RepositorioEmbeddings
 from .servico_embeddings import gerar_embeddings_trechos
 
 
-def criar_provedor_openai() -> ProvedorOpenAIEmbeddings:
+def criar_provedor_openai(
+    *,
+    lote_maximo: int = 64,
+    max_tentativas: int = 1,
+    espera_base_segundos: float = 2.0,
+) -> ProvedorOpenAIEmbeddings:
     """Cria o provider usando ``OPENAI_API_KEY`` do ambiente ou do ``.env`` local."""
     chave_configurada = carregar_configuracao_dados().openai_api_key
     if chave_configurada is None:
@@ -46,7 +52,12 @@ def criar_provedor_openai() -> ProvedorOpenAIEmbeddings:
         from openai import OpenAI
     except ImportError as exc:
         raise RuntimeError("dependência OpenAI não instalada; use o extra extracao") from exc
-    return ProvedorOpenAIEmbeddings(cliente=OpenAI(api_key=chave))
+    return ProvedorOpenAIEmbeddings(
+        cliente=OpenAI(api_key=chave),
+        lote_maximo=lote_maximo,
+        max_tentativas=max_tentativas,
+        espera_base_segundos=espera_base_segundos,
+    )
 
 
 def validar_banco_postgres(sessao: Session, nome_esperado: str) -> None:
@@ -131,7 +142,10 @@ def indexar_versao(
         select(DocumentoElemento).where(DocumentoElemento.versao_documento_id == versao_documento_id)
     ).all()
     versoes = {item.id: item.versao_documento_id for item in registros}
-    paginas = {item.id: item.pagina for item in registros}
+    paginas = {
+        item.id: (item.pagina if item.pagina is not None and item.pagina > 0 else None)
+        for item in registros
+    }
     referencias = {item.id: f"{versao.fonte.codigo_documento}#elemento-{item.id}" for item in registros}
     projetar_spans_em_trechos(
         sessao,
@@ -163,19 +177,120 @@ def indexar_versao(
     solicitacoes = tuple(solicitacoes_lista)
     if not solicitacoes:
         raise RuntimeError("a versão não produziu trechos físicos indexáveis")
-    embeddings = gerar_embeddings_trechos(
+    repo_embeddings = RepositorioEmbeddings(sessao)
+    repo_embeddings.garantir_modelo(modelo_codigo=modelo_codigo, dimensoes=dimensoes)
+    pendentes = repo_embeddings.filtrar_pendentes(
         solicitacoes,
-        provedor,
         modelo_codigo=modelo_codigo,
         dimensoes=dimensoes,
     )
-    persistidos = RepositorioEmbeddings(sessao).persistir(embeddings)
+    status_por_id: dict[int, str] = {}
+    if pendentes:
+        embeddings = gerar_embeddings_trechos(
+            pendentes,
+            provedor,
+            modelo_codigo=modelo_codigo,
+            dimensoes=dimensoes,
+        )
+        persistidos = repo_embeddings.persistir(embeddings)
+        status_por_id = {item.trecho_id: item.status for item in persistidos.resultados}
+    resultados_embeddings = [
+        {
+            "trecho_id": item.trecho_id,
+            "status": status_por_id.get(item.trecho_id, "ja_persistido"),
+        }
+        for item in solicitacoes
+    ]
     return {
         "versao_documento_id": versao_documento_id,
         "generation_id": geracao.generation_id,
         "chunks": len(chunks),
         "trechos": len(solicitacoes),
-        "embeddings": [asdict(item) for item in persistidos.resultados],
+        "embeddings": resultados_embeddings,
+    }
+
+
+def indexar_acervo_pendente(
+    sessao: Session,
+    *,
+    modelo_codigo: str,
+    dimensoes: int,
+    provedor: ProvedorEmbeddings,
+    worker_id: str = "rf05-lote",
+    versoes_ids: Sequence[int] | None = None,
+    garantir_indice: bool = True,
+) -> dict[str, Any]:
+    """Indexa em lote todas as versões vigentes e autorizadas elegíveis para RAG."""
+    repo_embeddings = RepositorioEmbeddings(sessao)
+    repo_embeddings.garantir_modelo(modelo_codigo=modelo_codigo, dimensoes=dimensoes)
+
+    if versoes_ids is not None:
+        ids_alvo = [int(v) for v in versoes_ids]
+    else:
+        ids_alvo = [
+            int(row)
+            for row in sessao.scalars(
+                text(
+                    """
+                    SELECT v.id
+                    FROM acervo_estruturado.documentos_versoes v
+                    JOIN catalogo_local.fontes_acervo f ON f.id = v.fonte_id
+                    WHERE f.autorizado = true
+                      AND v.vigente = true
+                      AND (f.vigencia_inicio IS NULL OR f.vigencia_inicio <= CURRENT_DATE)
+                      AND (f.vigencia_fim IS NULL OR f.vigencia_fim >= CURRENT_DATE)
+                      AND EXISTS (
+                          SELECT 1
+                          FROM acervo_estruturado.documentos_elementos e
+                          WHERE e.versao_documento_id = v.id
+                      )
+                    ORDER BY v.id
+                    """
+                )
+            ).all()
+        ]
+
+    indexadas: list[dict[str, Any]] = []
+    ignoradas: list[dict[str, Any]] = []
+    erros: list[dict[str, Any]] = []
+
+    for versao_id in ids_alvo:
+        try:
+            with sessao.begin_nested():
+                res = indexar_versao(
+                    sessao,
+                    versao_id,
+                    modelo_codigo=modelo_codigo,
+                    dimensoes=dimensoes,
+                    provedor=provedor,
+                    worker_id=worker_id,
+                )
+            indexadas.append(res)
+        except RuntimeError as exc:
+            if "não produziu trechos físicos indexáveis" in str(exc):
+                ignoradas.append({"versao_documento_id": versao_id, "motivo": str(exc)})
+            else:
+                erros.append({"versao_documento_id": versao_id, "erro": str(exc)})
+        except Exception as exc:
+            erros.append({"versao_documento_id": versao_id, "erro": str(exc)})
+
+    indice_vetorial = "nao_solicitado"
+    if garantir_indice:
+        try:
+            with sessao.begin_nested():
+                repo_embeddings.garantir_indice_vetorial(modelo_codigo=modelo_codigo)
+            indice_vetorial = "garantido"
+        except Exception as exc:
+            indice_vetorial = f"indisponivel: {exc}"
+
+    return {
+        "modelo_codigo": modelo_codigo,
+        "dimensoes": dimensoes,
+        "versoes_encontradas": len(ids_alvo),
+        "indexadas": indexadas,
+        "ignoradas": ignoradas,
+        "erros": erros,
+        "indice_vetorial": indice_vetorial,
     }
 
 
