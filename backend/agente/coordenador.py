@@ -89,10 +89,19 @@ class CoordenadorAgno:
                 evidencias[fonte.id] = fonte
             return resultado.model_dump_json()
 
+        kwargs_modelo: dict[str, Any] = {
+            "id": self.modelo,
+            "api_key": self.chave,
+            "timeout": self.timeout,
+            "max_retries": 0,
+            "max_completion_tokens": 1800,
+        }
+        if self.modelo.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4")):
+            kwargs_modelo["reasoning_effort"] = "none"
+
         agent = Agent(
             name="Assistente SEDUC",
-            model=self.model or OpenAIChat(id=self.modelo, api_key=self.chave,
-                timeout=self.timeout, max_retries=0, max_tokens=1800),
+            model=self.model or OpenAIChat(**kwargs_modelo),
             tools=[consultar_servicos, consultar_protocolo, consultar_indicadores, recuperar_documentos],
             tool_call_limit=self.limite,
             output_schema=RespostaEstruturada,

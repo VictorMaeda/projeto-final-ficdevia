@@ -1,0 +1,62 @@
+name: Deploy Portal Web (Main -> GCP)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-portal-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build e deploy do Portal (FastAPI + Agno + Frontend) na VM Core
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Autenticar no Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Configurar Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+      - name: Atualizar e subir Portal na VM Core (branch main)
+        env:
+          GCP_ZONE: ${{ secrets.GCP_ZONE }}
+          GCP_CORE_VM_NAME: ${{ vars.GCP_CORE_VM_NAME || 'seduc-core-vm' }}
+          PORTAL_DIR: ${{ vars.GCP_PORTAL_DIR || '/opt/seduc-portal' }}
+          DADOS_DIR: ${{ vars.GCP_APP_DIR || '/opt/seduc-dados' }}
+          REPO_URL: https://github.com/${{ github.repository }}.git
+        run: |
+          gcloud compute ssh "$GCP_CORE_VM_NAME" \
+            --zone="$GCP_ZONE" \
+            --tunnel-through-iap \
+            --quiet \
+            --command="bash -lc '
+              set -euo pipefail
+              if [ ! -d \"$PORTAL_DIR/.git\" ]; then
+                sudo mkdir -p \"$PORTAL_DIR\"
+                sudo git clone --branch main \"$REPO_URL\" \"$PORTAL_DIR\"
+              fi
+              cd \"$PORTAL_DIR\"
+              sudo git config --system --add safe.directory \"$PORTAL_DIR\"
+              sudo git fetch origin main
+              sudo git checkout -f -B main origin/main
+              sudo git reset --hard origin/main
+              if [ ! -f \"$PORTAL_DIR/.env\" ] && [ -f \"$DADOS_DIR/.env\" ]; then
+                sudo cp \"$DADOS_DIR/.env\" \"$PORTAL_DIR/.env\"
+              fi
+              test -f \"$PORTAL_DIR/.env\" || { echo \"Arquivo .env nao encontrado em $PORTAL_DIR\"; exit 1; }
+              sudo docker compose --env-file .env -f deploy/docker-compose.portal.yml up -d --build --remove-orphans
+              sudo cp deploy/caddy/Caddyfile.core \"$DADOS_DIR/deploy/caddy/Caddyfile.core\" 2>/dev/null || true
+              sudo docker exec seduc-core-caddy caddy reload --config /etc/caddy/Caddyfile 2>/dev/null || true
+              sudo docker image prune -f
+            '"
