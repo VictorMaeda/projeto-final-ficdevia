@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -76,6 +76,12 @@ from backend.servicos.estados import (
     trigger_historico_ativo,
 )
 from backend.servicos.relatorios_rf08 import gerar_minuta_portal_rf08
+from engenharia_dados.catalogo.cadastro_acervo import (
+    DadosCadastroAcervo,
+    cadastrar_documento_acervo,
+    normalizar_servicos,
+    vetorizar_versao_acervo,
+)
 from engenharia_dados.configuracao_dados import ConfiguracaoDados, carregar_configuracao_dados
 from engenharia_dados.extracao.estruturador_solicitacao import ProcessadorSolicitacaoDados
 from engenharia_dados.extracao.validador_entrada import (
@@ -180,23 +186,70 @@ def _tabela_existe(sessao: Session, schema: str, tabela: str) -> bool:
 
 
 def _listar_fontes_acervo(
-    sessao: Session, *, servico: str | None = None
+    sessao: Session,
+    *,
+    servico: str | None = None,
+    modelo_codigo: str | None = None,
 ) -> list[dict[str, Any]]:
     """Consulta dinamicamente o acervo autorizado e vigente em catalogo_local.fontes_acervo."""
     if not _tabela_existe(sessao, "catalogo_local", "fontes_acervo"):
         return []
 
     tem_versoes = _tabela_existe(sessao, "acervo_estruturado", "documentos_versoes")
-    if tem_versoes:
+    tem_vetorial_rf05 = (
+        tem_versoes
+        and bool(modelo_codigo)
+        and _tabela_existe(sessao, "public", "acervo_embeddings")
+        and _tabela_existe(sessao, "acervo_estruturado", "documentos_chunks_spans")
+        and _tabela_existe(sessao, "acervo_estruturado", "documentos_chunks_spans_trechos")
+    )
+    params: dict[str, Any] = {}
+    if tem_vetorial_rf05:
+        params["modelo_codigo"] = modelo_codigo
         sql = text(
             """
             SELECT f.codigo_documento, f.titulo, f.orgao, f.tipo, f.formato,
                    f.url_origem, f.versao_atual, f.status_vigencia,
                    f.servicos_relacionados, f.finalidade, f.observacoes,
-                   v.caminho_silo
+                   v.id AS versao_documento_id,
+                   v.caminho_silo,
+                   v.nao_confiavel,
+                   COALESCE(emb.total_vetores, 0) AS embeddings_count
             FROM catalogo_local.fontes_acervo f
             LEFT JOIN LATERAL (
-                SELECT dv.caminho_silo
+                SELECT dv.id, dv.caminho_silo, dv.nao_confiavel
+                FROM acervo_estruturado.documentos_versoes dv
+                WHERE dv.fonte_id = f.id AND dv.vigente = true
+                ORDER BY dv.numero_versao DESC
+                LIMIT 1
+            ) v ON true
+            LEFT JOIN LATERAL (
+                SELECT COUNT(DISTINCT ae.trecho_id) AS total_vetores
+                FROM acervo_estruturado.documentos_chunks_spans s
+                JOIN acervo_estruturado.documentos_chunks_spans_trechos a
+                  ON a.documento_chunk_span_id = s.id
+                JOIN public.acervo_embeddings ae
+                  ON ae.trecho_id = a.trecho_id
+                 AND ae.modelo_codigo = :modelo_codigo
+                WHERE s.versao_documento_id = v.id
+            ) emb ON v.id IS NOT NULL
+            WHERE f.autorizado = true
+            ORDER BY f.codigo_documento
+            """
+        )
+    elif tem_versoes:
+        sql = text(
+            """
+            SELECT f.codigo_documento, f.titulo, f.orgao, f.tipo, f.formato,
+                   f.url_origem, f.versao_atual, f.status_vigencia,
+                   f.servicos_relacionados, f.finalidade, f.observacoes,
+                   v.id AS versao_documento_id,
+                   v.caminho_silo,
+                   v.nao_confiavel,
+                   0 AS embeddings_count
+            FROM catalogo_local.fontes_acervo f
+            LEFT JOIN LATERAL (
+                SELECT dv.id, dv.caminho_silo, dv.nao_confiavel
                 FROM acervo_estruturado.documentos_versoes dv
                 WHERE dv.fonte_id = f.id AND dv.vigente = true
                 ORDER BY dv.numero_versao DESC
@@ -212,7 +265,10 @@ def _listar_fontes_acervo(
             SELECT f.codigo_documento, f.titulo, f.orgao, f.tipo, f.formato,
                    f.url_origem, f.versao_atual, f.status_vigencia,
                    f.servicos_relacionados, f.finalidade, f.observacoes,
-                   NULL AS caminho_silo
+                   NULL AS versao_documento_id,
+                   NULL AS caminho_silo,
+                   false AS nao_confiavel,
+                   0 AS embeddings_count
             FROM catalogo_local.fontes_acervo f
             WHERE f.autorizado = true
             ORDER BY f.codigo_documento
@@ -220,7 +276,7 @@ def _listar_fontes_acervo(
         )
 
     try:
-        linhas = sessao.execute(sql).mappings().all()
+        linhas = sessao.execute(sql, params).mappings().all()
     except SQLAlchemyError:
         return []
 
@@ -236,6 +292,8 @@ def _listar_fontes_acervo(
             if tem_silo
             else ""
         )
+        embeddings_count = int(row["embeddings_count"] or 0)
+        nao_confiavel = bool(row["nao_confiavel"])
         itens.append(
             {
                 "id": codigo,
@@ -249,6 +307,9 @@ def _listar_fontes_acervo(
                 "note": row["finalidade"] or row["observacoes"] or "",
                 "url": url,
                 "url_origem": row["url_origem"],
+                "versao_documento_id": row["versao_documento_id"],
+                "indexed": embeddings_count > 0 and not nao_confiavel,
+                "embeddings_count": embeddings_count,
             }
         )
     return itens
@@ -630,6 +691,7 @@ def criar_app(
     agente_factory=None,
     recuperador_documental=None,
     provedor_minuta=None,
+    provedor_embeddings=None,
 ) -> FastAPI:
     cfg = config or carregar_configuracao()
     cfg_dados = config_dados or carregar_configuracao_dados()
@@ -662,6 +724,7 @@ def criar_app(
     app.state.storage = storage_ativo
     app.state.config = cfg
     app.state.config_dados = cfg_dados
+    app.state.provedor_embeddings = provedor_embeddings
     if recuperador_documental is not None:
         app.state.recuperador_documental = recuperador_documental
     else:
@@ -681,6 +744,7 @@ def criar_app(
             dimensoes=cfg_dados.openai_embedding_dimensions,
             openai_api_key=chave_openai,
             timeout=cfg.agente_timeout,
+            provedor_embeddings=provedor_embeddings,
             fallback_textual=recuperador_textual,
         )
     app.state.agente_factory = agente_factory
@@ -919,7 +983,203 @@ def criar_app(
 
     @app.get("/api/acervo")
     def listar_acervo(sessao: Session = Depends(obter_sessao)) -> dict[str, Any]:
-        return {"items": _listar_fontes_acervo(sessao)}
+        return {
+            "items": _listar_fontes_acervo(
+                sessao, modelo_codigo=cfg_dados.openai_embedding_model
+            )
+        }
+
+    @app.post("/api/acervo", status_code=201)
+    async def cadastrar_documento_no_acervo(
+        file: UploadFile = File(...),
+        titulo: str = Form(...),
+        codigo_documento: str = Form(default=""),
+        orgao: str = Form(default="SEDUC-MT"),
+        tipo: str = Form(default="Documento Oficial"),
+        servicos: str = Form(default=""),
+        finalidade: str = Form(default=""),
+        url_origem: str = Form(default=""),
+        observacoes: str = Form(default=""),
+        usuario: Usuario = Depends(exigir_perfis(PERFIS_GESTAO)),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        if not (
+            _tabela_existe(sessao, "catalogo_local", "fontes_acervo")
+            and _tabela_existe(sessao, "acervo_estruturado", "documentos_versoes")
+            and _tabela_existe(sessao, "acervo_estruturado", "documentos_elementos")
+        ):
+            raise APIError(
+                503,
+                "Catálogo documental não inicializado neste banco. Execute preparar-ambiente.",
+            )
+
+        conteudo = await file.read()
+        nome_arquivo = Path((file.filename or "documento.bin").replace("\\", "/")).name[:180]
+        dados = DadosCadastroAcervo(
+            titulo=titulo,
+            codigo_documento=codigo_documento,
+            orgao=orgao,
+            tipo=tipo,
+            servicos_relacionados=normalizar_servicos(servicos),
+            finalidade=finalidade,
+            url_origem=url_origem or None,
+            observacoes=observacoes or None,
+        )
+
+        inicio_ts = time.monotonic()
+        try:
+            ingestao = cadastrar_documento_acervo(
+                sessao,
+                storage_ativo,
+                nome_arquivo=nome_arquivo,
+                conteudo=conteudo,
+                dados=dados,
+                tipo_mime=file.content_type,
+                config=cfg_dados,
+            )
+        except ErroValidacaoEntrada as exc:
+            raise APIError(422, str(exc)) from exc
+
+        protocolo_auditoria = f"ACERVO-{ingestao.codigo_documento}"[:64]
+        RepositorioAuditoria(sessao).registrar_evento(
+            NovoEventoAuditoria(
+                protocolo=protocolo_auditoria,
+                etapa="cadastrar_documento_acervo",
+                status=StatusEtapa.CONCLUIDA,
+                autor_id=usuario.id,
+                fontes=[ingestao.codigo_documento],
+                duracao_ms=int((time.monotonic() - inicio_ts) * 1000),
+                detalhes={
+                    "versao_documento_id": ingestao.versao_documento_id,
+                    "numero_versao": ingestao.numero_versao,
+                    "elementos_gravados": ingestao.elementos_gravados,
+                    "formato": ingestao.formato,
+                },
+            )
+        )
+        # Persiste a ingestão antes da vetorização para evitar perda em caso de falha na OpenAI
+        sessao.commit()
+
+        inicio_vet = time.monotonic()
+        sessao_idx = fabrica_sessao()
+        try:
+            vet = vetorizar_versao_acervo(
+                sessao_idx,
+                ingestao.versao_documento_id,
+                config=cfg_dados,
+                provedor=provedor_embeddings,
+                worker_id=f"portal:{usuario.id}",
+            )
+            if vet.status == "indexado":
+                sessao_idx.commit()
+            else:
+                sessao_idx.rollback()
+        finally:
+            sessao_idx.close()
+
+        RepositorioAuditoria(sessao).registrar_evento(
+            NovoEventoAuditoria(
+                protocolo=protocolo_auditoria,
+                etapa="vetorizar_documento_acervo",
+                status=StatusEtapa.CONCLUIDA if vet.status == "indexado" else StatusEtapa.ERRO,
+                autor_id=usuario.id,
+                fontes=[ingestao.codigo_documento],
+                modelo=vet.modelo_codigo,
+                duracao_ms=int((time.monotonic() - inicio_vet) * 1000),
+                erro=vet.motivo,
+                detalhes=vet.como_dict(),
+            )
+        )
+
+        itens = _listar_fontes_acervo(sessao, modelo_codigo=cfg_dados.openai_embedding_model)
+        item = next((i for i in itens if i["id"] == ingestao.codigo_documento), None)
+        return {
+            "item": item,
+            "versao_documento_id": ingestao.versao_documento_id,
+            "elementos_gravados": ingestao.elementos_gravados,
+            "indexacao": vet.como_dict(),
+        }
+
+    @app.post("/api/acervo/{codigo}/reindexar")
+    def reindexar_documento_acervo(
+        codigo: str,
+        usuario: Usuario = Depends(exigir_perfis(PERFIS_GESTAO)),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        if not (
+            _tabela_existe(sessao, "catalogo_local", "fontes_acervo")
+            and _tabela_existe(sessao, "acervo_estruturado", "documentos_versoes")
+        ):
+            raise APIError(503, "Catálogo documental não inicializado neste banco.")
+
+        row = sessao.execute(
+            text(
+                """
+                SELECT v.id AS versao_documento_id, v.nao_confiavel
+                FROM catalogo_local.fontes_acervo f
+                JOIN acervo_estruturado.documentos_versoes v
+                  ON v.fonte_id = f.id AND v.vigente = true
+                WHERE f.codigo_documento = :codigo AND f.autorizado = true
+                ORDER BY v.numero_versao DESC
+                LIMIT 1
+                """
+            ),
+            {"codigo": codigo},
+        ).mappings().first()
+        if row is None:
+            raise APIError(404, "Documento vigente não encontrado no acervo.")
+
+        versao_documento_id = int(row["versao_documento_id"])
+        if row["nao_confiavel"]:
+            sessao.execute(
+                text(
+                    "UPDATE acervo_estruturado.documentos_versoes "
+                    "SET nao_confiavel = false WHERE id = :id"
+                ),
+                {"id": versao_documento_id},
+            )
+            sessao.commit()
+
+        inicio_vet = time.monotonic()
+        sessao_idx = fabrica_sessao()
+        try:
+            vet = vetorizar_versao_acervo(
+                sessao_idx,
+                versao_documento_id,
+                config=cfg_dados,
+                provedor=provedor_embeddings,
+                worker_id=f"portal:{usuario.id}",
+            )
+            if vet.status == "indexado":
+                sessao_idx.commit()
+            else:
+                sessao_idx.rollback()
+        finally:
+            sessao_idx.close()
+
+        RepositorioAuditoria(sessao).registrar_evento(
+            NovoEventoAuditoria(
+                protocolo=f"ACERVO-{codigo}"[:64],
+                etapa="vetorizar_documento_acervo",
+                status=StatusEtapa.CONCLUIDA if vet.status == "indexado" else StatusEtapa.ERRO,
+                autor_id=usuario.id,
+                fontes=[codigo],
+                modelo=vet.modelo_codigo,
+                duracao_ms=int((time.monotonic() - inicio_vet) * 1000),
+                erro=vet.motivo,
+                detalhes=vet.como_dict(),
+            )
+        )
+        if vet.status != "indexado":
+            raise APIError(502, vet.motivo or "Não foi possível vetorizar o documento.")
+
+        itens = _listar_fontes_acervo(sessao, modelo_codigo=cfg_dados.openai_embedding_model)
+        item = next((i for i in itens if i["id"] == codigo), None)
+        return {
+            "item": item,
+            "versao_documento_id": versao_documento_id,
+            "indexacao": vet.como_dict(),
+        }
 
     @app.get("/api/acervo/{codigo}/documento")
     def baixar_documento_acervo(
