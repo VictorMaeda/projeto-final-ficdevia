@@ -28,13 +28,35 @@ def servicos_do_banco(sessao: Session) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+STOPWORDS_CATALOGO = frozenset({
+    'a', 'ao', 'aos', 'as', 'com', 'como', 'da', 'das', 'de', 'do', 'dos', 'e', 'em',
+    'esta', 'este', 'fazer', 'isso', 'me', 'meu', 'minha', 'na', 'nas', 'no', 'nos',
+    'o', 'onde', 'os', 'ou', 'para', 'por', 'porque', 'posso', 'preciso', 'qual',
+    'quais', 'quando', 'que', 'quero', 'se', 'ser', 'seu', 'sobre', 'sua', 'te', 'tem',
+    'ter', 'um', 'uma', 'umas', 'uns',
+})
+TERMOS_GENERICOS_CATALOGO = frozenset({'todos', 'listar', 'servicos', 'catalogo', 'seduc'})
+
+
+def _tokens_relevantes(texto: str) -> set[str]:
+    return {
+        token
+        for token in re.findall(r'\w+', _normalizar(texto))
+        if len(token) >= 3 and token not in STOPWORDS_CATALOGO
+    }
+
+
 def catalogo_do_banco(sessao: Session, termo: str) -> list[Evidencia]:
     rows = servicos_do_banco(sessao)
-    tokens = set(re.findall(r'\w+', _normalizar(termo)))
-    generico = not tokens or bool(tokens & {'todos', 'listar', 'servicos'})
+    termo_limpo = termo.strip()
+    tokens_brutos = set(re.findall(r'\w+', _normalizar(termo_limpo)))
+    tokens = _tokens_relevantes(termo_limpo)
+    generico = not termo_limpo or bool(tokens_brutos & TERMOS_GENERICOS_CATALOGO)
+    if not tokens and not generico:
+        return []
     encontrados = []
     for row in rows:
-        searchable = set(re.findall(r'\w+', _normalizar(f"{row['codigo']} {row['nome']} {row['descricao']}")))
+        searchable = _tokens_relevantes(f"{row['codigo']} {row['nome']} {row['descricao']}")
         score = len(tokens & searchable)
         if score or generico:
             encontrados.append((score, Evidencia(id=f"SERVICO-{row['codigo']}",

@@ -9,7 +9,6 @@ from backend.banco.conexao import Base, criar_engine_banco, criar_fabrica_sessao
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
 
 SCHEMAS_DADOS = (
-    "operacional",
     "auditoria",
     "acervo_estruturado",
     "analytics_gold",

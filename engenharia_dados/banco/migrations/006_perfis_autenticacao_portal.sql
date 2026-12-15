@@ -1,11 +1,13 @@
 -- SEDUC: alinhamento de perfis, autenticacao real e campos do portal web no schema public.
--- Executar apos 001_base_sem_pgvector.sql e 002_pgvector_opcional.sql no banco seduc_dados.
+-- Executar apos 001 a 005 no banco seduc_dados.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 SET LOCAL search_path = public, pg_catalog;
-SELECT pg_advisory_xact_lock(73121003);
+SELECT pg_advisory_xact_lock(73121006);
 
-INSERT INTO public.schema_migrations(versao) VALUES ('003_perfis_autenticacao_portal');
+INSERT INTO public.schema_migrations(versao)
+VALUES ('006_perfis_autenticacao_portal')
+ON CONFLICT (versao) DO NOTHING;
 
 -- 1. Perfis unificados (cidadao, servidor, admin) e credenciais de acesso em public.usuarios.
 DO $$

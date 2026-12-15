@@ -52,6 +52,17 @@ As ferramentas são:
 
 O agente pode orientar e consultar. Ele não aprova, publica, altera pedidos, cria usuários ou emite documentos oficiais. Fontes da resposta vêm das ferramentas, nunca de URLs inventadas pelo modelo. Referências desconhecidas são bloqueadas. Sem evidências válidas, ou quando a recuperação exige revisão, a saída é conservadora e encaminha à equipe.
 
+## Política consolidada de Guardrails (`seduc-agno-v2`)
+
+Todas as travas de segurança e escopo do agente ficam centralizadas nesta camada (`backend/agente/`):
+
+1. **Escopo estrito SEDUC-MT (`coordenador.py` + `contratos.py`):** o agente atende apenas serviços educacionais `SED01`–`SED10`, acervo institucional vigente, protocolos e indicadores autorizados. Perguntas fora do domínio retornam `fora_de_escopo=true` e o backend substitui o texto por `ORIENTACAO_FORA_DE_ESCOPO` (determinístico, sem fontes).
+2. **Filtro de relevância no catálogo (`fontes_banco.py`):** `catalogo_do_banco` remove stopwords e tokens curtos (< 3 caracteres) antes do match, evitando falsos positivos em perguntas fora do contexto (ex.: palavras como `como`, `de`, `para`).
+3. **Validação obrigatória de evidências (`coordenador.py`):** toda resposta dentro do escopo exige `RespostaEstruturada` válida com `referencias` não vazias e 100% presentes nas evidências coletadas naquela rodada; URLs são sempre reconstruídas da ferramenta, nunca do texto do LLM.
+4. **RBAC e isolamento em código (`ferramentas.py`):** o agente não tem ferramentas de escrita; `consultar_protocolo` e `consultar_indicadores` verificam perfil (`cidadao`, `servidor`, `admin`) e titularidade em Python antes de consultar o banco.
+5. **Anti-prompt-injection e minimização de dados:** conteúdo de documentos, histórico (máx. 8 mensagens da própria sessão) e retornos de ferramentas são tratados como dados não autoritativos; dados pessoais são mascarados na extração (`engenharia_dados/extracao/pii.py`).
+6. **Limites operacionais e auditoria (RF12):** limite de 6 chamadas de ferramenta, timeout de 25s sem retries automáticos, registro de modelo, versão do prompt (`seduc-agno-v2`), ferramentas acionadas e fontes em `public.auditoria_eventos`.
+
 As últimas oito mensagens da conversa autenticada são fornecidas como contexto não autoritativo. Elas não são misturadas entre contas. Uma chamada de IA pode enviar a mensagem e essas mensagens anteriores ao provedor configurado; as ferramentas de protocolo não enviam anexos ou descrições privadas. A auditoria registra nomes das ferramentas, não seus argumentos completos.
 
 ## Fontes de execução e arquivos locais

@@ -12,7 +12,12 @@ from sqlalchemy import func, select
 
 from backend.agente.adaptador_rf05 import AdaptadorRecuperacaoRF05
 from backend.agente.contratos import ConsultaDocumental, Evidencia, FerramentasPortal, ResultadoAgente
-from backend.agente.coordenador import CoordenadorAgno, ORIENTACAO_REVISAO, VERSAO_PROMPT
+from backend.agente.coordenador import (
+    CoordenadorAgno,
+    ORIENTACAO_FORA_DE_ESCOPO,
+    ORIENTACAO_REVISAO,
+    VERSAO_PROMPT,
+)
 from backend.agente.ferramentas import criar_ferramentas
 from backend.agente.fontes_banco import catalogo_do_banco, servicos_do_banco, RecuperadorPostgresSilo
 from backend.banco.modelos import EventoAuditoria, MensagemChat, Solicitacao, Usuario
@@ -261,3 +266,46 @@ def test_silo_confere_tamanho_e_hash_dos_metadados():
     assert storage.validar_objeto('bronze', 'doc.pdf', sha256='a' * 64, tamanho_bytes=25)
     assert not storage.validar_objeto('bronze', 'doc.pdf', sha256='b' * 64, tamanho_bytes=25)
     assert not storage.validar_objeto('bronze', 'doc.pdf', sha256='a' * 64, tamanho_bytes=26)
+
+
+def test_catalogo_ignora_stopwords_e_nao_retorna_servicos_para_assunto_fora_de_contexto(tmp_path):
+    client, _ = _criar_cliente(tmp_path)
+    engine = client.app.state.engine
+    engine.update_execution_options(schema_translate_map={'analytics_gold': None})
+    DimServicoSeduc.__table__.create(engine, checkfirst=True)
+    with client.app.state.session_factory.begin() as session:
+        session.add(DimServicoSeduc(
+            codigo='SED01',
+            nome='Matrícula escolar',
+            descricao='Como realizar matrícula de estudantes para a rede estadual.',
+            publico_alvo='Estudantes e responsáveis',
+        ))
+    with client.app.state.session_factory() as session:
+        assert catalogo_do_banco(session, 'como fazer receita de bolo para cafe') == []
+        assert catalogo_do_banco(session, 'de para com') == []
+        assert len(catalogo_do_banco(session, 'matricula escolar')) == 1
+        assert len(catalogo_do_banco(session, 'listar servicos')) == 1
+
+
+def test_agente_bloqueia_resposta_quando_modelo_marca_fora_de_escopo():
+    def responder(request):
+        message = {"role": "assistant", "content": json.dumps({
+            "texto": "Aqui vai uma receita de bolo de chocolate...",
+            "referencias": ["SERVICO-SED01"],
+            "necessita_revisao": False,
+            "fora_de_escopo": True,
+        })}
+        return httpx.Response(200, json={"id": "chatcmpl-escopo", "object": "chat.completion",
+            "created": 1, "model": "gpt-4o-mini", "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}})
+    http_client = OpenAI(api_key="chave-ficticia", http_client=httpx.Client(transport=httpx.MockTransport(responder)))
+    model = OpenAIChat(id="gpt-4o-mini", client=http_client, max_retries=0)
+    try:
+        resultado = CoordenadorAgno(ferramentas_exemplo(), modelo="gpt-4o-mini", chave="", model=model).responder(
+            "Como fazer receita de bolo?", []
+        )
+        assert resultado.texto == ORIENTACAO_FORA_DE_ESCOPO
+        assert resultado.fontes == []
+        assert resultado.revisao_necessaria is False
+    finally:
+        http_client.close()

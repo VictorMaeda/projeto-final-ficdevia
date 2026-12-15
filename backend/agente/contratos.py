@@ -28,6 +28,7 @@ class RespostaEstruturada(BaseModel):
     texto: str = Field(min_length=1, max_length=6000)
     referencias: list[str] = Field(default_factory=list, max_length=12)
     necessita_revisao: bool = True
+    fora_de_escopo: bool = False
 
 
 class ResultadoAgente(BaseModel):

@@ -55,11 +55,11 @@ def test_contratos_compartilhados_e_perfis_unificados():
     assert {d.value for d in DecisaoRevisao} == {"aprovada", "reprovada", "correcao"}
 
 
-def test_migration_003_contem_perfis_sessoes_e_triggers():
-    sql = Path("engenharia_dados/banco/migrations/003_perfis_autenticacao_portal.sql").read_text(
+def test_migration_006_contem_perfis_sessoes_e_triggers():
+    sql = Path("engenharia_dados/banco/migrations/006_perfis_autenticacao_portal.sql").read_text(
         encoding="utf-8"
     )
-    assert "003_perfis_autenticacao_portal" in sql
+    assert "006_perfis_autenticacao_portal" in sql
     assert "perfil IN ('cidadao', 'servidor', 'admin')" in sql
     assert "perfil IN ('servidor','admin')" in sql
     assert "CREATE TABLE IF NOT EXISTS public.sessoes_usuarios" in sql
