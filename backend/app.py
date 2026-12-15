@@ -1,6 +1,7 @@
 """API FastAPI do portal SEDUC Atende, integrada ao PostgreSQL, Silo e extratores."""
 
 import hashlib
+import json
 import mimetypes
 import re
 import time
@@ -27,6 +28,7 @@ from backend.banco.modelos import (
     Anexo,
     Complementacao,
     Conversa,
+    DicionarioRespostaTabela,
     EntregaResposta,
     EventoAuditoria,
     HistoricoEstado,
@@ -1216,6 +1218,126 @@ def criar_app(
             },
         )
 
+    def _gerar_minuta_individual_ia(
+        sessao: Session,
+        sol: Solicitacao,
+        dicionario: DicionarioResposta,
+        minuta_fallback: str,
+    ) -> None:
+        if not cfg.agente_ativo or cfg_dados.openai_api_key is None:
+            return
+        chave = cfg_dados.openai_api_key.get_secret_value().strip()
+        if not chave:
+            return
+
+        resumo_anexos = []
+        for ax in dicionario.dados_extraidos.get("anexos", [])[:5]:
+            texto_ax = str(ax.get("texto_extraido") or ax.get("resumo") or "")[:1200]
+            if texto_ax.strip():
+                resumo_anexos.append(f"[{ax.get('arquivo', 'anexo')}] {texto_ax}")
+
+        consulta = " ".join(
+            p for p in [
+                sol.categoria,
+                sol.finalidade or "",
+                (sol.texto_solicitacao or "")[:600],
+                " ".join(resumo_anexos)[:600],
+            ] if p
+        ).strip()
+
+        evidencias_rag: list[dict[str, str]] = []
+        if app.state.recuperador_documental is not None and consulta:
+            try:
+                res_rag = app.state.recuperador_documental.buscar(consulta, servico=sol.categoria)
+                for ev in getattr(res_rag, "evidencias", [])[:5]:
+                    evidencias_rag.append(
+                        {"id": ev.id, "title": ev.title, "content": ev.content[:900], "url": ev.url}
+                    )
+            except Exception:
+                evidencias_rag = []
+
+        contexto_fontes = "\n\n".join(
+            f"[{e['id']} - {e['title']}]\n{e['content']}" for e in evidencias_rag
+        ) or "Nenhuma evidencia RAG adicional recuperada."
+
+        primeiro_nome = (
+            sol.solicitante.nome.split()[0]
+            if sol.solicitante and sol.solicitante.nome
+            else "Cidadao"
+        )
+        prompt_usuario = json.dumps(
+            {
+                "protocolo": sol.protocolo,
+                "solicitante": primeiro_nome,
+                "categoria": sol.categoria,
+                "finalidade": sol.finalidade,
+                "texto_solicitacao": (sol.texto_solicitacao or "")[:1500],
+                "campos_formulario": dicionario.dados_extraidos.get("campos_formulario", {}),
+                "anexos_extraidos": resumo_anexos,
+                "pendencias": dicionario.pendencias,
+            },
+            ensure_ascii=False,
+        )
+
+        from openai import OpenAI
+
+        cliente = OpenAI(api_key=chave, timeout=cfg.agente_timeout, max_retries=0)
+        try:
+            resp = cliente.chat.completions.create(
+                model=cfg.agente_modelo,
+                max_completion_tokens=1200,
+                response_format={"type": "json_object"},
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Voce redige minutas de resposta individual da SEDUC-MT para revisao humana. "
+                            "Analise os dados da solicitacao, anexos extraidos, pendencias e evidencias RAG. "
+                            "Responda APENAS com um JSON contendo duas chaves: "
+                            '"resultado_proposto" (frase curta com o parecer sugerido) e '
+                            '"minuta_resposta" (texto claro, educado e fundamentado dirigido ao solicitante, '
+                            "incluindo saudacao com o primeiro nome, numero do protocolo, analise do pedido, "
+                            "orientacoes/documentos faltantes se houver e citacao dos IDs das fontes usadas). "
+                            "Nunca invente normas, prazos ou dados ausentes."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": f"Evidencias institucionais:\n{contexto_fontes}\n\nSolicitacao:\n{prompt_usuario}",
+                    },
+                ],
+            )
+            bruto = resp.choices[0].message.content or "{}"
+            dados_ia = json.loads(bruto)
+            nova_minuta = str(dados_ia.get("minuta_resposta") or "").strip()
+            novo_resultado = str(dados_ia.get("resultado_proposto") or "").strip()
+            if not nova_minuta:
+                return
+        except Exception:
+            return
+        finally:
+            cliente.close()
+
+        dic_row = sessao.scalar(
+            select(DicionarioRespostaTabela).where(
+                DicionarioRespostaTabela.solicitacao_id == sol.id,
+                DicionarioRespostaTabela.versao == dicionario.versao,
+            )
+        )
+        if dic_row is None:
+            return
+        conteudo = dict(dic_row.dados_json or {})
+        conteudo["minuta_resposta"] = nova_minuta
+        if novo_resultado:
+            conteudo["resultado_proposto"] = novo_resultado[:300]
+        if evidencias_rag:
+            fontes_atuais = list(conteudo.get("fontes") or [])
+            for e in evidencias_rag:
+                fontes_atuais.append({"origem": e["id"], "titulo": e["title"], "url": e["url"]})
+            conteudo["fontes"] = fontes_atuais
+        dic_row.dados_json = DicionarioResposta.model_validate(conteudo).model_dump(mode="json")
+        sessao.flush()
+
     def _executar_processamento(sessao: Session, sol: Solicitacao, autor_id: str) -> None:
         fontes_catalogo = _listar_fontes_acervo(sessao, servico=sol.categoria)
         primeiro_nome = (sol.solicitante.nome.split()[0] if sol.solicitante and sol.solicitante.nome else "Cidadão")
@@ -1253,7 +1375,7 @@ def criar_app(
             return
 
         processador = ProcessadorSolicitacaoDados(sessao, storage_ativo, config=cfg_dados)
-        processador.processar_solicitacao(
+        dicionario = processador.processar_solicitacao(
             sol,
             usar_openai_estruturacao=False,
             autor_id=autor_id,
@@ -1261,6 +1383,8 @@ def criar_app(
             resultado_proposto="Encaminhar orientação para revisão humana",
             fontes_extras=fontes_catalogo,
         )
+        if dicionario is not None:
+            _gerar_minuta_individual_ia(sessao, sol, dicionario, minuta_inicial)
 
     @app.post("/api/solicitacoes/{solicitacao_id}/envio")
     def concluir_envio(
