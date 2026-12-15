@@ -1,0 +1,39 @@
+# Stack do Portal Web + API (FastAPI + Agno + Frontend) na VM Core GCP
+# Execucao: docker compose --env-file .env -f deploy/docker-compose.portal.yml up -d --build
+
+name: seduc-portal
+
+services:
+  portal:
+    build:
+      context: ..
+      dockerfile: deploy/portal/Dockerfile
+    image: seduc-portal:latest
+    container_name: seduc-portal
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    env_file:
+      - ../.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-seduc_admin}:${POSTGRES_PASSWORD:-secret}@seduc-postgres:5432/${POSTGRES_DB:-seduc_dados}
+      SILO_ENDPOINT: http://seduc-silo:9000
+      AGENTE_MODELO: ${AGENTE_MODELO:-gpt-6-luna}
+      COOKIE_SEGURO: ${COOKIE_SEGURO:-true}
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/docs"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - seduc-core_seduc-core-net
+
+networks:
+  seduc-core_seduc-core-net:
+    external: true

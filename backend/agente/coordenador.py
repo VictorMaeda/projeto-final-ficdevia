@@ -1,11 +1,21 @@
 """Coordenação Agno com ferramentas somente de consulta e fontes verificáveis."""
 
 import json
+import os
 from collections.abc import Callable
 from typing import Any
 
 from agno.agent import Agent
 from agno.models.openai import OpenAIChat
+
+try:
+    from engenharia_dados.mcp_dados.executor_sql import (
+        executar_sql_leitura,
+        listar_tabelas_estruturadas,
+    )
+    _TEM_MCP_DADOS = True
+except ImportError:
+    _TEM_MCP_DADOS = False
 
 from .contratos import ConsultaDocumental, Evidencia, FerramentasPortal, RespostaEstruturada, ResultadoAgente
 
@@ -90,11 +100,50 @@ class CoordenadorAgno:
                 evidencias[fonte.id] = fonte
             return resultado.model_dump_json()
 
+        def listar_tabelas_analiticas() -> str:
+            """Lista tabelas estruturadas (escolas, IDEB, censo, DREs, projetos, FNDE) e joins."""
+            registrar("listar_tabelas_analiticas")
+            return json.dumps(listar_tabelas_estruturadas(), ensure_ascii=False)
+
+        def consultar_dados_analiticos(sql: str) -> str:
+            """Executa SELECT/WITH somente leitura em analytics_gold (escolas, IDEB, DREs, projetos, censo)."""
+            registrar("consultar_dados_analiticos")
+            db_url = os.environ.get("DATABASE_URL", "")
+            if not db_url.startswith("postgresql"):
+                return json.dumps({"erro": "Banco analitico disponivel apenas em PostgreSQL."})
+            db_psycopg = db_url.replace("postgresql+psycopg://", "postgresql://", 1)
+            try:
+                res = executar_sql_leitura(sql, db_psycopg, limite=30)
+            except Exception as exc:
+                return json.dumps({"erro": str(exc)}, ensure_ascii=False)
+            if res.get("total_retornado", 0) > 0:
+                res["fonte_id"] = "ANALYTICS_GOLD"
+                evidencias["ANALYTICS_GOLD"] = Evidencia(
+                    id="ANALYTICS_GOLD",
+                    title="Base estruturada SEDUC-MT (analytics_gold)",
+                    content=json.dumps(res["linhas"][:5], ensure_ascii=False),
+                    url="#/servicos",
+                )
+            return json.dumps(res, ensure_ascii=False, default=str)
+
+        kwargs_modelo: dict[str, Any] = {
+            "id": self.modelo,
+            "api_key": self.chave,
+            "timeout": self.timeout,
+            "max_retries": 0,
+            "max_completion_tokens": 1800,
+        }
+        if self.modelo.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4")):
+            kwargs_modelo["reasoning_effort"] = "none"
+
+        tools_agente = [consultar_servicos, consultar_protocolo, consultar_indicadores, recuperar_documentos]
+        if _TEM_MCP_DADOS:
+            tools_agente.extend([listar_tabelas_analiticas, consultar_dados_analiticos])
+
         agent = Agent(
             name="Assistente SEDUC",
-            model=self.model or OpenAIChat(id=self.modelo, api_key=self.chave,
-                timeout=self.timeout, max_retries=0, max_tokens=1800),
-            tools=[consultar_servicos, consultar_protocolo, consultar_indicadores, recuperar_documentos],
+            model=self.model or OpenAIChat(**kwargs_modelo),
+            tools=tools_agente,
             tool_call_limit=self.limite,
             output_schema=RespostaEstruturada,
             telemetry=False,
