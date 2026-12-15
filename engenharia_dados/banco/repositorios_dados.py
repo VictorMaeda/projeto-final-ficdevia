@@ -101,6 +101,7 @@ class RepositorioCatalogo:
         tamanho_bytes: int,
         metodo_extracao: str,
         pii_detectado: bool = False,
+        nao_confiavel: bool = True,
     ) -> tuple[DocumentoVersao, bool]:
         """Retorna (versao, criada_agora). Se SHA-256 ja existir na fonte, nao duplica."""
         existente = self.sessao.scalar(
@@ -127,7 +128,7 @@ class RepositorioCatalogo:
             tamanho_bytes=tamanho_bytes,
             metodo_extracao=metodo_extracao,
             vigente=fonte.status_vigencia == "vigente",
-            nao_confiavel=True,
+            nao_confiavel=nao_confiavel,
             pii_detectado=pii_detectado,
             processado_em=datetime.now(UTC),
         )

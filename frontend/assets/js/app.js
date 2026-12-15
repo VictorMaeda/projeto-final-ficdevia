@@ -41,7 +41,7 @@ const paths = {
 const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { user: null, services: [], servicesLoaded: false, meta: {}, records: [], category: 'Todos', page: 1, files: [], chat: [], chatBusy: false, lastFilters: {}, lastDashboard: null, submission: null, afterLogin: null, authTab: 'login' };
+const state = { user: null, services: [], servicesLoaded: false, meta: {}, records: [], category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], chatBusy: false, lastFilters: {}, lastDashboard: null, submission: null, afterLogin: null, authTab: 'login' };
 let routeVersion = 0;
 let pollTimer;
 let toastTimer;
@@ -654,10 +654,63 @@ function schoolResults(items, total = items.length) {
   $('#school-results').innerHTML = items.length ? items.map(s => `<article class="school-card"><div class="school-card-header"><span class="service-icon" style="margin:0">${icon('school', 24)}</span><div><h3>${e(s.name)}</h3><span class="text-xs muted">${e(s.city)} · INEP ${e(s.id)}</span></div></div><p class="text-sm muted">${e(s.network)} · ${e(s.status)}${s.census_year ? ` · Censo ${e(s.census_year)}` : ''}</p><div class="school-tags">${(s.stages || []).map(stage => `<span class="badge badge-green">${e(stage)}</span>`).join('')}${s.full_time ? '<span class="badge badge-blue">Tempo Integral</span>' : ''}${s.eja_certifier ? '<span class="badge badge-purple">Certificadora EJA</span>' : ''}</div><div class="detail-buttons">${button('Pedir orientação', '#/nova?servico=SED07', 'chat', 'btn-secondary btn-sm')}</div></article>`).join('') : empty('Nenhuma escola encontrada', 'Ajuste os filtros ou aguarde a sincronização da base do Censo Escolar.');
 }
 
+function renderAcervoFile() {
+  const box = $('#acervo-selected-file');
+  if (!box) return;
+  if (!state.acervoFile) { box.innerHTML = ''; return; }
+  const kb = Math.max(1, Math.round(state.acervoFile.size / 1024));
+  box.innerHTML = `<div class="acervo-file-pill"><span>${e(state.acervoFile.name)} <small class="muted">(${kb} KB)</small></span><button type="button" class="btn btn-secondary btn-sm" data-clear-acervo-file aria-label="Remover arquivo">${icon('close', 14)}</button></div>`;
+}
+
 async function acervo(token) {
-  const result = await api('/acervo', { signal: pageController.signal });
+  const [result] = await Promise.all([
+    api('/acervo', { signal: pageController.signal }),
+    isStaff() ? ensureServices().catch(() => []) : Promise.resolve([]),
+  ]);
   if (token !== routeVersion) return;
-  $('#main').innerHTML = heading('Documentos e fontes oficiais', 'Acervo institucional autorizado e vigente da SEDUC-MT.', `<span class="badge badge-green">${result.items.length} FONTES</span>`, 'ACERVO OFICIAL') + (result.items.length ? `<div class="acervo-grid">${result.items.map(s => `<article class="acervo-card"><div class="button-row"><span class="document-icon">${icon('document', 27)}</span><span class="badge badge-gray">${e(s.id)} · ${e(s.kind)}</span></div><h3>${e(s.title)}</h3><p>${e(s.note || `${s.orgao} · Versão ${s.version}`)}</p>${s.url ? `<a class="btn btn-secondary btn-sm" href="${e(s.url)}" target="_blank" rel="noopener noreferrer">${icon('eye', 15)}Consultar documento</a>` : ''}</article>`).join('')}</div>` : `<div class="panel">${empty('Acervo ainda não sincronizado', 'Execute a sincronização do catálogo documental para disponibilizar os documentos oficiais.')}</div>`);
+  state.acervoFile = null;
+  const staff = isStaff();
+  const maxMb = state.meta.upload?.max_file_mb || 50;
+  const tipos = ['Portaria', 'Lei', 'Decreto', 'Instrução Normativa', 'Manual', 'Cartilha', 'Edital', 'FAQ', 'Documento Oficial'];
+  const servicosDisponiveis = state.services.length
+    ? [...state.services.map(s => ({ id: s.id, label: s.title || s.short || s.id })), { id: 'OUTROS', label: 'Outros assuntos' }]
+    : [
+      { id: 'SED01', label: 'Matrícula escolar' },
+      { id: 'SED02', label: 'Transferência escolar' },
+      { id: 'SED03', label: 'Renovação de matrícula' },
+      { id: 'SED04', label: 'Histórico escolar' },
+      { id: 'SED05', label: 'Certificado de conclusão' },
+      { id: 'SED06', label: 'Declaração escolar' },
+      { id: 'SED07', label: 'Localização de escolas' },
+      { id: 'SED08', label: 'Educação de Jovens e Adultos' },
+      { id: 'SED09', label: 'Educação Especial' },
+      { id: 'SED10', label: 'Documentação para matrícula' },
+      { id: 'OUTROS', label: 'Outros assuntos' },
+    ];
+
+  const cardsHtml = result.items.length
+    ? `<div class="acervo-grid">${result.items.map(s => `<article class="acervo-card"><div class="button-row"><span class="document-icon">${icon('document', 27)}</span><span class="badge badge-gray">${e(s.id)} · ${e(s.kind)}</span>${staff ? (s.indexed ? `<span class="badge badge-success">IA · ${s.embeddings_count} vetores</span>` : '<span class="badge badge-amber">Pendente IA</span>') : ''}</div><h3>${e(s.title)}</h3><p>${e(s.note || `${s.orgao} · Versão ${s.version}`)}</p><div class="acervo-card-actions">${s.url ? `<a class="btn btn-secondary btn-sm" href="${e(s.url)}" target="_blank" rel="noopener noreferrer">${icon('eye', 15)}Consultar documento</a>` : ''}${staff && !s.indexed && s.versao_documento_id ? `<button type="button" class="btn btn-secondary btn-sm" data-reindex-acervo="${e(s.id)}">${icon('renew', 15)}Vetorizar para IA</button>` : ''}</div></article>`).join('')}</div>`
+    : `<div class="panel">${empty('Acervo ainda não sincronizado', staff ? 'Cadastre um documento oficial no formulário ao lado para disponibilizá-lo no portal e na IA.' : 'Execute a sincronização do catálogo documental para disponibilizar os documentos oficiais.')}</div>`;
+
+  const formHtml = staff ? `<aside class="aside-stack sticky-aside">
+    <form class="panel" id="acervo-create-form" novalidate><div class="form-section">
+      <h2>Cadastrar documento oficial</h2>
+      <p class="field-hint" style="margin-bottom:14px">O arquivo é salvo no acervo.</p>
+      <div class="field"><label for="acervo-titulo">Título do documento</label><input id="acervo-titulo" name="titulo" required minlength="3" maxlength="300" placeholder="Ex.: Portaria de Matrícula 2027"></div>
+      <div class="field"><label for="acervo-codigo">Código <span class="optional">opcional</span></label><input id="acervo-codigo" name="codigo_documento" maxlength="50" placeholder="Ex.: DOC17 (vazio gera automático)"></div>
+      <div class="field"><label for="acervo-tipo">Tipo</label><select id="acervo-tipo" name="tipo" required>${tipos.map(t => option(t)).join('')}</select></div>
+      <div class="field"><label for="acervo-orgao">Órgão emissor</label><input id="acervo-orgao" name="orgao" value="SEDUC-MT" maxlength="200" required></div>
+      <div class="field"><label>Serviços relacionados <span class="optional">opcional</span></label><div class="acervo-services-grid">${servicosDisponiveis.map(s => `<label class="acervo-service-check"><input type="checkbox" name="servicos" value="${e(s.id)}"><span>${e(s.label)}</span></label>`).join('')}</div></div>
+      <div class="field"><label for="acervo-finalidade">Finalidade / resumo <span class="optional">opcional</span></label><textarea id="acervo-finalidade" name="finalidade" maxlength="500" placeholder="Descreva brevemente o assunto do documento."></textarea></div>
+      <div class="field"><label for="acervo-url">URL oficial de origem <span class="optional">opcional</span></label><input id="acervo-url" name="url_origem" type="url" maxlength="500" placeholder="https://www3.seduc.mt.gov.br/..."></div>
+      <div class="field"><label>Arquivo do documento</label><label class="dropzone" id="acervo-dropzone" for="acervo-file">${icon('upload', 26)}<p><strong>Escolha o arquivo</strong> ou arraste aqui</p><small>PDF, DOCX, TXT, MD, HTML, JSON, XLSX ou CSV · Até ${maxMb} MB</small><input id="acervo-file" name="file" type="file" accept="${(state.meta.upload?.extensions || ['.pdf', '.docx', '.txt', '.md', '.html', '.htm', '.json', '.xlsx', '.csv']).join(',')}"></label><div id="acervo-selected-file"></div></div>
+      <div class="form-error" id="acervo-error" role="alert"></div>
+      <button class="btn btn-wide" type="submit" id="acervo-submit-btn">${icon('upload', 16)}Cadastrar e vetorizar</button>
+    </div></form>
+  </aside>` : '';
+
+  const content = staff ? `<div class="two-columns acervo-layout"><section>${cardsHtml}</section>${formHtml}</div>` : cardsHtml;
+  $('#main').innerHTML = heading('Documentos e fontes oficiais', 'Acervo institucional autorizado e vigente da SEDUC-MT.', `<span class="badge badge-green">${result.items.length} FONTES</span>`, 'ACERVO OFICIAL') + content;
 }
 
 function chat() {
@@ -793,6 +846,22 @@ document.addEventListener('click', async event => {
       } finally { target.disabled = false; }
       return;
     }
+    if (target.dataset.reindexAcervo) {
+      target.disabled = true;
+      const originalHtml = target.innerHTML;
+      target.innerHTML = '<span class="spinner"></span>Vetorizando…';
+      try {
+        const res = await api(`/acervo/${encodeURIComponent(target.dataset.reindexAcervo)}/reindexar`, { method: 'POST', body: {} });
+        const total = (res.indexacao?.embeddings_inseridos || 0) + (res.indexacao?.embeddings_ja_persistidos || 0);
+        toast(`Documento vetorizado para a IA (${total} vetores).`);
+        route();
+      } catch (error) {
+        if (target.isConnected) { target.disabled = false; target.innerHTML = originalHtml; }
+        throw error;
+      }
+      return;
+    }
+    if (target.dataset.clearAcervoFile !== undefined) { state.acervoFile = null; renderAcervoFile(); return; }
     if (target.dataset.category) { state.category = target.dataset.category; document.querySelectorAll('[data-category]').forEach(el => { el.classList.toggle('active', el === target); el.setAttribute('aria-pressed', el === target ? 'true' : 'false'); }); filterCatalogue(); }
     if (target.dataset.removeFile !== undefined) { state.files.splice(Number(target.dataset.removeFile), 1); addFiles([]); }
     if (target.dataset.question) await sendChat(target.dataset.question);
@@ -831,6 +900,7 @@ document.addEventListener('change', event => {
   }
   if (event.target.id === 'beneficiary') { const other = event.target.value === 'other'; $('#student-fields').classList.toggle('hidden', !other); $('#student-name').required = other; $('#relationship').required = other; }
   if (event.target.id === 'request-files') { addFiles(event.target.files); event.target.value = ''; }
+  if (event.target.id === 'acervo-file') { state.acervoFile = event.target.files?.[0] || null; renderAcervoFile(); event.target.value = ''; }
   if (event.target.matches('#request-service, #request-status')) { state.page = 1; filterRequests(); }
 });
 document.addEventListener('input', event => {
@@ -838,8 +908,11 @@ document.addEventListener('input', event => {
   if (event.target.id === 'request-search') { state.page = 1; filterRequests(); }
   if (event.target.getAttribute('aria-invalid')) event.target.removeAttribute('aria-invalid');
 });
-document.addEventListener('dragover', event => { if (event.target.closest('#dropzone')) event.preventDefault(); });
-document.addEventListener('drop', event => { if (event.target.closest('#dropzone')) { event.preventDefault(); addFiles(event.dataTransfer.files); } });
+document.addEventListener('dragover', event => { if (event.target.closest('#dropzone, #acervo-dropzone')) event.preventDefault(); });
+document.addEventListener('drop', event => {
+  if (event.target.closest('#dropzone')) { event.preventDefault(); addFiles(event.dataTransfer.files); }
+  if (event.target.closest('#acervo-dropzone')) { event.preventDefault(); state.acervoFile = event.dataTransfer.files?.[0] || null; renderAcervoFile(); }
+});
 $('#mobile-backdrop').addEventListener('click', closeMenu);
 $('#login-dialog').addEventListener('click', event => { if (event.target === $('#login-dialog')) $('#login-dialog').close(); });
 
@@ -861,6 +934,42 @@ document.addEventListener('submit', async event => {
         route();
       } catch (error) { $('#admin-user-error').textContent = error.message; }
       finally { submit.disabled = false; }
+      return;
+    }
+    if (form.id === 'acervo-create-form') {
+      const errBox = $('#acervo-error');
+      errBox.textContent = '';
+      const titulo = (form.elements.titulo.value || '').trim();
+      if (titulo.length < 3) { errBox.textContent = 'Informe um título com pelo menos 3 caracteres.'; form.elements.titulo.focus(); return; }
+      if (!state.acervoFile) { errBox.textContent = 'Selecione um arquivo para cadastrar no acervo.'; return; }
+      const btn = $('#acervo-submit-btn') || submit;
+      const originalHtml = btn?.innerHTML || '';
+      if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Processando e vetorizando…'; }
+      try {
+        const fd = new FormData();
+        fd.append('file', state.acervoFile);
+        fd.append('titulo', titulo);
+        fd.append('codigo_documento', (form.elements.codigo_documento.value || '').trim());
+        fd.append('tipo', form.elements.tipo.value || 'Documento Oficial');
+        fd.append('orgao', (form.elements.orgao.value || '').trim() || 'SEDUC-MT');
+        fd.append('finalidade', (form.elements.finalidade.value || '').trim());
+        fd.append('url_origem', (form.elements.url_origem.value || '').trim());
+        const checkedServicos = [...form.querySelectorAll('input[name="servicos"]:checked')].map(el => el.value);
+        fd.append('servicos', checkedServicos.join(','));
+        const res = await api('/acervo', { method: 'POST', body: fd });
+        state.acervoFile = null;
+        if (res.indexacao?.status === 'indexado') {
+          const total = (res.indexacao.embeddings_inseridos || 0) + (res.indexacao.embeddings_ja_persistidos || 0);
+          toast(`Documento cadastrado e vetorizado para a IA (${total} vetores).`);
+        } else {
+          toast(`Documento salvo no acervo, mas vetorização pendente: ${res.indexacao?.motivo || 'verifique a configuração da IA.'}`, true);
+        }
+        route();
+      } catch (error) {
+        errBox.textContent = error.message;
+      } finally {
+        if (btn?.isConnected) { btn.disabled = false; btn.innerHTML = originalHtml; }
+      }
       return;
     }
     if (form.id === 'chat-form') return await sendChat(form.elements.message.value);

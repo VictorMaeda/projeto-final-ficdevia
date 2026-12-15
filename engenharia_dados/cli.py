@@ -34,6 +34,7 @@ from engenharia_dados.pipelines.spark.job_metricas_solicitacoes import (
 from engenharia_dados.recuperacao.pipeline_local import (
     consultar_acervo,
     criar_provedor_openai,
+    indexar_acervo_pendente,
     indexar_versao,
     resultado_para_json,
     validar_banco_postgres,
@@ -65,6 +66,15 @@ def main(argv: list[str] | None = None) -> int:
     p_indexar.add_argument("--dimensoes", type=int)
     p_indexar.add_argument("--database-url")
     p_indexar.add_argument("--database-name")
+
+    p_indexar_acervo = sub.add_parser(
+        "indexar-acervo",
+        help="Indexa em lote todas as versoes vigentes e autorizadas elegiveis para RAG",
+    )
+    p_indexar_acervo.add_argument("--modelo", dest="modelo_codigo")
+    p_indexar_acervo.add_argument("--dimensoes", type=int)
+    p_indexar_acervo.add_argument("--database-url")
+    p_indexar_acervo.add_argument("--database-name")
 
     p_consultar = sub.add_parser(
         "consultar-acervo",
@@ -138,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
             } for v in versoes], ensure_ascii=False))
         return 0
 
-    if args.comando in {"indexar-versao", "consultar-acervo"}:
+    if args.comando in {"indexar-versao", "indexar-acervo", "consultar-acervo"}:
         modelo_codigo = (
             args.modelo_codigo
             if args.modelo_codigo is not None
@@ -155,13 +165,21 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError("DATABASE_URL deve informar o nome do banco")
         engine = criar_engine_dados(database_url)
         fabrica = criar_fabrica_sessao_dados(engine)
-        provedor = criar_provedor_openai()
+        max_tentativas = 4 if args.comando in {"indexar-versao", "indexar-acervo"} else 1
+        provedor = criar_provedor_openai(max_tentativas=max_tentativas)
         with abrir_sessao_dados(fabrica) as sessao:
             validar_banco_postgres(sessao, database_name)
             if args.comando == "indexar-versao":
                 saida = indexar_versao(
                     sessao,
                     args.versao_documento_id,
+                    modelo_codigo=modelo_codigo,
+                    dimensoes=dimensoes,
+                    provedor=provedor,
+                )
+            elif args.comando == "indexar-acervo":
+                saida = indexar_acervo_pendente(
+                    sessao,
                     modelo_codigo=modelo_codigo,
                     dimensoes=dimensoes,
                     provedor=provedor,

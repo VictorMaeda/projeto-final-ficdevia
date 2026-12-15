@@ -27,7 +27,6 @@ button.nav-item:hover{background:#ffffff0d}
 .service-card .service-start{border:0;background:transparent;text-align:left;padding:12px 0 0;align-self:flex-start;line-height:1.5}
 .service-start:hover{text-decoration:underline;text-underline-offset:3px}
 .service-card .service-unavailable{color:var(--muted);font-weight:400;cursor:default}
-
 .chat-message .bubble { max-width: 68ch; min-width: 0; color: var(--ink); }
 .chat-message .bubble > .btn { margin-top: 0.75rem; }
 .chat-sources ul {
@@ -58,3 +57,12 @@ button.nav-item:hover{background:#ffffff0d}
   .chat-page .page-heading p, .chat-panel .chat-head { display: none; }
   .chat-page .page-heading { margin-bottom: 12px; }
 }
+.acervo-layout{grid-template-columns:minmax(0,1fr) 360px;align-items:start}
+.acervo-layout .acervo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.acervo-card-actions{margin-top:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.acervo-card-actions .btn{margin-top:0}
+.acervo-services-grid{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.acervo-service-check{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;font-size:.75rem;cursor:pointer;background:var(--surface-soft);user-select:none}
+.acervo-service-check input{width:auto;min-height:0;margin:0;accent-color:var(--primary)}
+.acervo-file-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface-soft);font-size:.8125rem;margin-top:10px}
+.acervo-file-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

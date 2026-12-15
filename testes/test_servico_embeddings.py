@@ -195,3 +195,51 @@ def test_servico_trechos_nao_muta_entradas_e_propagada_falha():
     with pytest.raises(RuntimeError, match="provider indisponível"):
         gerar_embeddings_trechos((trecho,), ProvedorFalho(), modelo_codigo="m", dimensoes=2)
     assert (trecho.trecho_id, trecho.conteudo, trecho.sha256, trecho.versao_segmentacao) == original
+
+
+def test_provider_openai_fatia_em_lotes_e_faz_retry():
+    chamadas = []
+
+    class EmbeddingsAPI:
+        def create(self, **kwargs):
+            chamadas.append(list(kwargs["input"]))
+            if len(chamadas) == 1:
+                raise RuntimeError("falha transitoria")
+            return SimpleNamespace(
+                data=[
+                    SimpleNamespace(index=idx, embedding=[float(idx + 1), 0.5])
+                    for idx, _ in enumerate(kwargs["input"])
+                ]
+            )
+
+    cliente = SimpleNamespace(embeddings=EmbeddingsAPI())
+    provedor = ProvedorOpenAIEmbeddings(
+        cliente=cliente,
+        lote_maximo=2,
+        max_tentativas=2,
+        espera_base_segundos=0.0,
+    )
+    resposta = provedor.gerar(SolicitacaoEmbedding(("t1", "t2", "t3"), "modelo-v1", 2))
+    assert chamadas == [["t1", "t2"], ["t1", "t2"], ["t3"]]
+    assert resposta.vetores == ((1.0, 0.5), (2.0, 0.5), (1.0, 0.5))
+
+
+def test_provider_openai_nao_faz_retry_em_resposta_invalida():
+    chamadas = 0
+
+    class EmbeddingsAPI:
+        def create(self, **kwargs):
+            nonlocal chamadas
+            chamadas += 1
+            return SimpleNamespace(data=None)
+
+    provedor = ProvedorOpenAIEmbeddings(
+        cliente=SimpleNamespace(embeddings=EmbeddingsAPI()),
+        max_tentativas=3,
+        espera_base_segundos=0.0,
+    )
+    with pytest.raises(TypeError, match="sem dados de embeddings"):
+        provedor.gerar(SolicitacaoEmbedding(("t1",), "modelo-v1", 2))
+    assert chamadas == 1
+
+
