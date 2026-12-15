@@ -142,14 +142,14 @@ uv sync --extra extracao
 
 ---
 
-### Opção B (Alternativa sem `uv`) — `venv` + `pip` padrão do Python
+### Opção B (Alternativa sem `uv`) — `venv` + `pip` com `requirements.txt`
 
 **Windows (PowerShell):**
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install -e ".[extracao]" pytest httpx ruff
+pip install -r requirements.txt
 ```
 
 **Linux / macOS:**
@@ -157,7 +157,7 @@ pip install -e ".[extracao]" pytest httpx ruff
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install -e ".[extracao]" pytest httpx ruff
+pip install -r requirements.txt
 ```
 
 ---
