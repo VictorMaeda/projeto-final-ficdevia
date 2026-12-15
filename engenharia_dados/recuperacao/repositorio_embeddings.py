@@ -5,11 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .contratos_embeddings import EmbeddingTrecho
+from .contratos_embeddings import EmbeddingTrecho, SolicitacaoEmbeddingTrecho
 
 
 class ErroPersistenciaEmbedding(RuntimeError):
@@ -69,6 +69,13 @@ class ResultadoPersistenciaEmbeddings:
 
 _TRECHO = text("SELECT sha256 FROM public.acervo_trechos WHERE id = :trecho_id")
 _MODELO = text("SELECT dimensoes FROM public.modelos_embedding WHERE codigo = :modelo_codigo")
+_INSERIR_MODELO = text(
+    """
+    INSERT INTO public.modelos_embedding (codigo, dimensoes, descricao)
+    VALUES (:modelo_codigo, :dimensoes, :descricao)
+    ON CONFLICT (codigo) DO NOTHING
+    """
+)
 _EMBEDDING = text(
     """
     SELECT dimensoes, conteudo_sha256
@@ -76,6 +83,14 @@ _EMBEDDING = text(
     WHERE trecho_id = :trecho_id AND modelo_codigo = :modelo_codigo
     """
 )
+_EMBEDDINGS_LOTE = text(
+    """
+    SELECT trecho_id, dimensoes, conteudo_sha256
+    FROM public.acervo_embeddings
+    WHERE modelo_codigo = :modelo_codigo
+      AND trecho_id IN :trecho_ids
+    """
+).bindparams(bindparam("trecho_ids", expanding=True))
 _INSERIR = text(
     """
     INSERT INTO public.acervo_embeddings
@@ -115,6 +130,91 @@ class RepositorioEmbeddings:
         """Retorna todas as associações do trecho, sem escolher um chunk."""
         linhas = self.sessao.execute(_PROVENIENCIA, {"trecho_id": trecho_id}).mappings()
         return tuple(ProvenienciaTrecho(**dict(linha)) for linha in linhas)
+
+    def garantir_modelo(
+        self,
+        *,
+        modelo_codigo: str,
+        dimensoes: int,
+        descricao: str | None = None,
+    ) -> None:
+        """Garante que o modelo e sua dimensão estejam registrados em ``public.modelos_embedding``."""
+        if not isinstance(modelo_codigo, str) or not modelo_codigo.strip():
+            raise ValueError("modelo_codigo deve ser texto não vazio")
+        if isinstance(dimensoes, bool) or not isinstance(dimensoes, int) or dimensoes <= 0:
+            raise ValueError("dimensoes deve ser inteiro positivo")
+        with self.sessao.no_autoflush:
+            dim_existente = self.sessao.scalar(_MODELO, {"modelo_codigo": modelo_codigo})
+            if dim_existente is not None:
+                if int(dim_existente) != dimensoes:
+                    raise ModeloEmbeddingNaoEncontrado(
+                        f"modelo ou dimensão incompatível: {modelo_codigo}"
+                    )
+                return
+            self.sessao.execute(
+                _INSERIR_MODELO,
+                {
+                    "modelo_codigo": modelo_codigo,
+                    "dimensoes": dimensoes,
+                    "descricao": descricao
+                    or f"Modelo {modelo_codigo} ({dimensoes} dimensões)",
+                },
+            )
+
+    def garantir_indice_vetorial(self, *, modelo_codigo: str) -> None:
+        """Aciona a procedure oficial ``public.criar_indice_embedding`` para o modelo."""
+        if not isinstance(modelo_codigo, str) or not modelo_codigo.strip():
+            raise ValueError("modelo_codigo deve ser texto não vazio")
+        self.sessao.execute(
+            text("CALL public.criar_indice_embedding(:modelo_codigo)"),
+            {"modelo_codigo": modelo_codigo},
+        )
+
+    def filtrar_pendentes(
+        self,
+        solicitacoes: tuple[SolicitacaoEmbeddingTrecho, ...],
+        *,
+        modelo_codigo: str,
+        dimensoes: int,
+    ) -> tuple[SolicitacaoEmbeddingTrecho, ...]:
+        """Filtra apenas trechos sem embedding válido para ``modelo_codigo`` e ``sha256``."""
+        if not isinstance(solicitacoes, tuple):
+            raise TypeError("solicitacoes deve ser uma tupla")
+        if not solicitacoes:
+            return ()
+        if any(not isinstance(item, SolicitacaoEmbeddingTrecho) for item in solicitacoes):
+            raise TypeError("solicitacoes deve conter SolicitacaoEmbeddingTrecho")
+        ids = [item.trecho_id for item in solicitacoes]
+        if len(set(ids)) != len(ids):
+            raise ErroPersistenciaEmbedding("trecho_id duplicado no lote")
+
+        with self.sessao.no_autoflush:
+            existentes_rows = self.sessao.execute(
+                _EMBEDDINGS_LOTE,
+                {"modelo_codigo": modelo_codigo, "trecho_ids": ids},
+            ).mappings()
+            existentes = {int(row["trecho_id"]): row for row in existentes_rows}
+
+        pendentes: list[SolicitacaoEmbeddingTrecho] = []
+        for item in solicitacoes:
+            existente = existentes.get(item.trecho_id)
+            if existente is None:
+                pendentes.append(item)
+                continue
+            hash_existente = existente["conteudo_sha256"]
+            if hash_existente is None:
+                raise EmbeddingLegadoNaoVerificado(
+                    f"embedding legado não verificado para trecho {item.trecho_id}"
+                )
+            if item.sha256 is None:
+                raise HashEmbeddingIncompativel(f"hash ausente para trecho {item.trecho_id}")
+            if str(hash_existente).lower() != item.sha256.lower():
+                raise EmbeddingConflitante(f"embedding incompatível para trecho {item.trecho_id}")
+            if int(existente["dimensoes"]) != dimensoes:
+                raise ModeloEmbeddingNaoEncontrado(
+                    f"dimensão incompatível para trecho {item.trecho_id}"
+                )
+        return tuple(pendentes)
 
     def persistir(
         self, embeddings: tuple[EmbeddingTrecho, ...]
