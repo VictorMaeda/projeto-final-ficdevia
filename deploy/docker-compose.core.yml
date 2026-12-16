@@ -23,7 +23,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
       POSTGRES_DB: ${POSTGRES_DB:-seduc_dados}
     ports:
-      - "${INTERNAL_BIND_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+      - "${BIND_HOST:-0.0.0.0}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres/init-schemas.sql:/docker-entrypoint-initdb.d/01-init-schemas.sql:ro
@@ -46,8 +46,8 @@ services:
       MINIO_ROOT_PASSWORD: ${SILO_SECRET_KEY:?Defina SILO_SECRET_KEY no .env}
     command: server /data --console-address ":9001"
     ports:
-      - "${INTERNAL_BIND_HOST:-127.0.0.1}:9000:9000"
-      - "${INTERNAL_BIND_HOST:-127.0.0.1}:9001:9001"
+      - "${BIND_HOST:-0.0.0.0}:9000:9000"
+      - "${BIND_HOST:-0.0.0.0}:9001:9001"
     volumes:
       - silo_data:/data
     healthcheck:
