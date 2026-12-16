@@ -97,9 +97,12 @@ def indexar_versao(
     versao = sessao.get(DocumentoVersao, versao_documento_id)
     if versao is None:
         raise ValueError("versão documental não encontrada")
-    config_chunking = ChunkingConfig()
+    config_chunking = ChunkingConfig(allow_hard_split=True)
     elementos = construir_elementos_chunking(
-        sessao, versao_documento_id, config=config_chunking
+        sessao,
+        versao_documento_id,
+        config=config_chunking,
+        desambiguar_ocorrencias=True,
     )
     entrada = ChunkingInput(
         versao_documento_id=versao_documento_id,
