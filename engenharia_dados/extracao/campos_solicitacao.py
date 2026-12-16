@@ -5,7 +5,7 @@ import re
 import unicodedata
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.dominio.seduc import CodigoServico
 
@@ -80,7 +80,14 @@ def extrair_campos(fontes: list[dict[str, Any]], proposta: dict[str, Any] | None
                     campo = ALIASES.get(normalizar(partes[0]).replace(" ", "_"))
                     if campo:
                         registrar(campo, partes[1], origem)
-    sugerida = CamposSolicitacao.model_validate(proposta or {})
+    proposta_limpa = dict(proposta or {})
+    srv = proposta_limpa.get("servico_identificado")
+    if srv is not None and str(srv) not in {c.value for c in CodigoServico}:
+        proposta_limpa.pop("servico_identificado", None)
+    try:
+        sugerida = CamposSolicitacao.model_validate(proposta_limpa)
+    except ValidationError:
+        sugerida = CamposSolicitacao()
     for campo, valor in sugerida.model_dump(exclude_none=True).items():
         if campo == "servico_identificado":
             continue
