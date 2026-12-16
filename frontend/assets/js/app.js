@@ -1,8 +1,11 @@
 import { api } from './api.js';
+import { setupRecorder } from './audio-recorder.js';
 import { requestExamples } from './request-examples.js';
 import { iniciarSuperset, secaoSuperset } from './superset.js';
 
 const paths = {
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>',
+  stop: '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>',
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
   school: '<path d="m3 9 9-6 9 6M5 8v13h14V8M9 21v-6h6v6M9 10h.01M15 10h.01"/>',
   book: '<path d="M12 6c-3-3-7-3-10-2v15c4-1 7 0 10 2 3-2 6-3 10-2V4c-3-1-7-1-10 2Zm0 0v15"/>',
@@ -268,6 +271,21 @@ function scrollToSection(id) {
   if (!focus.hasAttribute('tabindex') && !focus.matches('input, select, textarea, button, a')) focus.setAttribute('tabindex', '-1');
   focus.focus({ preventScroll: true });
 }
+
+const backToTop = $('#back-to-top');
+function updateBackToTop() {
+  const page = document.scrollingElement;
+  const maxScroll = page.scrollHeight - page.clientHeight;
+  backToTop.classList.toggle('is-visible', maxScroll > 0 && page.scrollTop > 0 && maxScroll - page.scrollTop <= 4);
+}
+
+window.addEventListener('scroll', updateBackToTop, { passive: true });
+window.addEventListener('resize', updateBackToTop);
+new ResizeObserver(updateBackToTop).observe($('.workspace'));
+backToTop.addEventListener('click', () => {
+  $('#main').focus({ preventScroll: true });
+  window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+});
 
 function toast(message, error = false) {
   clearTimeout(toastTimer);
@@ -673,7 +691,7 @@ async function newRequest(query, token) {
       <div class="form-section">
         <div class="form-section-title"><span class="step-number">3</span><h2>Anexos <span class="optional">(opcional)</span></h2></div>
         ${storageDown ? callout('O armazenamento de arquivos (Silo) está fora do ar. O envio de anexos foi bloqueado temporariamente, mas você ainda pode enviar o pedido em texto.', 'warning') : ''}
-        <label class="dropzone${storageDown || dbDown ? ' is-disabled' : ''}" id="dropzone" for="request-files">${icon('upload', 26)}<p><strong>${storageDown ? 'Envio de anexos indisponível no momento' : 'Escolha os arquivos'}</strong>${storageDown ? '' : ' ou arraste para esta área'}</p><small>PDF, DOCX, XLSX, CSV, JSON, texto ou áudio · Até ${maxMb} MB por arquivo</small><input id="request-files" type="file" multiple accept="${(state.meta.upload?.extensions || []).join(',')}"${storageDown || dbDown ? ' disabled' : ''}></label>
+        <label class="dropzone${storageDown || dbDown ? ' is-disabled' : ''}" id="dropzone" for="request-files">${icon('upload', 26)}<p><strong>${storageDown ? 'Envio de anexos indisponível no momento' : 'Escolha os arquivos'}</strong>${storageDown ? '' : ' ou arraste para esta área'}</p><small>PDF, DOCX, XLSX, CSV, JSON, Texto ou Áudio · Até ${maxMb} MB por arquivo</small><input id="request-files" type="file" multiple accept="${(state.meta.upload?.extensions || []).join(',')}"${storageDown || dbDown ? ' disabled' : ''}></label>
         <ul class="file-list" id="selected-files"></ul>
         <div class="form-error" id="request-error" role="alert"></div>
       </div>
@@ -681,6 +699,7 @@ async function newRequest(query, token) {
     </form><aside class="aside-stack sticky-aside" id="service-aside"></aside></div>`;
   updateService(selected.id);
   $('#request-form').dataset.owner = state.user.id;
+  setupAudioAttachments();
   if (draft && draft.values.service_id === selected.id) {
     for (const [name, value] of Object.entries(draft.values)) {
       const input = $('#request-form').elements.namedItem(name);
@@ -719,6 +738,29 @@ function updateService(id) {
   </div></section>`;
 }
 
+function remainingAttachments() {
+  const existing = $('#complement-form') ? (state.current?.attachments?.length || 0) : 0;
+  return Math.max(0, (state.meta.upload?.max_files || 10) - existing);
+}
+
+function setupAudioAttachments() {
+  setupRecorder({
+    input: $('#request-files'), icon, upload: state.meta.upload || {}, signal: pageController.signal,
+    hasSpace: () => state.files.length < remainingAttachments(),
+    attach(file) {
+      addFiles([file]);
+      return state.files.includes(file);
+    },
+  });
+}
+
+function releaseAudioPreviews() {
+  document.querySelectorAll('#selected-files audio').forEach(player => {
+    player.pause();
+    URL.revokeObjectURL(player.src);
+  });
+}
+
 function addFiles(files) {
   if (!svcOk('storage')) {
     toast('Envio de anexos bloqueado: armazenamento de arquivos (Silo) fora do ar.', true);
@@ -734,10 +776,20 @@ function addFiles(files) {
     else if (!state.files.some(f => f.name === file.name && f.size === file.size)) state.files.push(file);
   }
   const maxFiles = state.meta.upload?.max_files || 10;
-  const existingCount = $('#complement-form') ? (state.current?.attachments?.length || 0) : 0;
-  const remaining = Math.max(0, maxFiles - existingCount);
+  const remaining = remainingAttachments();
   if (state.files.length > remaining) { state.files = state.files.slice(0, remaining); errors.push(`Limite de ${maxFiles} arquivos por pedido.`); }
-  $('#selected-files').innerHTML = state.files.map((f, i) => `<li class="file-item">${icon('file', 20)}<div class="file-name">${e(f.name)}<div class="file-size">${number(f.size / 1024)} KB</div></div><button class="icon-button" type="button" data-remove-file="${i}" aria-label="Remover ${e(f.name)}">${icon('close', 14)}</button></li>`).join('');
+  releaseAudioPreviews();
+  $('#selected-files').innerHTML = state.files.map((file, i) => {
+    const audio = /\.(webm|m4a|ogg|wav|mp3)$/i.test(file.name);
+    const player = audio
+      ? `<audio controls preload="metadata" aria-label="Ouvir ${e(file.name)}" src="${URL.createObjectURL(file)}"></audio>` : '';
+    return `<li class="file-item">${icon(audio ? 'mic' : 'file', 20)}
+      <div class="file-name">${e(file.name)}<div class="file-size">${number(file.size / 1024)} KB</div>${player}</div>
+      <button class="icon-button" type="button" data-remove-file="${i}" aria-label="Remover ${e(file.name)}">${icon('close', 14)}</button>
+    </li>`;
+  }).join('');
+  const finalize = $('[data-action="finalize-request"]');
+  if (finalize) finalize.classList.toggle('hidden', state.files.length > 0);
   if (errors.length) toast(errors.join(' '), true);
 }
 
@@ -834,7 +886,8 @@ async function detail(id, token, reviewing = false) {
     ${extractedAnexos.length ? `<div style="margin-top:16px"><h3>Extração documental</h3><ul class="audit-list">${extractedAnexos.map(a => `<li><strong>${e(a.arquivo)}</strong> · ${e(a.formato)} (${e(a.metodo_extracao)}) · ${a.total_elementos} elemento(s), ${a.total_tabelas} tabela(s)${a.trechos_origem?.length ? `<details style="margin-top:6px"><summary>Ver trechos extraídos (${a.trechos_origem.length})</summary><ul class="audit-list">${a.trechos_origem.slice(0, 5).map(t => `<li><small class="muted">${t.pagina ? `Pág. ${t.pagina}` : ''}${t.linha_inicio ? ` · Linha ${t.linha_inicio}` : ''}${t.secao ? ` · ${e(t.secao)}` : ''}</small><br>${e(t.trecho)}</li>`).join('')}</ul></details>` : ''}</li>`).join('')}</ul></div>` : ''}` : '';
 
   $('#main').innerHTML = heading(selected?.title || record.service_id, `Protocolo ${record.protocol} · Registrado em ${datetime(record.created_at)}`, button(reviewing ? 'Fila de revisão' : 'Solicitações', reviewing ? '#/revisoes' : '#/solicitacoes', 'folder', 'btn-secondary')) + statusExplanation(record, reviewing) + pending + `<div class="two-columns"><div class="panel"><section class="detail-section" id="pedido-informacoes"><div class="status-title"><h2>Informações do pedido</h2>${badge(record.status)}</div><p class="field-hint" style="margin:10px 0 22px">Registrado em ${e(datetime(record.created_at))}</p><dl class="definition-grid"><div><dt>Solicitante</dt><dd>${e(record.requester_name)}</dd></div><div><dt>Estudante</dt><dd>${e(record.student || 'Não informado')}</dd></div><div><dt>Finalidade</dt><dd>${e(record.purpose)}</dd></div><div><dt>Vínculo</dt><dd>${e(record.relationship || 'Não informado')}</dd></div>${fields.map(([key, value]) => `<div><dt>${e(selected?.fields.find(f => f.key === key)?.label || key)}</dt><dd>${e(value)}</dd></div>`).join('')}</dl></section><section class="detail-section"><h2>Descrição do atendimento</h2><p class="pre-wrap">${e(record.description)}</p></section><section class="detail-section" id="pedido-anexos"><h2>Documentos enviados <span class="count-pill">${record.attachments.length}</span></h2>${record.attachments.length ? `<ul class="file-list">${record.attachments.map(a => `<li class="file-item">${icon('file', 21)}<div class="file-name"><a href="${e(a.url)}">${e(a.name)}</a><div class="file-size">${number(a.size / 1024)} KB · ${e(a.format)} · ${e(a.status)}${a.error ? ` (${e(a.error)})` : ''}</div></div><a class="icon-button" href="${e(a.url)}" aria-label="Baixar ${e(a.name)}">${icon('download', 16)}</a></li>`).join('')}</ul>` : '<p class="text-sm muted">Nenhum anexo enviado.</p>'}</section>${response}${!record.response ? `<section class="detail-section" id="pedido-resposta">${callout('A resposta será disponibilizada após a revisão humana.', 'blue')}</section>` : ''}${canComplement ? `<section class="detail-section"><h2>${record.status === 'recebida' ? 'Concluir envio' : 'Complementar informações'}</h2><form id="complement-form" data-id="${e(id)}"><div class="field"><label for="complement-text">Informações adicionais</label><textarea id="complement-text" name="text" required maxlength="5000" placeholder="Informe os dados solicitados pela equipe."${!svcOk('database') ? ' disabled' : ''}></textarea></div>${!svcOk('storage') ? callout('Envio de anexos bloqueado: armazenamento de arquivos (Silo) fora do ar.', 'warning') : ''}<label class="dropzone${!svcOk('storage') || !svcOk('database') ? ' is-disabled' : ''}" id="dropzone" for="request-files">${icon('upload', 25)}<p><strong>${!svcOk('storage') ? 'Anexos indisponíveis no momento' : 'Adicionar anexos'}</strong>${!svcOk('storage') ? '' : ' ou arraste para esta área'}</p><input id="request-files" type="file" multiple accept="${(state.meta.upload?.extensions || []).join(',')}"${!svcOk('storage') || !svcOk('database') ? ' disabled' : ''}></label><ul class="file-list" id="selected-files"></ul><div class="form-error" id="complement-error" role="alert"></div><div class="button-row" style="margin-top:17px"><button class="btn" type="submit"${!svcOk('database') ? ' disabled' : ''}>Enviar complementação</button>${record.status === 'recebida' ? `<button class="btn btn-secondary" type="button" data-action="finalize-request"${!svcOk('database') ? ' disabled' : ''}>Concluir sem complementar</button>` : ''}</div></form></section>` : ''}${reviewing ? `<section class="detail-section" id="pedido-analise"><h2>Análise e minuta</h2><dl class="definition-grid"><div><dt>Versão em análise</dt><dd>${record.version}${record.analysis?.versao_esquema ? ` · Esquema ${e(record.analysis.versao_esquema)}` : ''}</dd></div><div><dt>Resultado proposto</dt><dd>${e(record.analysis?.resultado_proposto || 'Aguardando processamento')}</dd></div></dl>${extractedHtml}<div style="margin-top:20px">${sourceList(record.analysis?.fontes || selected?.sources, { numbered: true })}</div>${canReview ? `<form id="review-form" data-id="${e(id)}" data-version="${record.version}" style="margin-top:23px"><div class="field"><label for="review-draft">Minuta da resposta individual</label><textarea id="review-draft" class="report-editor" name="text" maxlength="20000"${!svcOk('database') ? ' disabled' : ''}>${e(record.analysis?.minuta_resposta || '')}</textarea></div><div class="field"><label for="review-reason">Justificativa ou pendência</label><textarea id="review-reason" name="reason" required placeholder="Registre a justificativa da decisão."${!svcOk('database') ? ' disabled' : ''}></textarea></div><div class="form-error" id="review-error" role="alert"></div><div class="button-row"><button class="btn" type="submit" name="decision" value="aprovar"${!svcOk('database') ? ' disabled' : ''}>${icon('check', 16)}Aprovar e disponibilizar</button><button class="btn btn-secondary" type="submit" name="decision" value="complementar"${!svcOk('database') ? ' disabled' : ''}>Solicitar complementação</button><button class="btn btn-secondary" type="submit" name="decision" value="corrigir"${!svcOk('database') ? ' disabled' : ''}>Devolver para correção</button><button class="btn btn-danger" type="submit" name="decision" value="reprovar"${!svcOk('database') ? ' disabled' : ''}>Reprovar</button></div></form>` : ['respondida', 'em_correcao', 'reprovada', 'erro_processamento'].includes(record.status) ? `<form id="reopen-form" data-id="${e(id)}" data-version="${record.version}" style="margin-top:23px"><div class="field"><label for="reopen-reason">Motivo para abrir nova revisão</label><input id="reopen-reason" name="reason" required maxlength="1000"${!svcOk('database') ? ' disabled' : ''}></div><button class="btn btn-secondary" type="submit"${!svcOk('database') ? ' disabled' : ''}>${icon('renew', 16)}Abrir nova revisão</button><p class="field-hint">Ao reabrir, a resposta anterior deixa de ser exibida até nova aprovação.</p></form>` : ''}</section>${record.reviews?.length ? `<section class="detail-section"><h2>Decisões registradas</h2><ul class="audit-list">${record.reviews.slice().reverse().map(r => `<li><strong>${e(r.by)}</strong> · ${e(datetime(r.at))}<br>${e(r.reason)}<br><span class="muted">Versão ${r.version} · ${e(r.decision)}</span></li>`).join('')}</ul></section>` : ''}` : ''}</div><aside class="aside-stack sticky-aside"><section class="panel" id="pedido-historico"><div class="panel-body"><h3>Histórico do atendimento</h3><ol class="timeline">${record.history.slice().reverse().map(h => `<li><strong>${e(h.label)}</strong><small>${e(datetime(h.at))}</small></li>`).join('')}</ol></div></section><section class="support-card">${icon('shield', 27)}<h3>Revisão humana obrigatória</h3><p>Toda resposta individual é revisada por um servidor antes da disponibilização.</p><p class="field-hint">Este protocolo acompanha o atendimento e não efetiva matrícula ou emissão oficial na unidade escolar.</p></section></aside></div>`;
-  if (['em_processamento', 'recebida'].includes(record.status)) pollTimer = setTimeout(async () => { try { const next = await api(`/solicitacoes/${id}`); if (token === routeVersion && next.status !== record.status) detail(id, token, reviewing); } catch {} }, 12000);
+  if (canComplement) setupAudioAttachments();
+  if (['em_processamento', 'recebida'].includes(record.status)) pollTimer = setTimeout(async () => { try { const next = await api(`/solicitacoes/${id}`); if (token === routeVersion && next.status !== record.status) route(); } catch {} }, 12000);
 }
 
 function barChart(rows, key, unit = '') {
@@ -1430,6 +1483,7 @@ function download(content, filename, type) {
 
 async function route() {
   saveRequestDraft();
+  releaseAudioPreviews();
   destroySchoolsMap();
   clearTimeout(pollTimer); pageController?.abort(); pageController = new AbortController();
   const token = ++routeVersion;
@@ -1660,7 +1714,7 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('dragover', event => { if (event.target.closest('#dropzone, #acervo-dropzone')) event.preventDefault(); });
 document.addEventListener('drop', event => {
-  if (event.target.closest('#dropzone')) { event.preventDefault(); addFiles(event.dataTransfer.files); }
+  if (event.target.closest('#dropzone')) { event.preventDefault(); if (!$('#request-files').disabled) addFiles(event.dataTransfer.files); }
   if (event.target.closest('#acervo-dropzone')) {
     event.preventDefault();
     if (!svcOk('storage') || !svcOk('database')) { toast('Envio de arquivo bloqueado: serviço indisponível.', true); return; }

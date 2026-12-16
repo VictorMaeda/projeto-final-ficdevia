@@ -5,6 +5,7 @@
 .nav-section-label,.sidebar-meta,.hero-eyebrow,.eyebrow{font-size:.75rem}
 .btn,.btn-sm,.service-card h3,.service-card p,.service-card .service-link,
 .stat-top,.filterbar .field label,.filterbar input,.filterbar select,
+.school-filter-row input,.school-filter-row select,
 .field label,.bubble,.chat-suggestion,.source-item,.definition-grid dd,
 .report-card p,.review-note,.checklist li,.school-card p,.detail-section p{font-size:.875rem}
 .service-card .card-code,.stat-caption,.table-subtext,.table-footer,
@@ -86,7 +87,7 @@ table,th,.protocol,.chart-panel table td,.chart-panel table th{font-size:.8125re
 /* Contraste de texto, controles e foco por teclado. */
 .stat-top{color:var(--muted)}
 input,select,textarea{color:var(--ink);border-color:var(--control-border)}
-input::placeholder,textarea::placeholder{color:#4b5870;opacity:1}
+input::placeholder,textarea::placeholder{color:#4b5870;opacity:1;font-size:inherit}
 .btn-secondary,.icon-button,.tab,.chat-suggestion{border-color:var(--control-border)}
 .badge-red{color:#8d302a}.badge-gray{color:var(--muted)}.badge-purple{color:#604480}
 .callout.warning{color:#6e501c}.callout.blue{color:#304f6e}

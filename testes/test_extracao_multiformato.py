@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from unittest.mock import patch
 import docx
 import openpyxl
 import pymupdf
+import pytest
 
 from engenharia_dados.banco.adaptador_elementos import construir_elementos_chunking
 from engenharia_dados.banco.conexao_dados import (
@@ -87,6 +89,36 @@ def _gerar_xlsx_com_pii() -> bytes:
     buf = BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def test_pdf_com_tabela_preserva_servicos_e_pagina() -> None:
+    arquivo = Path(__file__).resolve().parents[1] / "documentos desafio" / "SEDUC_situacao_problema.pdf"
+    resultado = extrair_conteudo_multiformato(arquivo.name, arquivo.read_bytes(), "pdf_textual")
+    assert resultado.tabelas[0]["pagina"] == 1
+    linhas = resultado.tabelas[0]["linhas"]
+    assert {f"SED{i:02}" for i in range(1, 11)} <= {linha[0].strip() for linha in linhas}
+
+
+@pytest.mark.parametrize(("formato", "dados"), [
+    ("csv", b"escola,municipio\nA,Cuiaba,extra"),
+    ("csv", b"escola,municipio\nA"),
+    ("csv", b"escola,escola\nA,B"),
+    ("json", b'{"aluno":{"ano":2026,"ano":2027}}'),
+    ("json", b'{"ano":NaN}'),
+])
+def test_estrutura_invalida_nao_perde_dados_silenciosamente(formato, dados):
+    with pytest.raises(ValueError):
+        extrair_conteudo_multiformato("dados." + formato, dados, formato)
+
+
+def test_datas_da_planilha_sao_serializaveis():
+    wb = openpyxl.Workbook()
+    wb.active.append(["data"])
+    wb.active.append([datetime(2026, 12, 16, 10, 30)])
+    buf = BytesIO()
+    wb.save(buf)
+    resultado = extrair_conteudo_multiformato("datas.xlsx", buf.getvalue(), "xlsx")
+    assert resultado.tabelas[0]["registros"][0]["dados"]["data"] == "2026-12-16T10:30:00"
 
 
 def test_extracao_txt_csv_xlsx_docx_json_mascara_pii_em_texto_e_tabelas() -> None:

@@ -70,6 +70,10 @@ def extrair_campos(fontes: list[dict[str, Any]], proposta: dict[str, Any] | None
                 ler_objeto(item, origem)
 
     for origem in fontes:
+        if "registro" in origem:
+            # O resumo "campo=valor | campo=valor" perde os limites das células.
+            ler_objeto(origem["registro"], origem)
+            continue
         texto = origem["texto"]
         try:
             ler_objeto(json.loads(texto), origem)
@@ -116,7 +120,7 @@ def extrair_campos(fontes: list[dict[str, Any]], proposta: dict[str, Any] | None
                     "campo": campo,
                     "valor": valor,
                     "status": "inconsistente" if campo not in campos else "extraido",
-                    "origem": {chave: item for chave, item in origem.items() if chave != "texto"},
+                    "origem": {chave: item for chave, item in origem.items() if chave not in {"texto", "registro"}},
                 }
             )
     if sugerida.servico_identificado:

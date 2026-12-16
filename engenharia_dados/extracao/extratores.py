@@ -1,6 +1,7 @@
 # Extratores multiformato (RF02 / RF03) preservando hierarquia, tabelas e proveniencia de origem
 import csv
 from dataclasses import dataclass, field
+from datetime import date, time, timedelta
 from io import BytesIO, StringIO
 import json
 import os
@@ -275,18 +276,22 @@ def _extrair_csv(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtra
     except csv.Error:
         dialeto = csv.excel
 
-    leitor = csv.reader(StringIO(texto), dialeto)
+    leitor = csv.reader(StringIO(texto), dialeto, strict=True)
     linhas = list(leitor)
     if not linhas:
         return [], [], ["CSV sem linhas."]
 
     cabecalho = [c.strip() or f"coluna_{i}" for i, c in enumerate(linhas[0], start=1)]
+    if len(set(cabecalho)) != len(cabecalho):
+        raise ValueError("CSV com nomes de colunas repetidos.")
     registros: list[dict[str, Any]] = []
     elementos: list[ElementoExtraido] = []
 
     for num_linha, row in enumerate(linhas[1:], start=2):
         if not any(celula.strip() for celula in row):
             continue
+        if len(row) != len(cabecalho):
+            raise ValueError(f"CSV na linha {num_linha} tem {len(row)} colunas. Esperadas {len(cabecalho)}.")
         registro: dict[str, Any] = {}
         for col_idx, nome_col in enumerate(cabecalho):
             valor = row[col_idx].strip() if col_idx < len(row) else ""
@@ -330,6 +335,8 @@ def _extrair_xlsx(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
                 str(c).strip() if c is not None and str(c).strip() else f"coluna_{i}"
                 for i, c in enumerate(primeira, start=1)
             ]
+            if len(set(cabecalho)) != len(cabecalho):
+                raise ValueError(f"Aba '{nome_aba}' com nomes de colunas repetidos.")
             registros_aba: list[dict[str, Any]] = []
             for num_linha, row in enumerate(linhas_iter, start=2):
                 if row is None or all(v is None or str(v).strip() == "" for v in row):
@@ -339,6 +346,10 @@ def _extrair_xlsx(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
                     val = row[col_idx] if col_idx < len(row) else None
                     if isinstance(val, str):
                         val = val.strip() or None
+                    elif isinstance(val, (date, time)):
+                        val = val.isoformat()
+                    elif isinstance(val, timedelta):
+                        val = str(val)
                     registro[nome_col] = val
                 registros_aba.append({"linha": num_linha, "dados": registro})
                 resumo = " | ".join(f"{k}={v}" for k, v in registro.items() if v is not None)
@@ -525,8 +536,15 @@ def _extrair_json_portal_mt(
     return elementos, tabelas
 
 
+def _objeto_json_sem_duplicatas(pares: list[tuple[str, Any]]) -> dict[str, Any]:
+    objeto = dict(pares)
+    if len(objeto) != len(pares):
+        raise ValueError("Objeto JSON com chaves repetidas.")
+    return objeto
+
+
 def _extrair_json(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]]]:
-    dados = json.loads(_decodificar_texto(conteudo))
+    dados = json.loads(_decodificar_texto(conteudo), object_pairs_hook=_objeto_json_sem_duplicatas)
     if (
         isinstance(dados, dict)
         and "slug" in dados
@@ -538,7 +556,7 @@ def _extrair_json(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
     itens = dados if isinstance(dados, list) else [dados]
     elementos: list[ElementoExtraido] = []
     for idx, item in enumerate(itens, start=1):
-        serializado = json.dumps(item, ensure_ascii=False, sort_keys=True)
+        serializado = json.dumps(item, ensure_ascii=False, sort_keys=True, allow_nan=False)
         elementos.append(
             ElementoExtraido(
                 ordem=idx,
@@ -603,6 +621,17 @@ def _extrair_docx(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
     return elementos, tabelas
 
 
+def localizar_tabelas_pdf(pagina: Any) -> Any:
+    # O analisador de layout do PyMuPDF 2.2 pode encerrar o processo em PDFs
+    # com tabelas. A detecção geométrica também funciona nas versões anteriores.
+    try:
+        return pagina.find_tables(use_layout=False)
+    except TypeError as exc:
+        if "use_layout" not in str(exc):
+            raise
+        return pagina.find_tables()
+
+
 def _extrair_pdf_textual(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]]]:
     import pymupdf
 
@@ -638,7 +667,7 @@ def _extrair_pdf_textual(conteudo: bytes, nome_arquivo: str) -> tuple[list[Eleme
                 )
 
             if extrair_tabelas and hasattr(pagina, "find_tables"):
-                finder = pagina.find_tables()
+                finder = localizar_tabelas_pdf(pagina)
                 for t_idx, tab in enumerate(finder.tables, start=1):
                     dados_tab = tab.extract()
                     if dados_tab:

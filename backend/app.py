@@ -1142,7 +1142,7 @@ def criar_app(
             "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@superset-ui/embedded-sdk@0.4.0/bundle/index.js; "
             "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: https://mt0.google.com https://mt1.google.com https://mt2.google.com https://mt3.google.com https://maps.gstatic.com https://*.googleapis.com https://*.tile.openstreetmap.org; "
-            "font-src 'self' data:; connect-src 'self'; "
+            "font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; "
             f"frame-src https://maps.google.com https://www.google.com {cfg.origem_superset}; "
             "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
         )
@@ -2061,9 +2061,19 @@ def criar_app(
         def recuperar(resultados):
             if not resultados["extrair_validar"].get("dicionario"):
                 return ConsultaDocumental(estado="ausente").model_dump()
+            registro = carregar_dicionario()
+            dados = registro.dados_json.get("dados_extraidos", {}) if registro else {}
+            transcricoes = " ".join(
+                trecho["trecho"]
+                for anexo in dados.get("anexos", [])
+                if anexo.get("formato") == "audio"
+                for trecho in anexo.get("trechos_origem", [])
+                if trecho.get("trecho")
+            )
             consulta = mascarar_pii(
-                f"{sol.categoria} {sol.finalidade or ''} {(sol.texto_solicitacao or '')[:1000]}"
-            ).texto_mascarado
+                f"{sol.categoria} {sol.finalidade or ''} {(sol.texto_solicitacao or '')[:1000]} "
+                f"{transcricoes[:900]}"
+            ).texto_mascarado.strip()
             inicio = time.monotonic()
             try:
                 resposta = ConsultaDocumental.model_validate(

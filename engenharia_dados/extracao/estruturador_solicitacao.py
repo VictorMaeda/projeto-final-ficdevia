@@ -211,10 +211,15 @@ class ProcessadorSolicitacaoDados:
                     metodo_tabela = "ocr"
 
                 for el in resultado.elementos[:50]:
-                    evidencias_campos.append({
+                    evidencia = {
                         "arquivo": anexo.nome_original, "pagina": el.pagina,
                         "linha": el.linha_inicio, "ordem": el.ordem, "texto": el.conteudo_texto,
-                    })
+                    }
+                    if el.tipo_elemento == "registro_tabular" and isinstance(el.dados_tabela_json, dict):
+                        evidencia["registro"] = el.dados_tabela_json
+                        if resultado.formato == "xlsx":
+                            evidencia["aba"] = el.secao_hierarquia
+                    evidencias_campos.append(evidencia)
                     ref = f"{anexo.nome_original}"
                     if el.pagina:
                         ref += f" · pág. {el.pagina}"

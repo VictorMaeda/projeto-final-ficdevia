@@ -106,8 +106,28 @@ def test_falha_redacao_persiste_checkpoint_e_retoma_sem_duplicar(tmp_path):
         assert client.post(f"/api/solicitacoes/{req}/retomar").status_code == 409
         login(client, "servidor")
         detalhe = client.get(f"/api/solicitacoes/{req}").json()
-        assert "[DOC-1]" in detalhe["analysis"]["minuta_resposta"]
+        assert "Consulte a escola [1]." in detalhe["analysis"]["minuta_resposta"]
+        assert "[DOC-1]" not in detalhe["analysis"]["minuta_resposta"]
         assert any(f.get("id") == "DOC-1" for f in detalhe["analysis"]["fontes"])
+
+
+def test_campos_de_colunas_distintas_preservam_origem(tmp_path):
+    client, _ = _criar_cliente(tmp_path)
+    client.app.state.recuperador_documental = Mock(buscar=Mock(return_value=ConsultaDocumental(estado="ausente")))
+    with client:
+        login(client)
+        rota = f"/api/solicitacoes/{abrir_pedido(client)}"
+        arquivo = ("pedido.csv", "municipio,documento\nCuiabá,RG".encode(), "text/csv")
+        assert client.post(f"{rota}/anexos", files={"files": arquivo}).status_code == 201
+        assert client.post(f"{rota}/envio").status_code == 200
+        login(client, "servidor")
+        analise = client.get(rota).json()["analysis"]
+        campos = analise["dados_extraidos"]["campos_estruturados"]
+        assert campos["municipio"] == "Cuiabá"
+        assert campos["documentos_mencionados"] == ["RG"]
+        origem = next(v["origem"] for v in analise["verificacoes"] if v.get("campo") == "documentos_mencionados")
+        assert origem["linha"] == 2 and origem["arquivo"] == "pedido.csv"
+        assert "registro" not in origem
 
 
 def test_anexo_arbitrario_nao_dispensa_campo_obrigatorio(tmp_path):
@@ -243,3 +263,45 @@ def test_falha_na_extracao_pode_ser_retomada_sem_perder_protocolo(tmp_path, monk
         with client.app.state.session_factory() as sessao:
             assert sessao.scalar(select(func.count(Solicitacao.id))) == 1
             assert sessao.scalar(select(func.count(DicionarioRespostaTabela.id))) == 1
+
+
+def test_audio_gravado_compoe_busca_e_minuta_com_dados_mascarados(tmp_path, monkeypatch):
+    from engenharia_dados.extracao.openai_adaptador import AdaptadorOpenAI, RespostaOpenAI
+
+    client, _ = _criar_cliente(tmp_path)
+    client.app.state.config_dados.extraction_audio_provider = "openai"
+    transcrever = Mock(return_value=RespostaOpenAI(
+        conteudo="Preciso da segunda via do histórico. Contato pessoa@teste.local.",
+        modelo="whisper-1", versao_prompt="teste", duracao_ms=10,
+    ))
+    monkeypatch.setattr(AdaptadorOpenAI, "transcrever_audio", transcrever)
+    recuperador = Mock()
+    recuperador.buscar.return_value = ConsultaDocumental(
+        estado="evidencia", evidencias=[Evidencia(id="DOC-1", title="Manual", content="Consulte a escola.")],
+    )
+    provedor = Mock()
+    provedor.gerar.return_value = {
+        "resultado_proposto": "Orientar",
+        "minuta_resposta": "Consulte a escola [DOC-1].",
+        "referencias": ["DOC-1"],
+    }
+    client.app.state.recuperador_documental = recuperador
+    client.app.state.provedor_minuta_individual = provedor
+    with client:
+        login(client)
+        pedido = abrir_pedido(client)
+        rota = f"/api/solicitacoes/{pedido}"
+        gravacao = b"\x1a\x45\xdf\xa3webm"
+        enviado = client.post(f"{rota}/anexos", files={"files": ("gravacao.webm", gravacao, "audio/webm")})
+        assert enviado.status_code == 201
+        assert client.post(f"{rota}/envio").status_code == 200
+        transcrever.assert_called_once_with(gravacao, "gravacao.webm")
+        consulta = recuperador.buscar.call_args.args[0]
+        trecho = provedor.gerar.call_args.args[0]["anexos"][0]["trechos"][0]["texto"]
+        for texto in (consulta, trecho):
+            assert "segunda via do histórico" in texto
+            assert "pessoa@teste.local" not in texto
+        with client.app.state.session_factory() as sessao:
+            extracao = sessao.scalar(select(ExtracaoDocumento))
+            assert extracao.metodo == "transcricao"
+            assert extracao.texto_extraido == trecho
