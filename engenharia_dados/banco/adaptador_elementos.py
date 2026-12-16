@@ -118,6 +118,7 @@ def construir_elementos_chunking(
     versao_documento_id: int,
     *,
     config: ChunkingConfig,
+    desambiguar_ocorrencias: bool = False,
 ) -> tuple[ElementoChunkInput, ...]:
     """Carrega uma versão e constrói entradas ordenadas, sem executar escritas.
 
@@ -146,6 +147,42 @@ def construir_elementos_chunking(
         ).all()
     ordenados = _ordenar_elementos(elementos)
     resultado = tuple(construir_elemento_chunk_input(item, config=config) for item in ordenados)
+    if desambiguar_ocorrencias:
+        contagem_ancora: dict[str, int] = {}
+        for item in resultado:
+            ancora = item.identidade.element_anchor
+            contagem_ancora[ancora] = contagem_ancora.get(ancora, 0) + 1
+        if any(qtd > 1 for qtd in contagem_ancora.values()):
+            ocorrencias_por_ancora: dict[str, int] = {}
+            desambiguados: list[ElementoChunkInput] = []
+            for item in resultado:
+                ancora_base = item.identidade.element_anchor
+                if contagem_ancora[ancora_base] > 1:
+                    ocorrencia = ocorrencias_por_ancora.get(ancora_base, 0) + 1
+                    ocorrencias_por_ancora[ancora_base] = ocorrencia
+                    descritor = DescritorElemento(
+                        tipo_elemento=item.descritor.tipo_elemento,
+                        secao_hierarquia=item.descritor.secao_hierarquia,
+                        pagina=item.descritor.pagina,
+                        linha_inicio=item.descritor.linha_inicio,
+                        linha_fim=item.descritor.linha_fim,
+                        metadados_estruturais=item.descritor.metadados_estruturais,
+                        ocorrencia_local=ocorrencia,
+                        metadados_operacionais=item.descritor.metadados_operacionais,
+                    )
+                    identidade = identificar_elemento(descritor, item.conteudo_normalizado)
+                    desambiguados.append(
+                        ElementoChunkInput(
+                            elemento_id=item.elemento_id,
+                            identidade=identidade,
+                            conteudo_normalizado=item.conteudo_normalizado,
+                            descritor=descritor,
+                        )
+                    )
+                else:
+                    desambiguados.append(item)
+            resultado = tuple(desambiguados)
+
     por_ancora: dict[str, int] = {}
     for item in resultado:
         anterior = por_ancora.setdefault(item.identidade.element_anchor, item.elemento_id)

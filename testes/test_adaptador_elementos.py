@@ -349,3 +349,20 @@ def test_metadados_estruturais_ausentes_rebaixam_confianca_sem_inventar_estrutur
     assert entrada.descritor is not None
     assert entrada.descritor.ocorrencia_local is None
     assert entrada.identidade.nivel_confianca.value == "media"
+
+
+def test_adaptador_desambigua_ancoras_colidentes_quando_solicitado(sessao):
+    session, versao = sessao
+    _adicionar(session, versao, ordem=1, texto="Primeiro bloco", metadados={})
+    _adicionar(session, versao, ordem=2, texto="Segundo bloco", metadados={})
+
+    with pytest.raises(ElementosEstruturalmenteAmbiguos):
+        construir_elementos_chunking(session, versao.id, config=ChunkingConfig())
+
+    desambiguados = construir_elementos_chunking(
+        session, versao.id, config=ChunkingConfig(), desambiguar_ocorrencias=True
+    )
+    assert len(desambiguados) == 2
+    assert [item.descritor.ocorrencia_local for item in desambiguados] == [1, 2]
+    assert desambiguados[0].identidade.element_anchor != desambiguados[1].identidade.element_anchor
+
