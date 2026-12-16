@@ -244,7 +244,7 @@ services:
       - hop-web
       - spark-master
     environment:
-      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-35.255.62.107.sslip.io}
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-seduc.local}
       UI_AUTH_USER: ${UI_AUTH_USER:-seduc}
       UI_AUTH_HASH: ${UI_AUTH_HASH:?Defina UI_AUTH_HASH no .env}
     ports:

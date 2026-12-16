@@ -138,6 +138,24 @@ def trigger_historico_ativo(sessao: Session) -> bool:
     )
 
 
+def trigger_marcar_aprovacao_ativo(sessao: Session) -> bool:
+    """Detecta se o trigger tg_marcar_aprovacao da migration 001 esta instalado no Postgres."""
+    bind = sessao.get_bind()
+    if bind.dialect.name != "postgresql":
+        return False
+    return bool(
+        sessao.execute(
+            text(
+                "SELECT EXISTS ("
+                "SELECT 1 FROM pg_trigger t "
+                "JOIN pg_class c ON c.oid = t.tgrelid "
+                "WHERE c.relname = 'revisoes_humanas' AND t.tgname = 'tg_marcar_aprovacao' AND NOT t.tgisinternal"
+                ")"
+            )
+        ).scalar()
+    )
+
+
 def definir_contexto_sessao_pg(
     sessao: Session, *, autor_id: str | None = None, motivo: str | None = None
 ) -> None:

@@ -12,7 +12,6 @@ módulo não converte nem descarta essa informação silenciosamente.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import DateTime, inspect, select
@@ -964,9 +963,3 @@ class RepositorioPersistenciaChunkingSQLAlchemy(RepositorioPersistenciaChunking)
         return self._concluir_persistencia_materializada(
             geracao_bloqueada, entrada, mapeamento
         )
-
-    def obter_geracao(self, generation_id: str) -> DocumentoGeracaoChunking | None:
-        raise NotImplementedError("consulta de gerações será implementada depois")
-
-    def listar_chunks_concluidos(self, versao_documento_id: int) -> Sequence[DocumentoChunk]:
-        raise NotImplementedError("consulta de chunks concluídos será implementada depois")

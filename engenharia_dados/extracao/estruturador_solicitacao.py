@@ -3,8 +3,10 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+
+from backend.banco.metadados import tabela_existe
 
 from backend.banco.modelos import (
     Anexo,
@@ -119,6 +121,19 @@ class ProcessadorSolicitacaoDados:
         """Executa extracao, validacao, estruturacao RF10 e auditoria RF12 de forma idempotente."""
         inicio = time.monotonic()
 
+        ja_existe_versao = self.sessao.scalar(
+            select(DicionarioRespostaTabela).where(
+                DicionarioRespostaTabela.solicitacao_id == solicitacao.id,
+                DicionarioRespostaTabela.versao == solicitacao.versao_atual,
+            )
+        )
+        if ja_existe_versao is not None and SituacaoSolicitacao(solicitacao.situacao) in (
+            SituacaoSolicitacao.RECEBIDA,
+            SituacaoSolicitacao.EM_PROCESSAMENTO,
+            SituacaoSolicitacao.AGUARDANDO_REVISAO,
+        ):
+            return DicionarioResposta.model_validate(ja_existe_versao.dados_json)
+
         if SituacaoSolicitacao(solicitacao.situacao) in (
             SituacaoSolicitacao.RECEBIDA,
             SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO,
@@ -219,6 +234,7 @@ class ProcessadorSolicitacaoDados:
                             inconsistencias=list(resultado.avisos),
                             versao_esquema=VERSAO_ESQUEMA_RESPOSTA,
                             ferramenta=resultado.metodo_extracao,
+                            modelo=resultado.modelo_utilizado,
                         )
                     )
 
@@ -282,17 +298,18 @@ class ProcessadorSolicitacaoDados:
                         "detalhe": str(exc),
                     }
                 )
-                self.repo_pipeline.enviar_para_dlq(
-                    batch_id=batch_id,
-                    protocolo=solicitacao.protocolo,
-                    fonte="solicitacao_anexo",
-                    caminho_bruto=anexo.caminho_arquivo,
-                    sha256=anexo.sha256,
-                    formato=anexo.formato,
-                    etapa_falha="extracao_multiformato",
-                    tipo_erro=type(exc).__name__,
-                    mensagem_erro=str(exc),
-                )
+                if tabela_existe(self.sessao, "auditoria", "dlq_registros"):
+                    self.repo_pipeline.enviar_para_dlq(
+                        batch_id=batch_id,
+                        protocolo=solicitacao.protocolo,
+                        fonte="solicitacao_anexo",
+                        caminho_bruto=anexo.caminho_arquivo,
+                        sha256=anexo.sha256,
+                        formato=anexo.formato,
+                        etapa_falha="extracao_multiformato",
+                        tipo_erro=type(exc).__name__,
+                        mensagem_erro=str(exc),
+                    )
 
         campos_estruturados: dict[str, Any] = {}
         modelo_usado: str | None = None
@@ -320,7 +337,18 @@ class ProcessadorSolicitacaoDados:
 
         categoria = CodigoServico(solicitacao.categoria)
         if categoria != CodigoServico.OUTROS and not solicitacao.servico_codigo:
-            solicitacao.servico_codigo = categoria.value
+            if tabela_existe(self.sessao, "analytics_gold", "dim_servico_seduc"):
+                bind = self.sessao.get_bind()
+                schema = bind.get_execution_options().get("schema_translate_map", {}).get(
+                    "analytics_gold", "analytics_gold"
+                )
+                tabela_srv = "analytics_gold.dim_servico_seduc" if schema else "dim_servico_seduc"
+                existe_srv = self.sessao.execute(
+                    text(f"SELECT 1 FROM {tabela_srv} WHERE codigo = :codigo"),
+                    {"codigo": categoria.value},
+                ).scalar()
+                if existe_srv:
+                    solicitacao.servico_codigo = categoria.value
         campos_formulario = dict(solicitacao.dados_formulario or {})
         campos_exigidos = CAMPOS_OBRIGATORIOS_POR_SERVICO.get(categoria, ())
         campos_ausentes = False

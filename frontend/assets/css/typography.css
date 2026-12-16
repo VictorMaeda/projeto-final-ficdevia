@@ -34,7 +34,6 @@ table,th,.protocol,.chart-panel table td,.chart-panel table th{font-size:.8125re
 .topbar .avatar{background:#edf2f9;color:var(--primary)}
 .topbar .icon-button,.topbar .btn-secondary{color:#fff;border-color:#ffffff66;background:#ffffff0d}
 .topbar .icon-button:hover,.topbar .btn-secondary:hover{background:#ffffff24}
-.topbar .notification-button:after{background:#59c8ef;border-color:var(--sidebar)}
 
 .brand-icon{background:#fff;color:var(--primary)}
 .nav-item.active{background:var(--highlight);color:var(--sidebar);box-shadow:inset 3px 0 var(--accent)}
@@ -50,11 +49,11 @@ table,th,.protocol,.chart-panel table td,.chart-panel table th{font-size:.8125re
 @media(max-width:760px){.hero-eyebrow{font-size:.6875rem}.btn,.btn-sm{font-size:.8125rem}.service-card p,.service-card h3{font-size:.875rem}.form-actions p{max-width:none;font-size:.75rem}.stat-top{font-size:.8125rem}}
 @media(max-width:430px){.nav-section-label{font-size:.75rem}.service-card .card-code{font-size:.75rem}.stat-caption{font-size:.75rem}.brand-name{font-size:1.08rem}}
 @media(max-width:600px){
-  .panel>.table-wrap table{table-layout:fixed}
-  .panel>.table-wrap th:nth-child(2),.panel>.table-wrap td:nth-child(2){display:none}
-  .panel>.table-wrap th:first-child,.panel>.table-wrap td:first-child{width:49%;padding-left:14px;padding-right:9px}
-  .panel>.table-wrap th:last-child,.panel>.table-wrap td:last-child{width:42px;padding-left:5px;padding-right:7px}
-  .panel>.table-wrap th:nth-child(3),.panel>.table-wrap td:nth-child(3){padding-left:5px;padding-right:5px}
+  .panel>.table-wrap.compact-mobile table{table-layout:fixed}
+  .panel>.table-wrap.compact-mobile th:nth-child(2),.panel>.table-wrap.compact-mobile td:nth-child(2){display:none}
+  .panel>.table-wrap.compact-mobile th:first-child,.panel>.table-wrap.compact-mobile td:first-child{width:49%;padding-left:14px;padding-right:9px}
+  .panel>.table-wrap.compact-mobile th:last-child,.panel>.table-wrap.compact-mobile td:last-child{width:42px;padding-left:5px;padding-right:7px}
+  .panel>.table-wrap.compact-mobile th:nth-child(3),.panel>.table-wrap.compact-mobile td:nth-child(3){padding-left:5px;padding-right:5px}
   .panel>.table-wrap th{white-space:normal}
   .panel>.table-wrap .badge{white-space:normal}
 }

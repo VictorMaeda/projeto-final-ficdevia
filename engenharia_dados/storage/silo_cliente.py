@@ -60,10 +60,12 @@ class ClienteStorageLocal:
         self.diretorio_base.mkdir(parents=True, exist_ok=True)
 
     def _resolver_caminho(self, bucket: str, chave: str) -> Path:
+        if not bucket or "/" in bucket or "\\" in bucket or bucket in {".", ".."}:
+            raise ValueError(f"Bucket invalido: '{bucket}'.")
         chave_limpa = chave.lstrip("/")
-        caminho = (self.diretorio_base / bucket / chave_limpa).resolve()
         raiz = (self.diretorio_base / bucket).resolve()
-        if not str(caminho).startswith(str(raiz)):
+        caminho = (raiz / chave_limpa).resolve()
+        if not caminho.is_relative_to(raiz) or caminho == raiz:
             raise ValueError(f"Chave de objeto invalida: '{chave}'.")
         return caminho
 
@@ -116,6 +118,11 @@ class ClienteStorageLocal:
     def validar_objeto(self, bucket: str, chave: str, *, sha256: str, tamanho_bytes: int) -> bool:
         arquivo = self._resolver_caminho(bucket, chave)
         return arquivo.is_file() and arquivo.stat().st_size == tamanho_bytes and calcular_sha256_bytes(arquivo.read_bytes()) == sha256
+
+    def verificar_conexao(self) -> tuple[bool, str]:
+        if self.diretorio_base.exists() and self.diretorio_base.is_dir():
+            return True, "Armazenamento local ativo"
+        return False, "Diretório de armazenamento local indisponível."
 
 
 class ClienteSilo:
@@ -202,3 +209,10 @@ class ClienteSilo:
     def validar_objeto(self, bucket: str, chave: str, *, sha256: str, tamanho_bytes: int) -> bool:
         metadata = self._s3.head_object(Bucket=bucket, Key=chave)
         return metadata['ContentLength'] == tamanho_bytes and metadata.get('Metadata', {}).get('sha256') == sha256
+
+    def verificar_conexao(self) -> tuple[bool, str]:
+        try:
+            self._s3.list_buckets()
+            return True, "Conectado"
+        except Exception as exc:
+            return False, f"Armazenamento de arquivos (Silo) indisponível ({type(exc).__name__})."

@@ -33,7 +33,7 @@ services:
       EXTRACTION_OCR_PROVIDER: ${EXTRACTION_OCR_PROVIDER:-auto}
     command: ["python", "-m", "engenharia_dados.servidor_worker"]
     ports:
-      - "${BIND_HOST:-0.0.0.0}:8090:8090"
+      - "${INTERNAL_BIND_HOST:-127.0.0.1}:8090:8090"
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8090/health')\""]
       interval: 15s
@@ -66,8 +66,8 @@ services:
         "python3 -m engenharia_dados.pipelines.spark.servidor_spark & exec /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master",
       ]
     ports:
-      - "${BIND_HOST:-0.0.0.0}:7077:7077"
-      - "${BIND_HOST:-0.0.0.0}:8091:8091"
+      - "${INTERNAL_BIND_HOST:-127.0.0.1}:7077:7077"
+      - "${INTERNAL_BIND_HOST:-127.0.0.1}:8091:8091"
     volumes:
       - ..:/app
       - acervo_data:/acervo:ro
@@ -165,7 +165,7 @@ services:
       - hop-web
       - spark-master
     environment:
-      PIPELINES_DOMAIN: ${PIPELINES_DOMAIN:-35.255.62.107.sslip.io}
+      PIPELINES_DOMAIN: ${PIPELINES_DOMAIN:-seduc.local}
       UI_AUTH_USER: ${UI_AUTH_USER:-seduc}
       UI_AUTH_HASH: ${UI_AUTH_HASH:?Defina UI_AUTH_HASH no .env}
     ports:

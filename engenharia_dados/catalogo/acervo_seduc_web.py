@@ -428,7 +428,6 @@ def sincronizar_catalogo_web_fontes(
             conteudo, mime, ext = _baixar_fonte_web(url, timeout=timeout_http)
             nome_arquivo = f"{codigo}.{ext}"
             sha_bruto = calcular_sha256_bytes(conteudo)
-            sha_versao = _calcular_hash_canonico_conteudo(conteudo, ext)
 
             fonte = repo_cat.upsert_fonte(
                 codigo_documento=codigo,
@@ -445,7 +444,7 @@ def sincronizar_catalogo_web_fontes(
                 observacoes=obs,
             )
 
-            chave_silo = f"acervo/{codigo}/{sha_versao}/{nome_arquivo}"
+            chave_silo = f"acervo/{codigo}/{sha_bruto}/{nome_arquivo}"
             armazenado = storage.enviar_se_ausente(
                 cfg.bucket_bronze,
                 chave_silo,
@@ -462,7 +461,7 @@ def sincronizar_catalogo_web_fontes(
             )
             versao_doc, criada_agora = repo_cat.registrar_versao_documento(
                 fonte=fonte,
-                sha256=sha_versao,
+                sha256=sha_bruto,
                 caminho_silo=armazenado.uri_s3,
                 tamanho_bytes=len(conteudo),
                 metodo_extracao=validado.formato_detectado,
@@ -479,6 +478,7 @@ def sincronizar_catalogo_web_fontes(
                     conteudo,
                     validado.formato_detectado,
                     mascarar_pii_nos_elementos=True,
+                    preservar_institucional=True,
                     config=cfg,
                 )
                 versao_doc.metodo_extracao = resultado.metodo_extracao

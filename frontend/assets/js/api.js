@@ -1,5 +1,10 @@
 export class APIError extends Error {
-  constructor(message, status, fields = {}) { super(message); this.status = status; this.fields = fields; }
+  constructor(message, status, fields = {}, payload = {}) {
+    super(message);
+    this.status = status;
+    this.fields = fields;
+    this.payload = payload;
+  }
 }
 
 export async function api(path, { method = 'GET', body, signal } = {}) {
@@ -10,6 +15,6 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
   try { response = await fetch(`/api${path}`, options); }
   catch (error) { if (error.name === 'AbortError') throw error; throw new APIError('Não foi possível acessar o servidor. Confira se o Python está em execução.', 0); }
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new APIError(payload.error || 'Não foi possível concluir a operação.', response.status, payload.fields);
+  if (!response.ok) throw new APIError(payload.error || 'Não foi possível concluir a operação.', response.status, payload.fields, payload);
   return payload;
 }

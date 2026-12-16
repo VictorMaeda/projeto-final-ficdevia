@@ -182,6 +182,7 @@ def cadastrar_documento_acervo(
         conteudo,
         validado.formato_detectado,
         mascarar_pii_nos_elementos=True,
+        preservar_institucional=True,
         config=cfg,
     )
 

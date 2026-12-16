@@ -413,3 +413,22 @@ class RevisaoRelatorio(Base):
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_agora_utc)
 
     relatorio: Mapped[RelatorioGerencial] = relationship(back_populates="revisao")
+
+
+class Notificacao(Base):
+    __tablename__ = "notificacoes"
+    __table_args__ = (Index("ix_notificacoes_usuario_criado", "usuario_id", "criado_em"),)
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    usuario_id: Mapped[str] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tipo: Mapped[str] = mapped_column(String(40), nullable=False)
+    titulo: Mapped[str] = mapped_column(String(200), nullable=False)
+    mensagem: Mapped[str] = mapped_column(Text, nullable=False)
+    link: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    protocolo: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    lida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_agora_utc)

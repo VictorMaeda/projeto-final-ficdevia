@@ -174,6 +174,23 @@ def revogar_sessao(sessao: Session, token: str | None) -> None:
         sessao.flush()
 
 
+def revogar_todas_sessoes_usuario(sessao: Session, usuario_id: str) -> int:
+    agora = datetime.now(UTC)
+    ativas = list(
+        sessao.scalars(
+            select(SessaoUsuario).where(
+                SessaoUsuario.usuario_id == usuario_id,
+                SessaoUsuario.revogado_em.is_(None),
+            )
+        ).all()
+    )
+    for item in ativas:
+        item.revogado_em = agora
+    if ativas:
+        sessao.flush()
+    return len(ativas)
+
+
 def garantir_contas_iniciais(sessao: Session, config: Configuracao) -> None:
     """Garante o administrador inicial unico (via .env) e, em dev, as 3 contas de exemplo."""
     existe_admin = sessao.scalar(

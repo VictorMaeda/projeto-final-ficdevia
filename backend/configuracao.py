@@ -1,8 +1,18 @@
 # carrega configuracao do banco e do portal web pelo ambiente
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_SENHAS_FRACAS_ADMIN = {
+    "",
+    "admin",
+    "admin123",
+    "password",
+    "12345678",
+    "demo1234",
+    "altere-esta-senha-admin",
+}
 
 
 class Configuracao(BaseSettings):
@@ -13,6 +23,7 @@ class Configuracao(BaseSettings):
         populate_by_name=True,
     )
 
+    ambiente: str = Field(default="desenvolvimento", alias="AMBIENTE")
     url_banco: str = Field(
         default="postgresql+psycopg://seduc_admin:seduc_dev_password@localhost:5432/seduc_dados",
         alias="DATABASE_URL",
@@ -29,6 +40,21 @@ class Configuracao(BaseSettings):
     agente_modelo: str = Field(default="gpt-4o-mini", alias="AGENTE_MODELO")
     agente_limite_ferramentas: int = Field(default=6, ge=1, le=12, alias="AGENTE_LIMITE_FERRAMENTAS")
     agente_timeout: float = Field(default=25, ge=1, le=60, alias="AGENTE_TIMEOUT")
+
+    @property
+    def eh_producao(self) -> bool:
+        return self.ambiente.strip().lower() in {"producao", "production", "prod"}
+
+    @model_validator(mode="after")
+    def validar_seguranca_producao(self) -> "Configuracao":
+        if not self.eh_producao:
+            return self
+        if not self.cookie_seguro:
+            raise ValueError("COOKIE_SEGURO deve ser true quando AMBIENTE=producao.")
+        senha_limpa = self.admin_senha.strip()
+        if len(senha_limpa) < 12 or senha_limpa.lower() in _SENHAS_FRACAS_ADMIN:
+            raise ValueError("ADMIN_SENHA deve ter ao menos 12 caracteres fortes em produção.")
+        return self
 
 
 @lru_cache(maxsize=1)

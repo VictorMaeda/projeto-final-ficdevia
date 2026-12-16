@@ -1,7 +1,7 @@
-silo.{$CORE_DOMAIN:104.197.23.145.sslip.io} {
+silo.{$CORE_DOMAIN:seduc.local} {
 	reverse_proxy silo:9001
 }
 
-portal.{$CORE_DOMAIN:104.197.23.145.sslip.io} {
+portal.{$CORE_DOMAIN:seduc.local} {
 	reverse_proxy seduc-portal:8000
 }

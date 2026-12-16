@@ -12,13 +12,12 @@ na mesma transação.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from engenharia_dados.identidade.contratos_chunking import ChunkingResult, _exigir_hash
 
-from .modelos_chunking import DocumentoChunk, DocumentoGeracaoChunking
+from .modelos_chunking import DocumentoGeracaoChunking
 
 
 class ErroPersistenciaChunking(RuntimeError):
@@ -180,20 +179,5 @@ class RepositorioPersistenciaChunking(Protocol):
 
         A operação valida posse e proveniência, não executa flush ou commit e
         deixa a transação sob controle do chamador.
-        """
-        ...
-
-    def obter_geracao(self, generation_id: str) -> DocumentoGeracaoChunking | None:
-        """Obtém uma geração pelo identificador lógico, sem alterar seu estado."""
-        ...
-
-    def listar_chunks_concluidos(
-        self, versao_documento_id: int
-    ) -> Sequence[DocumentoChunk]:
-        """Lista chunks tecnicamente concluídos.
-
-        Conclusão técnica não significa vigência, autorização, confiabilidade
-        ou elegibilidade para recuperação. Essas políticas permanecem fora
-        deste contrato e devem ser aplicadas por uma camada própria.
         """
         ...

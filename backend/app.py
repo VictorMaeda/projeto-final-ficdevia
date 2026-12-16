@@ -1,6 +1,7 @@
 """API FastAPI do portal SEDUC Atende, integrada ao PostgreSQL, Silo e extratores."""
 
 import hashlib
+import logging
 import mimetypes
 import re
 import time
@@ -14,6 +15,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -50,6 +52,7 @@ from backend.banco.modelos import (
 from backend.banco.repositorios import RepositorioAuditoria, gerar_protocolo
 from backend.configuracao import Configuracao, carregar_configuracao
 from backend.domain import STATUS, TZ, normalize, now, service_for
+from backend.dominio.seduc.municipios_mt import COORDENADAS_MUNICIPIOS_MT
 from backend.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
 from backend.esquemas.dicionario_resposta import (
     DadosRevisao,
@@ -67,6 +70,7 @@ from backend.servicos.autenticacao import (
     garantir_contas_iniciais,
     obter_usuario_da_sessao,
     revogar_sessao,
+    revogar_todas_sessoes_usuario,
     serializar_usuario,
     verificar_senha,
 )
@@ -75,6 +79,7 @@ from backend.servicos.estados import (
     definir_contexto_sessao_pg,
     mudar_estado,
     trigger_historico_ativo,
+    trigger_marcar_aprovacao_ativo,
 )
 from backend.servicos.minuta_individual import (
     VERSAO_PROMPT as VERSAO_PROMPT_INDIVIDUAL,
@@ -82,6 +87,14 @@ from backend.servicos.minuta_individual import (
 from backend.servicos.minuta_individual import (
     ProvedorOpenAIRedacao,
     redigir_minuta,
+)
+from backend.servicos.notificacoes import (
+    listar_notificacoes,
+    marcar_notificacao_lida,
+    marcar_todas_lidas,
+    notificar_equipe,
+    notificar_solicitante,
+    serializar_notificacao,
 )
 from backend.servicos.relatorios_rf08 import gerar_minuta_portal_rf08
 from engenharia_dados.catalogo.cadastro_acervo import (
@@ -100,6 +113,7 @@ from engenharia_dados.extracao.validador_entrada import (
 )
 from engenharia_dados.storage.silo_cliente import ClienteSilo, ProtocoloStorage
 
+logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = ROOT / "frontend"
 MAX_ATTACHMENTS = 10
@@ -117,6 +131,10 @@ class APIError(Exception):
 class LoginPayload(BaseModel):
     email: str = Field(..., min_length=3, max_length=200)
     password: str = Field(..., min_length=1, max_length=200)
+
+
+class DemoLoginPayload(BaseModel):
+    id: str = Field(..., min_length=1, max_length=60)
 
 
 class CadastroCidadaoPayload(BaseModel):
@@ -499,9 +517,14 @@ def _listar_resumos_solicitacoes(sessao: Session, usuario: Usuario, *, revisao: 
 def _servico_existe_gold(sessao: Session, codigo: str) -> bool:
     if not _tabela_existe(sessao, "analytics_gold", "dim_servico_seduc"):
         return False
+    bind = sessao.get_bind()
+    schema = bind.get_execution_options().get("schema_translate_map", {}).get(
+        "analytics_gold", "analytics_gold"
+    )
+    tabela = "analytics_gold.dim_servico_seduc" if schema else "dim_servico_seduc"
     return bool(
         sessao.execute(
-            text("SELECT 1 FROM analytics_gold.dim_servico_seduc WHERE codigo = :codigo"),
+            text(f"SELECT 1 FROM {tabela} WHERE codigo = :codigo"),
             {"codigo": codigo},
         ).scalar()
     )
@@ -575,8 +598,17 @@ def _calcular_indicadores(
     categories: list[dict[str, Any]] = []
     times: list[dict[str, Any]] = []
     escalations: list[dict[str, Any]] = []
-    for registro in servicos_do_banco(sessao):
-        srv = {'id': registro['codigo'], 'short': registro['nome']}
+    servicos_catalogo = [
+        {"id": registro["codigo"], "short": registro["nome"]}
+        for registro in servicos_do_banco(sessao)
+    ]
+    codigos_conhecidos = {s["id"] for s in servicos_catalogo}
+    extras = sorted({s.categoria for s in filtradas if s.categoria not in codigos_conhecidos})
+    for codigo_extra in extras:
+        rotulo_extra = "Outros / Encaminhamento" if codigo_extra == "OUTROS" else codigo_extra
+        servicos_catalogo.append({"id": codigo_extra, "short": rotulo_extra})
+
+    for srv in servicos_catalogo:
         grupo = [s for s in filtradas if s.categoria == srv["id"]]
         duracoes: list[float] = []
         for s in grupo:
@@ -695,8 +727,92 @@ def _serializar_relatorio(rel: RelatorioGerencial, sessao: Session) -> dict[str,
         "status": situacao,
         "text": texto_atual,
         "snapshot": dict(ultima.indicadores),
+        "sources": list(ultima.fontes or []),
+        "model": ultima.modelo,
+        "prompt_version": ultima.versao_prompt,
+        "period_start": _iso(ultima.periodo_inicio),
+        "period_end": _iso(ultima.periodo_fim),
+        "filters": dict(ultima.filtros or {}),
+        "data_version": ultima.versao_dados,
         "reviews": revisoes,
     }
+
+
+def _fontes_relatorio_gerencial(snapshot: dict[str, Any], filtros: dict[str, Any]) -> list[dict[str, Any]]:
+    periodo = f"{filtros.get('inicio', '')} a {filtros.get('fim', '')}".strip(" a")
+    versao = str(snapshot.get("data_version", "0"))
+    return [
+        {
+            "id": "public.solicitacoes",
+            "title": "Base operacional de solicitações (public.solicitacoes)",
+            "period": periodo,
+            "data_version": versao,
+            "records": int(snapshot.get("total", 0)),
+        },
+        {
+            "id": "public.revisoes_humanas",
+            "title": "Registro de revisões humanas (public.revisoes_humanas)",
+            "period": periodo,
+            "data_version": versao,
+        },
+        {
+            "id": "public.entregas_respostas",
+            "title": "Entregas aprovadas ao cidadão (public.entregas_respostas)",
+            "period": periodo,
+            "data_version": versao,
+            "records": int(snapshot.get("completed", 0)),
+        },
+    ]
+
+
+async def _ler_upload_limitado(arquivo: UploadFile, max_mb: int, nome: str) -> bytes:
+    max_bytes = max(1, int(max_mb)) * 1024 * 1024
+    conteudo = await arquivo.read(max_bytes + 1)
+    if len(conteudo) > max_bytes:
+        raise APIError(422, f"Arquivo '{nome}' excede o limite de {max_mb} MB.")
+    return conteudo
+
+
+def _registrar_dicionario_fontes(
+    sessao: Session,
+    dicionario_id: int,
+    fontes: list[dict[str, Any]],
+) -> None:
+    if not (
+        _tabela_existe(sessao, "public", "dicionario_fontes")
+        and _tabela_existe(sessao, "public", "trechos_documentos")
+    ):
+        return
+    ids_trechos: list[int] = []
+    for item in fontes:
+        ident = str(item.get("id") or "")
+        match = re.search(r":trecho:(\d+):", ident)
+        if match:
+            ids_trechos.append(int(match.group(1)))
+    if not ids_trechos:
+        return
+    for trecho_id in dict.fromkeys(ids_trechos):
+        existe_trecho = sessao.execute(
+            text("SELECT 1 FROM trechos_documentos WHERE id = :tid"),
+            {"tid": trecho_id},
+        ).scalar()
+        if not existe_trecho:
+            continue
+        ja_vinculado = sessao.execute(
+            text(
+                "SELECT 1 FROM dicionario_fontes "
+                "WHERE dicionario_id = :did AND trecho_id = :tid"
+            ),
+            {"did": dicionario_id, "tid": trecho_id},
+        ).scalar()
+        if not ja_vinculado:
+            sessao.execute(
+                text(
+                    "INSERT INTO dicionario_fontes (dicionario_id, trecho_id) "
+                    "VALUES (:did, :tid)"
+                ),
+                {"did": dicionario_id, "tid": trecho_id},
+            )
 
 
 def criar_app(
@@ -717,17 +833,170 @@ def criar_app(
     fabrica_sessao: sessionmaker[Session] = criar_fabrica_sessao(db_engine)
     storage_ativo: ProtocoloStorage = storage if storage is not None else ClienteSilo(cfg_dados)
 
+    banco_inicializado = False
+    cache_saude: dict[str, Any] = {"ts": 0.0, "dados": None}
+    cache_ia: dict[str, Any] = {"ts": 0.0, "status": None}
+
+    def _invalidar_cache_saude(*, limpar_ia: bool = False) -> None:
+        cache_saude["ts"] = 0.0
+        cache_saude["dados"] = None
+        if limpar_ia:
+            cache_ia["ts"] = 0.0
+            cache_ia["status"] = None
+
+    def _garantir_banco_inicializado() -> bool:
+        nonlocal banco_inicializado
+        if banco_inicializado:
+            return True
+        try:
+            with db_engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            criar_tabelas(db_engine)
+            with fabrica_sessao.begin() as sessao:
+                garantir_contas_iniciais(sessao, cfg)
+            banco_inicializado = True
+            return True
+        except Exception as exc:
+            logger.warning("Banco de dados indisponível na inicialização: %s", exc)
+            return False
+
+    def _verificar_ia(*, forcar: bool = False) -> dict[str, Any]:
+        if not cfg.agente_ativo:
+            return {
+                "ok": False,
+                "reason": "disabled",
+                "label": "Assistente IA (OpenAI)",
+                "detail": "Assistente de IA desativado nas configurações.",
+            }
+        if (
+            agente_factory is not None
+            or provedor_minuta is not None
+            or provedor_minuta_individual is not None
+            or provedor_embeddings is not None
+        ):
+            return {"ok": True, "reason": "ok", "label": "Assistente IA (OpenAI)", "detail": "Conectado"}
+        chave = cfg_dados.openai_api_key.get_secret_value().strip() if cfg_dados.openai_api_key else ""
+        if not chave:
+            return {
+                "ok": False,
+                "reason": "missing_key",
+                "label": "Assistente IA (OpenAI)",
+                "detail": "Chave da OpenAI (OPENAI_API_KEY) não configurada. O assistente IA e a vetorização automática estão indisponíveis.",
+            }
+        erro_runtime = getattr(app.state, "ai_runtime_error", None)
+        if erro_runtime and not forcar:
+            return {
+                "ok": False,
+                "reason": "runtime_error",
+                "label": "Assistente IA (OpenAI)",
+                "detail": erro_runtime,
+            }
+        agora_mono = time.monotonic()
+        if not forcar and cache_ia["status"] is not None and (agora_mono - cache_ia["ts"]) < 60.0:
+            return dict(cache_ia["status"])
+
+        # Em modo real (ClienteSilo), valida a chave com requisição leve e timeout curto.
+        if isinstance(storage_ativo, ClienteSilo):
+            try:
+                import httpx
+
+                resp = httpx.get(
+                    "https://api.openai.com/v1/models",
+                    headers={"Authorization": f"Bearer {chave}"},
+                    timeout=3.0,
+                )
+                if resp.status_code == 200:
+                    status_ia = {"ok": True, "reason": "ok", "label": "Assistente IA (OpenAI)", "detail": "Conectado"}
+                elif resp.status_code in {401, 403}:
+                    status_ia = {
+                        "ok": False,
+                        "reason": "invalid_key",
+                        "label": "Assistente IA (OpenAI)",
+                        "detail": "Chave da OpenAI inválida ou sem permissão. Verifique OPENAI_API_KEY no arquivo .env.",
+                    }
+                elif resp.status_code == 429:
+                    status_ia = {
+                        "ok": False,
+                        "reason": "quota",
+                        "label": "Assistente IA (OpenAI)",
+                        "detail": "Cota ou limite da OpenAI excedido. Verifique o faturamento da chave.",
+                    }
+                else:
+                    status_ia = {
+                        "ok": False,
+                        "reason": "http_error",
+                        "label": "Assistente IA (OpenAI)",
+                        "detail": f"API da OpenAI respondeu com erro HTTP {resp.status_code}.",
+                    }
+            except Exception:
+                status_ia = {
+                    "ok": False,
+                    "reason": "unreachable",
+                    "label": "Assistente IA (OpenAI)",
+                    "detail": "Não foi possível conectar à API da OpenAI no momento.",
+                }
+        else:
+            status_ia = {"ok": True, "reason": "ok", "label": "Assistente IA (OpenAI)", "detail": "Conectado"}
+
+        if status_ia["ok"]:
+            app.state.ai_runtime_error = None
+        cache_ia["ts"] = agora_mono
+        cache_ia["status"] = status_ia
+        return dict(status_ia)
+
+    def _verificar_servicos(*, forcar: bool = False) -> dict[str, dict[str, Any]]:
+        agora_mono = time.monotonic()
+        if not forcar and cache_saude["dados"] is not None and (agora_mono - cache_saude["ts"]) < 15.0:
+            return dict(cache_saude["dados"])
+
+        # 1. Banco de dados
+        db_ok = False
+        db_detail = "Não foi possível conectar ao banco de dados. Login, solicitações e consultas estão temporariamente bloqueados."
+        try:
+            with db_engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            db_ok = True
+            db_detail = "Conectado"
+            if not banco_inicializado:
+                _garantir_banco_inicializado()
+        except Exception:
+            db_ok = False
+
+        # 2. Silo (Armazenamento de arquivos)
+        storage_ok = True
+        storage_detail = "Conectado"
+        verificador_storage = getattr(storage_ativo, "verificar_conexao", None)
+        if callable(verificador_storage):
+            try:
+                storage_ok, detalhe_st = verificador_storage()
+                if not storage_ok:
+                    storage_detail = (
+                        detalhe_st
+                        or "Armazenamento de arquivos (Silo) fora do ar. O envio e o download de anexos estão bloqueados."
+                    )
+            except Exception:
+                storage_ok = False
+                storage_detail = "Armazenamento de arquivos (Silo) fora do ar. O envio e o download de anexos estão bloqueados."
+
+        # 3. OpenAI / IA
+        ai_status = _verificar_ia(forcar=forcar)
+
+        resultado = {
+            "database": {"ok": db_ok, "label": "Banco de dados", "detail": db_detail},
+            "storage": {"ok": storage_ok, "label": "Armazenamento de arquivos (Silo)", "detail": storage_detail},
+            "ai": ai_status,
+        }
+        cache_saude["ts"] = agora_mono
+        cache_saude["dados"] = resultado
+        return dict(resultado)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> Iterator[None]:
-        with db_engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-        criar_tabelas(db_engine)
+        _garantir_banco_inicializado()
         try:
             storage_ativo.garantir_buckets(cfg_dados.todos_buckets)
-        except Exception:
-            pass
-        with fabrica_sessao.begin() as sessao:
-            garantir_contas_iniciais(sessao, cfg)
+        except Exception as exc:
+            logger.warning("Armazenamento (Silo) indisponível na inicialização: %s", exc)
         yield
         if engine is None:
             db_engine.dispose()
@@ -743,6 +1012,8 @@ def criar_app(
     app.state.config = cfg
     app.state.config_dados = cfg_dados
     app.state.provedor_embeddings = provedor_embeddings
+    app.state.ai_runtime_error = None
+    app.state.invalidar_cache_saude = _invalidar_cache_saude
     if recuperador_documental is not None:
         app.state.recuperador_documental = recuperador_documental
     else:
@@ -770,15 +1041,30 @@ def criar_app(
     app.state.provedor_minuta_individual = provedor_minuta_individual
 
     def obter_sessao() -> Iterator[Session]:
+        if not banco_inicializado:
+            _garantir_banco_inicializado()
         sessao = fabrica_sessao()
         try:
             yield sessao
             sessao.commit()
+        except SQLAlchemyError:
+            try:
+                sessao.rollback()
+            except Exception:
+                pass
+            _invalidar_cache_saude()
+            raise
         except Exception:
-            sessao.rollback()
+            try:
+                sessao.rollback()
+            except Exception:
+                pass
             raise
         finally:
-            sessao.close()
+            try:
+                sessao.close()
+            except Exception:
+                pass
 
     def exigir_usuario(
         request: Request,
@@ -812,6 +1098,31 @@ def criar_app(
             content={"error": str(exc.detail), "fields": {}},
         )
 
+    @app.exception_handler(RequestValidationError)
+    async def tratar_validacao_pydantic(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        campos: dict[str, str] = {}
+        for err in exc.errors():
+            loc = [str(parte) for parte in err.get("loc", ()) if parte not in {"body", "query", "path"}]
+            chave = ".".join(loc) or "geral"
+            campos[chave] = str(err.get("msg", "Valor inválido."))
+        return JSONResponse(
+            status_code=422,
+            content={"error": "Verifique os campos informados.", "fields": campos},
+        )
+
+    @app.exception_handler(SQLAlchemyError)
+    async def tratar_erro_banco(_request: Request, exc: SQLAlchemyError) -> JSONResponse:
+        logger.error("Erro de banco de dados na requisição: %s", exc)
+        _invalidar_cache_saude()
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": "O banco de dados está fora do ar no momento. Aguarde a reconexão para continuar.",
+                "service": "database",
+                "fields": {},
+            },
+        )
+
     @app.middleware("http")
     async def middleware_seguranca(request: Request, call_next):
         inicio_requisicao = time.perf_counter()
@@ -823,7 +1134,15 @@ def criar_app(
                 )
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: https://mt0.google.com https://mt1.google.com https://mt2.google.com https://mt3.google.com https://maps.gstatic.com https://*.googleapis.com https://*.tile.openstreetmap.org; "
+            "font-src 'self' data:; connect-src 'self'; "
+            "frame-src https://maps.google.com https://www.google.com; "
+            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+        )
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
             duracao = (time.perf_counter() - inicio_requisicao) * 1000
@@ -833,17 +1152,29 @@ def criar_app(
     # --- Saúde e metadados ---
 
     @app.get("/api/health")
-    def health(sessao: Session = Depends(obter_sessao)) -> dict[str, Any]:
-        sessao.execute(text("SELECT 1"))
-        return {"status": "ok", "database": db_engine.dialect.name}
+    def health(refresh: bool = False) -> JSONResponse:
+        servicos = _verificar_servicos(forcar=refresh)
+        db_ok = servicos["database"]["ok"]
+        todos_ok = all(item["ok"] for item in servicos.values())
+        status_geral = "ok" if todos_ok else ("degraded" if db_ok else "unavailable")
+        return JSONResponse(
+            status_code=200 if db_ok else 503,
+            content={
+                "status": status_geral,
+                "database": db_engine.dialect.name,
+                "services": servicos,
+            },
+        )
 
     @app.get("/api/meta")
-    def meta() -> dict[str, Any]:
+    def meta(refresh: bool = False) -> dict[str, Any]:
+        servicos = _verificar_servicos(forcar=refresh)
         contas_demo: list[dict[str, str]] = []
-        if cfg.ativar_contas_demo:
+        demo_ativo = cfg.ativar_contas_demo
+        if demo_ativo:
             contas_demo = [
-                {"id": uid, "name": nome, "email": email, "password": senha, "role": perfil}
-                for uid, nome, email, senha, perfil in CONTAS_DEMO_DEV
+                {"id": uid, "name": nome, "email": email, "role": perfil}
+                for uid, nome, email, _senha, perfil in CONTAS_DEMO_DEV
             ]
         return {
             "status": STATUS,
@@ -852,9 +1183,14 @@ def criar_app(
                 "max_files": MAX_ATTACHMENTS,
                 "extensions": sorted(EXTENSOES_SUPORTADAS),
             },
-            "demo_accounts_enabled": cfg.ativar_contas_demo,
+            "demo_accounts_enabled": demo_ativo,
             "demo_accounts": contas_demo,
-            "assistant": {"framework": "agno", "configured": cfg.agente_ativo and bool(cfg_dados.openai_api_key)},
+            "services": servicos,
+            "assistant": {
+                "framework": "agno",
+                "configured": servicos["ai"]["ok"],
+                "detail": servicos["ai"]["detail"],
+            },
         }
 
     # --- Autenticação e gestão de contas ---
@@ -900,6 +1236,24 @@ def criar_app(
         usuario = buscar_usuario_por_email(sessao, payload.email)
         if usuario is None or not usuario.ativo or not verificar_senha(payload.password, usuario.senha_hash):
             raise APIError(401, "E-mail ou senha incorretos.")
+        token = criar_sessao_usuario(sessao, usuario, horas=cfg.sessao_horas)
+        _aplicar_cookie(response, token)
+        return {"user": serializar_usuario(usuario)}
+
+    @app.post("/api/auth/demo")
+    def login_demo(
+        payload: DemoLoginPayload,
+        response: Response,
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        if not cfg.ativar_contas_demo:
+            raise APIError(403, "Acesso de demonstração desabilitado neste ambiente.")
+        ids_validos = {uid for uid, *_ in CONTAS_DEMO_DEV}
+        if payload.id not in ids_validos:
+            raise APIError(404, "Conta de demonstração não encontrada.")
+        usuario = sessao.get(Usuario, payload.id)
+        if usuario is None or not usuario.ativo:
+            raise APIError(404, "Conta de demonstração indisponível.")
         token = criar_sessao_usuario(sessao, usuario, horas=cfg.sessao_horas)
         _aplicar_cookie(response, token)
         return {"user": serializar_usuario(usuario)}
@@ -970,6 +1324,8 @@ def criar_app(
         if alvo.id == admin.id and not payload.active:
             raise APIError(409, "Você não pode desativar a própria conta.")
         alvo.ativo = payload.active
+        if not alvo.ativo:
+            revogar_todas_sessoes_usuario(sessao, alvo.id)
         sessao.flush()
         RepositorioAuditoria(sessao).registrar_evento(
             NovoEventoAuditoria(
@@ -995,6 +1351,7 @@ def criar_app(
             relacionadas = [f for f in fontes if registro['codigo'] in f.get('services', [])]
             # Campos e ícones são configuração de interface; conteúdo vem do banco.
             itens.append({**srv, 'title': registro['nome'], 'description': registro['descricao'],
+                'audience': registro.get('publico_alvo') or '',
                 'guidance': '', 'documents': [],
                 'note': 'Consulte as fontes cadastradas ou a equipe para confirmar os documentos necessários.',
                 'sources': relacionadas})
@@ -1032,8 +1389,17 @@ def criar_app(
                 "Catálogo documental não inicializado neste banco. Execute preparar-ambiente.",
             )
 
-        conteudo = await file.read()
+        servicos_agora = _verificar_servicos()
+        if not servicos_agora["storage"]["ok"]:
+            servicos_agora = _verificar_servicos(forcar=True)
+            if not servicos_agora["storage"]["ok"]:
+                raise APIError(
+                    503,
+                    "O armazenamento de arquivos (Silo) está fora do ar no momento. Não é possível cadastrar novos documentos agora.",
+                )
+
         nome_arquivo = Path((file.filename or "documento.bin").replace("\\", "/")).name[:180]
+        conteudo = await _ler_upload_limitado(file, cfg_dados.extraction_max_file_mb, nome_arquivo)
         dados = DadosCadastroAcervo(
             titulo=titulo,
             codigo_documento=codigo_documento,
@@ -1058,6 +1424,12 @@ def criar_app(
             )
         except ErroValidacaoEntrada as exc:
             raise APIError(422, str(exc)) from exc
+        except Exception as exc:
+            _invalidar_cache_saude()
+            raise APIError(
+                503,
+                "Não foi possível gravar o arquivo no armazenamento (Silo). Verifique a conexão e tente novamente.",
+            ) from exc
 
         protocolo_auditoria = f"ACERVO-{ingestao.codigo_documento}"[:64]
         RepositorioAuditoria(sessao).registrar_evento(
@@ -1229,8 +1601,14 @@ def criar_app(
             bucket, _, chave = resto.partition("/")
             try:
                 conteudo = storage_ativo.ler_bytes(bucket, chave)
-            except Exception as exc:
+            except FileNotFoundError as exc:
                 raise APIError(404, "Arquivo não encontrado no armazenamento.") from exc
+            except Exception as exc:
+                _invalidar_cache_saude()
+                raise APIError(
+                    503,
+                    "O armazenamento de arquivos (Silo) está indisponível no momento para abrir este documento.",
+                ) from exc
             nome = Path(chave).name or f"{codigo}.{str(row['formato'] or 'bin').lower()}"
             mime = mimetypes.guess_type(nome)[0] or "application/octet-stream"
             return Response(
@@ -1245,54 +1623,145 @@ def criar_app(
         q: str = Query(default=""),
         municipio: str = Query(default=""),
         etapa: str = Query(default=""),
+        tempo_integral: bool | None = Query(default=None),
+        eja_certificadora: bool | None = Query(default=None),
+        situacao: str = Query(default=""),
+        ordenar: str = Query(default="municipio"),
+        limite: int = Query(default=1000, ge=1, le=2000),
         sessao: Session = Depends(obter_sessao),
     ) -> dict[str, Any]:
         if not _tabela_existe(sessao, "analytics_gold", "dim_escola_mt"):
-            return {"items": [], "municipios": [], "etapas": [], "total": 0}
+            return {
+                "items": [],
+                "map_clusters": [],
+                "municipios": [],
+                "etapas": [],
+                "situacoes": [],
+                "total": 0,
+                "counts": {"total": 0, "full_time": 0, "eja_certifier": 0, "cities": 0},
+            }
         escola = DimEscolaMt
         linhas = sessao.execute(
-            select(escola.co_entidade, escola.no_entidade, escola.no_municipio,
-                   escola.dependencia_adm, escola.situacao_funcionamento, escola.etapas_ofertadas,
-                   escola.tempo_integral, escola.unidade_certificadora_eja, escola.ano_censo)
+            select(
+                escola.co_entidade,
+                escola.no_entidade,
+                escola.co_municipio,
+                escola.no_municipio,
+                escola.dependencia_adm,
+                escola.situacao_funcionamento,
+                escola.etapas_ofertadas,
+                escola.tempo_integral,
+                escola.unidade_certificadora_eja,
+                escola.ano_censo,
+            )
             .where(escola.is_current.is_(True))
             .order_by(escola.no_municipio, escola.no_entidade)
         ).mappings().all()
 
-        busca = normalize(q)
+        mapa_situacao_inep = {"1": "Em Atividade", "2": "Paralisada", "3": "Extinta"}
+        tokens_busca = [tok for tok in normalize(q).split() if tok]
+        mun_filtro_norm = normalize(municipio) if municipio else ""
+        sit_filtro_norm = normalize(situacao) if situacao else ""
         municipios_set: set[str] = set()
         etapas_set: set[str] = set()
+        situacoes_set: set[str] = set()
         itens: list[dict[str, Any]] = []
+        clusters: dict[str, dict[str, Any]] = {}
+
         for row in linhas:
             mun = str(row["no_municipio"] or "")
+            co_mun = str(row["co_municipio"] or "").strip()
+            sit_bruta = str(row["situacao_funcionamento"] or "").strip()
+            sit = mapa_situacao_inep.get(sit_bruta, sit_bruta)
             etapas_row = list(row["etapas_ofertadas"] or [])
             if mun:
                 municipios_set.add(mun)
+            if sit:
+                situacoes_set.add(sit)
             for et in etapas_row:
                 etapas_set.add(str(et))
-            if busca and busca not in normalize(f"{row['no_entidade']} {mun} {row['co_entidade']}"):
-                continue
-            if municipio and mun != municipio:
+            if tokens_busca:
+                texto_escola = normalize(
+                    f"{row['no_entidade']} {mun} {row['co_entidade']} {' '.join(str(x) for x in etapas_row)}"
+                )
+                if not all(tok in texto_escola for tok in tokens_busca):
+                    continue
+            if mun_filtro_norm and normalize(mun) != mun_filtro_norm:
                 continue
             if etapa and etapa not in etapas_row:
                 continue
-            itens.append(
-                {
-                    "id": str(row["co_entidade"]),
-                    "name": row["no_entidade"],
-                    "city": mun,
-                    "network": row["dependencia_adm"],
-                    "status": row["situacao_funcionamento"],
-                    "stages": etapas_row,
-                    "full_time": bool(row["tempo_integral"]),
-                    "eja_certifier": bool(row["unidade_certificadora_eja"]),
-                    "census_year": row["ano_censo"],
-                }
-            )
+            if tempo_integral is not None and bool(row["tempo_integral"]) is not tempo_integral:
+                continue
+            if eja_certificadora is not None and bool(row["unidade_certificadora_eja"]) is not eja_certificadora:
+                continue
+            if sit_filtro_norm and normalize(sit) != sit_filtro_norm:
+                continue
+
+            coords = COORDENADAS_MUNICIPIOS_MT.get(co_mun)
+            item = {
+                "id": str(row["co_entidade"]),
+                "name": row["no_entidade"],
+                "city": mun,
+                "city_code": co_mun,
+                "lat": coords[0] if coords else None,
+                "lng": coords[1] if coords else None,
+                "network": row["dependencia_adm"],
+                "status": sit,
+                "stages": etapas_row,
+                "full_time": bool(row["tempo_integral"]),
+                "eja_certifier": bool(row["unidade_certificadora_eja"]),
+                "census_year": row["ano_censo"],
+            }
+            itens.append(item)
+            if coords is not None:
+                chave_cl = co_mun or mun
+                if chave_cl not in clusters:
+                    clusters[chave_cl] = {
+                        "city": mun,
+                        "city_code": co_mun,
+                        "lat": coords[0],
+                        "lng": coords[1],
+                        "count": 0,
+                        "full_time": 0,
+                        "eja_certifier": 0,
+                        "schools": [],
+                    }
+                cl = clusters[chave_cl]
+                cl["count"] += 1
+                if item["full_time"]:
+                    cl["full_time"] += 1
+                if item["eja_certifier"]:
+                    cl["eja_certifier"] += 1
+                cl["schools"].append(
+                    {
+                        "id": item["id"],
+                        "name": item["name"],
+                        "stages": item["stages"],
+                        "full_time": item["full_time"],
+                        "eja_certifier": item["eja_certifier"],
+                    }
+                )
+
+        if ordenar == "nome":
+            itens.sort(key=lambda item: (normalize(item["name"]), normalize(item["city"])))
+        elif ordenar == "inep":
+            itens.sort(key=lambda item: item["id"])
+        else:
+            itens.sort(key=lambda item: (normalize(item["city"]), normalize(item["name"])))
+
         return {
-            "items": itens[:200],
+            "items": itens[:limite],
+            "map_clusters": sorted(clusters.values(), key=lambda c: normalize(c["city"])),
             "total": len(itens),
             "municipios": sorted(municipios_set),
             "etapas": sorted(etapas_set),
+            "situacoes": sorted(situacoes_set),
+            "counts": {
+                "total": len(itens),
+                "full_time": sum(1 for i in itens if i["full_time"]),
+                "eja_certifier": sum(1 for i in itens if i["eja_certifier"]),
+                "cities": len({i["city"] for i in itens if i["city"]}),
+            },
         }
 
     # --- Solicitações, anexos (Silo) e extração (Leonardo) ---
@@ -1443,11 +1912,20 @@ def criar_app(
         if not files or len(sol.anexos) + len(files) > MAX_ATTACHMENTS:
             raise APIError(422, f"Cada pedido aceita no máximo {MAX_ATTACHMENTS} anexos.")
 
+        servicos_agora = _verificar_servicos()
+        if not servicos_agora["storage"]["ok"]:
+            servicos_agora = _verificar_servicos(forcar=True)
+            if not servicos_agora["storage"]["ok"]:
+                raise APIError(
+                    503,
+                    "O armazenamento de arquivos (Silo) está fora do ar no momento. Não é possível enviar anexos agora.",
+                )
+
         processador = ProcessadorSolicitacaoDados(sessao, storage_ativo, config=cfg_dados)
         enviados = 0
         for arquivo in files:
-            conteudo = await arquivo.read()
             nome = Path((arquivo.filename or "anexo.bin").replace("\\", "/")).name[:180]
+            conteudo = await _ler_upload_limitado(arquivo, cfg_dados.extraction_max_file_mb, nome)
             try:
                 _, novo = processador.registrar_anexo_idempotente(
                     sol, nome, conteudo, tipo_mime=arquivo.content_type
@@ -1456,6 +1934,12 @@ def criar_app(
                     enviados += 1
             except ErroValidacaoEntrada as exc:
                 raise APIError(422, str(exc)) from exc
+            except Exception as exc:
+                _invalidar_cache_saude()
+                raise APIError(
+                    503,
+                    "Não foi possível salvar o anexo no armazenamento (Silo). Verifique a conexão e tente novamente.",
+                ) from exc
 
         RepositorioAuditoria(sessao).registrar_evento(
             NovoEventoAuditoria(
@@ -1484,8 +1968,14 @@ def criar_app(
         bucket, _, chave = resto.partition("/")
         try:
             conteudo = storage_ativo.ler_bytes(bucket, chave)
-        except Exception as exc:
+        except FileNotFoundError as exc:
             raise APIError(404, "Arquivo original não encontrado no armazenamento.") from exc
+        except Exception as exc:
+            _invalidar_cache_saude()
+            raise APIError(
+                503,
+                "O armazenamento de arquivos (Silo) está fora do ar no momento para baixar este anexo.",
+            ) from exc
         return Response(
             content=conteudo,
             media_type="application/octet-stream",
@@ -1596,6 +2086,13 @@ def criar_app(
                 for f in consulta.evidencias if f.id in referencias
             )
             registro.dados_json = DicionarioResposta.model_validate(conteudo).model_dump(mode="json")
+            _registrar_dicionario_fontes(sessao, registro.id, conteudo["fontes"])
+            if (
+                sol.categoria == "OUTROS"
+                or not referencias
+                or consulta.estado == "revisao_necessaria"
+            ):
+                sol.encaminhada = True
             usou_ia = provedor is not None and bool(referencias)
             sessao.add(EventoAuditoria(
                 execucao_id=coordenador.execucao.id, protocolo=sol.protocolo,
@@ -1623,6 +2120,7 @@ def criar_app(
                                  motivo="Processamento interrompido", autor_id=autor_id)
                 mudar_estado(sessao, sol, SituacaoSolicitacao.ERRO_PROCESSAMENTO,
                              motivo="Falha de processamento; revisão ou retomada necessária", autor_id=autor_id)
+                sol.encaminhada = True
         return execucao
 
     def _falha_processamento(execucao: ExecucaoAgente):
@@ -1632,6 +2130,91 @@ def criar_app(
                 "retryable": execucao.estado == "erro" and execucao.tentativa < execucao.max_tentativas,
             })
         return None
+
+    def _notificar_pos_processamento(
+        sessao: Session,
+        sol: Solicitacao,
+        ator_id: str,
+        *,
+        origem: str = "envio",
+    ) -> None:
+        if sol.situacao == SituacaoSolicitacao.AGUARDANDO_REVISAO.value:
+            if origem == "complementacao":
+                notificar_solicitante(
+                    sessao,
+                    sol,
+                    tipo="complementacao_recebida",
+                    titulo=f"Complementação recebida · {sol.protocolo}",
+                    mensagem=f"Suas informações adicionais no protocolo {sol.protocolo} foram recebidas e encaminhadas para revisão da equipe.",
+                )
+                notificar_equipe(
+                    sessao,
+                    tipo="complementacao_enviada",
+                    titulo=f"Complementação para revisar · {sol.protocolo}",
+                    mensagem=f"O solicitante enviou complementação no protocolo {sol.protocolo} (versão {sol.versao_atual}).",
+                    link=f"#/revisar/{sol.id}",
+                    protocolo=sol.protocolo,
+                    excluir_usuario_id=ator_id,
+                )
+            elif origem == "reabertura":
+                notificar_solicitante(
+                    sessao,
+                    sol,
+                    tipo="revisao_reaberta",
+                    titulo=f"Atendimento em nova revisão · {sol.protocolo}",
+                    mensagem=f"A equipe reabriu o protocolo {sol.protocolo} para atualizar a análise e a resposta.",
+                )
+                notificar_equipe(
+                    sessao,
+                    tipo="revisao_pendente",
+                    titulo=f"Revisão reaberta · {sol.protocolo}",
+                    mensagem=f"O protocolo {sol.protocolo} (versão {sol.versao_atual}) voltou para a fila de revisão.",
+                    link=f"#/revisar/{sol.id}",
+                    protocolo=sol.protocolo,
+                    excluir_usuario_id=ator_id,
+                )
+            else:
+                notificar_solicitante(
+                    sessao,
+                    sol,
+                    tipo="solicitacao_em_analise",
+                    titulo=f"Solicitação em análise · {sol.protocolo}",
+                    mensagem=f"Seu pedido {sol.protocolo} foi processado e está na fila de revisão humana da SEDUC.",
+                )
+                notificar_equipe(
+                    sessao,
+                    tipo="revisao_pendente",
+                    titulo=f"Nova solicitação na fila · {sol.protocolo}",
+                    mensagem=f"O protocolo {sol.protocolo} ({sol.categoria}) aguarda revisão humana.",
+                    link=f"#/revisar/{sol.id}",
+                    protocolo=sol.protocolo,
+                    excluir_usuario_id=ator_id,
+                )
+        elif sol.situacao == SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO.value:
+            notificar_solicitante(
+                sessao,
+                sol,
+                tipo="pendencia_detectada",
+                titulo=f"Informações pendentes · {sol.protocolo}",
+                mensagem=f"O protocolo {sol.protocolo} precisa de dados ou documentos complementares para seguir em análise.",
+            )
+        elif sol.situacao == SituacaoSolicitacao.ERRO_PROCESSAMENTO.value:
+            notificar_solicitante(
+                sessao,
+                sol,
+                tipo="erro_processamento",
+                titulo=f"Processamento interrompido · {sol.protocolo}",
+                mensagem=f"Houve uma interrupção no processamento do protocolo {sol.protocolo}. Você pode tentar retomar nos detalhes do pedido.",
+            )
+            notificar_equipe(
+                sessao,
+                tipo="erro_processamento",
+                titulo=f"Erro de processamento · {sol.protocolo}",
+                mensagem=f"O protocolo {sol.protocolo} teve falha no processamento e precisa de verificação.",
+                link=f"#/revisar/{sol.id}",
+                protocolo=sol.protocolo,
+                excluir_usuario_id=ator_id,
+            )
 
     @app.post("/api/solicitacoes/{solicitacao_id}/retomar", response_model=None)
     def retomar_processamento(
@@ -1651,7 +2234,9 @@ def criar_app(
             raise APIError(409, "Não há processamento interrompido para retomar.")
         execucao = _executar_processamento(sessao, sol, usuario.id,
                                           versao_retomada=execucao.checkpoint["versao"])
-        return _falha_processamento(execucao) or _serializar_solicitacao(_carregar_solicitacao(sessao, sol.id), usuario)
+        sol_atualizada = _carregar_solicitacao(sessao, sol.id)
+        _notificar_pos_processamento(sessao, sol_atualizada, usuario.id, origem="retomada")
+        return _falha_processamento(execucao) or _serializar_solicitacao(sol_atualizada, usuario)
 
     @app.post("/api/solicitacoes/{solicitacao_id}/envio")
     def concluir_envio(
@@ -1665,9 +2250,11 @@ def criar_app(
             execucao = _executar_processamento(sessao, sol, usuario.id)
         except ErroTransicaoInvalida as exc:
             raise APIError(409, str(exc)) from exc
+        sol_atualizada = _carregar_solicitacao(sessao, sol.id)
+        _notificar_pos_processamento(sessao, sol_atualizada, usuario.id, origem="envio")
         if falha := _falha_processamento(execucao):
             return falha
-        return _serializar_solicitacao(_carregar_solicitacao(sessao, sol.id), usuario)
+        return _serializar_solicitacao(sol_atualizada, usuario)
 
     @app.post("/api/solicitacoes/{solicitacao_id}/complementacoes")
     def complementar_solicitacao(
@@ -1704,9 +2291,11 @@ def criar_app(
             execucao = _executar_processamento(sessao, sol, usuario.id)
         except ErroTransicaoInvalida as exc:
             raise APIError(409, str(exc)) from exc
+        sol_atualizada = _carregar_solicitacao(sessao, sol.id)
+        _notificar_pos_processamento(sessao, sol_atualizada, usuario.id, origem="complementacao")
         if falha := _falha_processamento(execucao):
             return falha
-        return _serializar_solicitacao(_carregar_solicitacao(sessao, sol.id), usuario)
+        return _serializar_solicitacao(sol_atualizada, usuario)
 
     @app.post("/api/solicitacoes/{solicitacao_id}/avaliacao")
     def avaliar_solicitacao(
@@ -1716,7 +2305,8 @@ def criar_app(
         sessao: Session = Depends(obter_sessao),
     ) -> dict[str, Any]:
         sol = _carregar_solicitacao(sessao, solicitacao_id)
-        _autorizar_solicitacao(usuario, sol)
+        if sol.solicitante_id != usuario.solicitante_id:
+            raise APIError(403, "Apenas o solicitante pode avaliar este atendimento.")
         if sol.situacao != SituacaoSolicitacao.RESPONDIDA.value:
             raise APIError(422, "Avalie apenas atendimentos já respondidos.")
         sol.avaliacao = payload.rating
@@ -1852,7 +2442,7 @@ def criar_app(
         sessao.add(revisao)
         sessao.flush()
 
-        if db_engine.dialect.name != "postgresql":
+        if not trigger_marcar_aprovacao_ativo(sessao):
             dic_row.publicavel = dic_validado.pode_publicar()
             sessao.flush()
         else:
@@ -1892,6 +2482,33 @@ def criar_app(
                 detalhes={"versao_revisada": sol.versao_atual},
             )
         )
+        if payload.decision == "aprovar":
+            notificar_solicitante(
+                sessao,
+                sol,
+                tipo="resposta_disponivel",
+                titulo=f"Resposta disponível · {sol.protocolo}",
+                mensagem=f"Sua solicitação {sol.protocolo} foi revisada e respondida pela equipe da SEDUC.",
+            )
+        elif payload.decision == "complementar":
+            notificar_solicitante(
+                sessao,
+                sol,
+                tipo="complementacao_solicitada",
+                titulo=f"Complementação solicitada · {sol.protocolo}",
+                mensagem=f"A equipe solicitou informações adicionais no protocolo {sol.protocolo}: {justificativa[:240]}",
+            )
+        elif payload.decision in {"corrigir", "reprovar"}:
+            acao_txt = "devolvida para correção" if payload.decision == "corrigir" else "reprovada"
+            notificar_equipe(
+                sessao,
+                tipo="revisao_devolvida",
+                titulo=f"Solicitação {acao_txt} · {sol.protocolo}",
+                mensagem=f"{usuario.nome} marcou o protocolo {sol.protocolo} como {acao_txt}: {justificativa[:200]}",
+                link=f"#/revisar/{sol.id}",
+                protocolo=sol.protocolo,
+                excluir_usuario_id=usuario.id,
+            )
         return _serializar_solicitacao(_carregar_solicitacao(sessao, sol.id), usuario)
 
     @app.post("/api/solicitacoes/{solicitacao_id}/correcoes")
@@ -1924,11 +2541,48 @@ def criar_app(
                 detalhes={"motivo": payload.reason.strip(), "versao": sol.versao_atual},
             )
         )
+        sol_reaberta = _carregar_solicitacao(sessao, sol.id)
+        _notificar_pos_processamento(sessao, sol_reaberta, usuario.id, origem="reabertura")
         if falha := _falha_processamento(execucao):
             return falha
-        return _serializar_solicitacao(_carregar_solicitacao(sessao, sol.id), usuario)
+        return _serializar_solicitacao(sol_reaberta, usuario)
 
     # --- Chat (RF06 — persistido em conversas e mensagens_chat) ---
+
+    @app.get("/api/chat/mensagens")
+    def listar_mensagens_chat(
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        if usuario.solicitante_id is None:
+            return {"items": []}
+        conversa = sessao.scalar(
+            select(Conversa)
+            .where(Conversa.solicitante_id == usuario.solicitante_id, Conversa.encerrado_em.is_(None))
+            .order_by(Conversa.id.desc())
+        )
+        if conversa is None:
+            return {"items": []}
+        mensagens = list(
+            sessao.scalars(
+                select(MensagemChat)
+                .where(MensagemChat.conversa_id == conversa.id)
+                .order_by(MensagemChat.id.asc())
+                .limit(100)
+            ).all()
+        )
+        return {
+            "items": [
+                {
+                    "id": item.id,
+                    "role": "user" if item.papel == "usuario" else "assistant",
+                    "text": item.conteudo,
+                    "sources": list(item.fontes or []),
+                    "created_at": _iso(item.criado_em),
+                }
+                for item in mensagens
+            ]
+        }
 
     @app.post("/api/chat/mensagens")
     def enviar_mensagem_chat(
@@ -1985,6 +2639,17 @@ def criar_app(
                 resposta_texto = f"O atendimento {sol.protocolo} está na situação: {STATUS.get(sol.situacao, sol.situacao)}."
                 if sol.situacao == SituacaoSolicitacao.RESPONDIDA.value:
                     resposta_texto += " A resposta aprovada já está disponível nos detalhes do pedido."
+                elif sol.situacao == SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO.value:
+                    pendencias_abertas = list(
+                        sessao.scalars(
+                            select(Pendencia.descricao).where(
+                                Pendencia.solicitacao_id == sol.id,
+                                Pendencia.resolvida_em.is_(None),
+                            )
+                        ).all()
+                    )
+                    if pendencias_abertas:
+                        resposta_texto += " Pendências abertas: " + "; ".join(pendencias_abertas) + "."
                 extra["request_id"] = str(sol.id)
         else:
             ferramentas = criar_ferramentas(sessao, usuario, calcular_indicadores=_calcular_indicadores,
@@ -2017,7 +2682,10 @@ def criar_app(
                 resposta_texto = str(error)
                 status_execucao, erro_execucao = "falha", "agente_indisponivel"
                 ferramentas_executadas = []
-                extra = {"mode": "indisponivel", "escalated": True}
+                extra = {"mode": "indisponivel", "escalated": True, "service": "ai"}
+                if cfg.agente_ativo:
+                    app.state.ai_runtime_error = resposta_texto
+                    _invalidar_cache_saude()
             sessao.add(EventoAuditoria(protocolo=f"chat:{conversa.id}", etapa="agente_chat",
                 status=status_execucao, ferramenta="orientacao_chat" if extra.get("mode") == "orientacao" else "agno",
                 modelo=modelo, versao_prompt=VERSAO_PROMPT,
@@ -2135,7 +2803,7 @@ def criar_app(
             filtros=filtros,
             versao_dados=str(snapshot["data_version"]),
             indicadores=snapshot,
-            fontes=[],
+            fontes=_fontes_relatorio_gerencial(snapshot, filtros),
             minuta=resultado_minuta.minuta.texto,
             modelo=resultado_minuta.modelo,
             versao_prompt=resultado_minuta.versao_prompt,
@@ -2162,6 +2830,15 @@ def criar_app(
                 autor_id=usuario.id,
                 detalhes=detalhes_auditoria,
             )
+        )
+        notificar_equipe(
+            sessao,
+            tipo="relatorio_gerado",
+            titulo=f"Novo relatório gerencial · {identificador}",
+            mensagem=f"{usuario.nome} gerou a minuta do relatório {identificador} para revisão.",
+            link=f"#/relatorio/{identificador}",
+            protocolo=identificador,
+            excluir_usuario_id=usuario.id,
         )
         return _serializar_relatorio(rel, sessao)
 
@@ -2238,7 +2915,130 @@ def criar_app(
                 detalhes={"versao": alvo.versao},
             )
         )
+        notificar_equipe(
+            sessao,
+            tipo="relatorio_revisado",
+            titulo=f"Relatório {payload.decision} · {identificador}",
+            mensagem=f"{usuario.nome} registrou a decisão '{payload.decision}' na versão {alvo.versao} do relatório {identificador}.",
+            link=f"#/relatorio/{identificador}",
+            protocolo=identificador,
+            excluir_usuario_id=usuario.id,
+        )
         return _serializar_relatorio(alvo, sessao)
+
+    @app.post("/api/relatorios/{identificador}/reprocessar", status_code=201)
+    def reprocessar_relatorio(
+        identificador: str,
+        usuario: Usuario = Depends(exigir_perfis(PERFIS_GESTAO)),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        atual = sessao.scalar(
+            select(RelatorioGerencial)
+            .options(selectinload(RelatorioGerencial.revisao))
+            .where(RelatorioGerencial.identificador == identificador)
+            .order_by(RelatorioGerencial.versao.desc())
+        )
+        if atual is None:
+            raise APIError(404, "Relatório não encontrado.")
+        if atual.revisao is None or atual.revisao.decisao not in {"reprovada", "correcao"}:
+            raise APIError(409, "Apenas relatórios reprovados ou em correção podem ser reprocessados.")
+
+        filtros = dict(atual.filtros or {})
+        snapshot = _calcular_indicadores(
+            sessao,
+            inicio=filtros.get("inicio", ""),
+            fim=filtros.get("fim", ""),
+            categoria=filtros.get("categoria", ""),
+            situacao=filtros.get("situacao", ""),
+        )
+        chave_openai = (
+            app.state.config_dados.openai_api_key.get_secret_value()
+            if cfg.agente_ativo and app.state.config_dados.openai_api_key is not None
+            else ""
+        )
+        resultado_minuta = gerar_minuta_portal_rf08(
+            snapshot,
+            periodo_inicio=atual.periodo_inicio,
+            periodo_fim=atual.periodo_fim,
+            filtros=filtros,
+            modelo=cfg.agente_modelo,
+            openai_api_key=chave_openai,
+            timeout=cfg.agente_timeout,
+            provedor_minuta=app.state.provedor_minuta,
+        )
+        novo = RelatorioGerencial(
+            identificador=atual.identificador,
+            versao=atual.versao + 1,
+            periodo_inicio=atual.periodo_inicio,
+            periodo_fim=atual.periodo_fim,
+            filtros=filtros,
+            versao_dados=str(snapshot["data_version"]),
+            indicadores=snapshot,
+            fontes=_fontes_relatorio_gerencial(snapshot, filtros),
+            minuta=resultado_minuta.minuta.texto,
+            modelo=resultado_minuta.modelo,
+            versao_prompt=resultado_minuta.versao_prompt,
+            criado_por=usuario.id,
+        )
+        sessao.add(novo)
+        sessao.flush()
+        RepositorioAuditoria(sessao).registrar_evento(
+            NovoEventoAuditoria(
+                protocolo=f"relatorio:{identificador}",
+                etapa="reprocessar_relatorio",
+                status=StatusEtapa.CONCLUIDA,
+                modelo=resultado_minuta.modelo,
+                versao_prompt=resultado_minuta.versao_prompt,
+                autor_id=usuario.id,
+                detalhes={"versao": novo.versao, "rf08_origem": resultado_minuta.origem},
+            )
+        )
+        notificar_equipe(
+            sessao,
+            tipo="relatorio_reprocessado",
+            titulo=f"Relatório reprocessado · {identificador}",
+            mensagem=f"{usuario.nome} gerou a versão {novo.versao} do relatório {identificador} com indicadores atualizados.",
+            link=f"#/relatorio/{identificador}",
+            protocolo=identificador,
+            excluir_usuario_id=usuario.id,
+        )
+        return _serializar_relatorio(novo, sessao)
+
+    # --- Notificações individuais por usuário ---
+
+    @app.get("/api/notificacoes")
+    def obter_notificacoes(
+        apenas_nao_lidas: bool = False,
+        limite: int = Query(default=50, ge=1, le=100),
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        return listar_notificacoes(
+            sessao,
+            usuario.id,
+            apenas_nao_lidas=apenas_nao_lidas,
+            limite=limite,
+        )
+
+    @app.post("/api/notificacoes/{notificacao_id}/lida")
+    def ler_notificacao(
+        notificacao_id: int,
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        item = marcar_notificacao_lida(sessao, usuario.id, notificacao_id)
+        if item is None:
+            raise APIError(404, "Notificação não encontrada.")
+        resumo = listar_notificacoes(sessao, usuario.id, apenas_nao_lidas=True, limite=1)
+        return {"item": serializar_notificacao(item), "unread_count": resumo["unread_count"]}
+
+    @app.post("/api/notificacoes/lidas")
+    def ler_todas_notificacoes(
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        marcadas = marcar_todas_lidas(sessao, usuario.id)
+        return {"updated": marcadas, "unread_count": 0}
 
     # --- Frontend estático ---
 

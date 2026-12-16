@@ -1,18 +1,18 @@
-hop.{$PUBLIC_DOMAIN:35.255.62.107.sslip.io} {
+hop.{$PUBLIC_DOMAIN:seduc.local} {
 	basic_auth {
 		{$UI_AUTH_USER:seduc} {$UI_AUTH_HASH}
 	}
 	reverse_proxy hop-web:8080
 }
 
-spark.{$PUBLIC_DOMAIN:35.255.62.107.sslip.io} {
+spark.{$PUBLIC_DOMAIN:seduc.local} {
 	basic_auth {
 		{$UI_AUTH_USER:seduc} {$UI_AUTH_HASH}
 	}
 	reverse_proxy spark-master:8080
 }
 
-silo.{$PUBLIC_DOMAIN:35.255.62.107.sslip.io} {
+silo.{$PUBLIC_DOMAIN:seduc.local} {
 	reverse_proxy silo:9001
 }
 

@@ -47,11 +47,12 @@ def _pdf_e_textual(conteudo: bytes, min_chars_por_pagina: int) -> bool:
         with pymupdf.open(stream=conteudo, filetype="pdf") as doc:
             if doc.page_count == 0:
                 raise ErroValidacaoEntrada("Arquivo PDF sem paginas.")
-            paginas_amostra = min(doc.page_count, 3)
-            total_chars = sum(
-                len(doc[idx].get_text("text").strip()) for idx in range(paginas_amostra)
-            )
-            return (total_chars / paginas_amostra) >= min_chars_por_pagina
+            if doc.page_count <= 3:
+                indices = list(range(doc.page_count))
+            else:
+                indices = sorted({0, 1, 2, doc.page_count // 2, doc.page_count - 1})
+            total_chars = sum(len(doc[idx].get_text("text").strip()) for idx in indices)
+            return (total_chars / len(indices)) >= min_chars_por_pagina
     except ImportError:
         # Sem PyMuPDF no ambiente minimo, verifica ocorrencia basica de operadores de texto PDF
         return b"/Font" in conteudo and (b"BT" in conteudo or b"Tj" in conteudo)

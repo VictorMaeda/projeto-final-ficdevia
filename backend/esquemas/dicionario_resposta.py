@@ -70,6 +70,34 @@ class DicionarioResposta(BaseModel):
         )
 
 
+_CAMPOS_PUBLICOS_FONTE = ("id", "title", "titulo", "url", "origem", "tipo", "secao", "pagina", "versao")
+
+
+def sanitizar_fontes_publicas(fontes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Remove metadados internos (URIs Silo, hashes e flags de PII) antes de expor ao cidadao."""
+    seguras: list[dict[str, Any]] = []
+    for item in fontes:
+        if not isinstance(item, dict):
+            continue
+        limpa: dict[str, Any] = {}
+        for chave in _CAMPOS_PUBLICOS_FONTE:
+            valor = item.get(chave)
+            if valor is None or valor == "":
+                continue
+            if chave == "url":
+                url_str = str(valor).strip()
+                if not url_str.startswith(("https://", "http://", "/api/acervo/", "#/")):
+                    continue
+                limpa["url"] = url_str
+            else:
+                limpa[chave] = valor
+        if "titulo" not in limpa and "title" not in limpa and item.get("nome_arquivo"):
+            limpa["titulo"] = str(item["nome_arquivo"])
+        if limpa:
+            seguras.append(limpa)
+    return seguras
+
+
 class RespostaPublica(BaseModel):
     protocolo: str
     categoria: CodigoServico
@@ -95,6 +123,6 @@ class RespostaPublica(BaseModel):
             resultado=dicionario.resultado_proposto,
             resposta_final=texto_final,
             pendencias=list(dicionario.pendencias),
-            fontes=list(dicionario.fontes),
+            fontes=sanitizar_fontes_publicas(dicionario.fontes),
             aprovada_em=dicionario.revisao.data_revisao,
         )

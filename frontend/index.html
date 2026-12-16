@@ -2,15 +2,19 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1b327b">
   <meta name="description" content="Portal de atendimento educacional da SEDUC-MT: serviços, solicitações, documentos e acompanhamento.">
   <title>SEDUC Atende · Atendimento educacional</title>
-  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/favicon.svg?v=3" type="image/svg+xml">
+  <link rel="icon" href="/assets/favicon-light.png?v=3" type="image/png" sizes="64x64">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=3" sizes="180x180">
+  <link rel="stylesheet" href="/assets/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/assets/css/styles.css">
-  <link rel="stylesheet" href="/assets/css/responsive.css">
   <link rel="stylesheet" href="/assets/css/typography.css">
   <link rel="stylesheet" href="/assets/css/auth.css">
+  <link rel="stylesheet" href="/assets/css/responsive.css">
+  <script defer src="/assets/vendor/leaflet/leaflet.js"></script>
   <script type="module" src="/assets/js/app.js"></script>
 </head>
 <body>
@@ -19,6 +23,7 @@
   <div class="mobile-backdrop" id="mobile-backdrop"></div>
   <div class="workspace">
     <header class="topbar" id="topbar"></header>
+    <div id="service-status-region" class="service-status-region" role="region" aria-label="Status dos serviços"></div>
     <main id="main" tabindex="-1"><div class="initial-loading"><span class="spinner"></span> Carregando…</div></main>
     <footer class="footer"><span><a href="#/inicio">SEDUC Atende</a> <span class="footer-dot">·</span> Secretaria de Estado de Educação de Mato Grosso</span><a href="#topbar" data-scroll-to="topbar">Voltar ao topo ↑</a></footer>
   </div>

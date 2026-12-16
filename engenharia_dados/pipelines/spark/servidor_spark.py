@@ -1,5 +1,7 @@
 # Servidor HTTP interno no container spark-master para acionamento sincrono pelo Worker/Apache Hop
+import hmac
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -79,13 +81,33 @@ class HandlerSparkRunner(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(corpo)
 
+    def _autenticado(self) -> bool:
+        esperado = os.environ.get("WORKER_AUTH_TOKEN", "").strip()
+        if not esperado:
+            return True
+        recebido = (self.headers.get("X-Worker-Token") or "").strip()
+        if not recebido:
+            auth = (self.headers.get("Authorization") or "").strip()
+            if auth.lower().startswith("bearer "):
+                recebido = auth[7:].strip()
+        return bool(recebido) and hmac.compare_digest(recebido, esperado)
+
     def do_GET(self) -> None:
         if self.path == "/health":
             self._responder(200, {"status": "ok"})
             return
-        self._executar_requisicao({})
+        if self.path.startswith("/executar/"):
+            self._responder(405, {"erro": "Use POST para acionar jobs Spark."})
+            return
+        self._responder(404, {"erro": "Rota nao encontrada"})
 
     def do_POST(self) -> None:
+        if not self.path.startswith("/executar/"):
+            self._responder(404, {"erro": "Rota nao encontrada"})
+            return
+        if not self._autenticado():
+            self._responder(401, {"erro": "Token de autenticacao do runner Spark invalido ou ausente."})
+            return
         tamanho = int(self.headers.get("Content-Length", "0") or 0)
         payload: dict[str, Any] = {}
         if tamanho > 0:
@@ -97,9 +119,6 @@ class HandlerSparkRunner(BaseHTTPRequestHandler):
         self._executar_requisicao(payload)
 
     def _executar_requisicao(self, payload: dict[str, Any]) -> None:
-        if not self.path.startswith("/executar/"):
-            self._responder(404, {"erro": "Rota nao encontrada"})
-            return
         nome_job = self.path.removeprefix("/executar/").strip("/")
         try:
             self._responder(200, _executar_job_spark(nome_job, payload))
@@ -110,8 +129,9 @@ class HandlerSparkRunner(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    servidor = ThreadingHTTPServer(("0.0.0.0", 8091), HandlerSparkRunner)
-    print("Runner Spark HTTP ouvindo em 0.0.0.0:8091")
+    bind_host = os.environ.get("WORKER_BIND_HOST", "0.0.0.0")
+    servidor = ThreadingHTTPServer((bind_host, 8091), HandlerSparkRunner)
+    print(f"Runner Spark HTTP ouvindo em {bind_host}:8091")
     servidor.serve_forever()
 
 

@@ -1,5 +1,7 @@
 # Servidor HTTP interno leve para acionamento de etapas pelo Apache Hop (sem acoplamento de socket Docker)
+import hmac
 import json
+import os
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -50,9 +52,15 @@ def _resolver_acervo_dir() -> Path:
 def _acionar_spark(nome_job: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     import httpx
 
+    headers: dict[str, str] = {}
+    token = os.environ.get("WORKER_AUTH_TOKEN", "").strip()
+    if token:
+        headers["X-Worker-Token"] = token
+
     resp = httpx.post(
         f"{SPARK_RUNNER_URL}/executar/{nome_job}",
         json=payload or {},
+        headers=headers,
         timeout=600.0,
     )
     resp.raise_for_status()
@@ -198,29 +206,47 @@ class HandlerWorkerDados(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(corpo)
 
+    def _autenticado(self) -> bool:
+        esperado = os.environ.get("WORKER_AUTH_TOKEN", "").strip()
+        if not esperado:
+            return True
+        recebido = (self.headers.get("X-Worker-Token") or "").strip()
+        if not recebido:
+            auth = (self.headers.get("Authorization") or "").strip()
+            if auth.lower().startswith("bearer "):
+                recebido = auth[7:].strip()
+        return bool(recebido) and hmac.compare_digest(recebido, esperado)
+
     def do_GET(self) -> None:
         if self.path == "/health":
             self._responder(200, {"status": "ok"})
             return
         if self.path.startswith("/executar/"):
-            etapa = self.path.removeprefix("/executar/").strip("/")
-            try:
-                self._responder(200, _executar_etapa(etapa))
-            except KeyError as exc:
-                self._responder(404, {"erro": str(exc)})
-            except Exception as exc:
-                traceback.print_exc()
-                self._responder(500, {"erro": f"{type(exc).__name__}: {exc}"})
+            self._responder(405, {"erro": "Use POST para acionar execucoes do worker."})
             return
         self._responder(404, {"erro": "Rota nao encontrada"})
 
     def do_POST(self) -> None:
-        self.do_GET()
+        if not self.path.startswith("/executar/"):
+            self._responder(404, {"erro": "Rota nao encontrada"})
+            return
+        if not self._autenticado():
+            self._responder(401, {"erro": "Token de autenticacao do worker invalido ou ausente."})
+            return
+        etapa = self.path.removeprefix("/executar/").strip("/")
+        try:
+            self._responder(200, _executar_etapa(etapa))
+        except KeyError as exc:
+            self._responder(404, {"erro": str(exc)})
+        except Exception as exc:
+            traceback.print_exc()
+            self._responder(500, {"erro": f"{type(exc).__name__}: {exc}"})
 
 
 def main() -> None:
-    servidor = ThreadingHTTPServer(("0.0.0.0", 8090), HandlerWorkerDados)
-    print("Worker de Engenharia de Dados ouvindo em 0.0.0.0:8090")
+    bind_host = os.environ.get("WORKER_BIND_HOST", "0.0.0.0")
+    servidor = ThreadingHTTPServer((bind_host, 8090), HandlerWorkerDados)
+    print(f"Worker de Engenharia de Dados ouvindo em {bind_host}:8090")
     servidor.serve_forever()
 
 

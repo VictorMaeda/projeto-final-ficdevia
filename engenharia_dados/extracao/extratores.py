@@ -3,6 +3,7 @@ import csv
 from dataclasses import dataclass, field
 from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -19,6 +20,57 @@ _RE_SECAO_NORMATIVA = re.compile(
     re.IGNORECASE,
 )
 _RE_PLACEHOLDER_JS = re.compile(r"\[DD/MM/AAAA\]")
+_WHISPER_MODEL_CACHE: Any = None
+
+
+def _obter_whisper_local() -> Any:
+    global _WHISPER_MODEL_CACHE
+    if _WHISPER_MODEL_CACHE is None:
+        from faster_whisper import WhisperModel
+
+        _WHISPER_MODEL_CACHE = WhisperModel("base", device="cpu", compute_type="int8")
+    return _WHISPER_MODEL_CACHE
+
+
+def _mascarar_pii_json(
+    valor: Any,
+    *,
+    preservar_institucional: bool = False,
+) -> tuple[Any, bool, list[str]]:
+    if isinstance(valor, str):
+        info = mascarar_pii(valor, preservar_institucional=preservar_institucional)
+        return info.texto_mascarado, info.pii_detectado, list(info.tipos_detectados)
+    if isinstance(valor, list):
+        lista: list[Any] = []
+        detectado = False
+        tipos: list[str] = []
+        for item in valor:
+            novo, det, ts = _mascarar_pii_json(
+                item, preservar_institucional=preservar_institucional
+            )
+            lista.append(novo)
+            if det:
+                detectado = True
+                for t in ts:
+                    if t not in tipos:
+                        tipos.append(t)
+        return lista, detectado, tipos
+    if isinstance(valor, dict):
+        dicionario: dict[Any, Any] = {}
+        detectado = False
+        tipos = []
+        for k, v in valor.items():
+            novo, det, ts = _mascarar_pii_json(
+                v, preservar_institucional=preservar_institucional
+            )
+            dicionario[k] = novo
+            if det:
+                detectado = True
+                for t in ts:
+                    if t not in tipos:
+                        tipos.append(t)
+        return dicionario, detectado, tipos
+    return valor, False, []
 
 
 @dataclass(frozen=True)
@@ -85,6 +137,7 @@ def _finalizar_resultado(
     tabelas: list[dict[str, Any]] | None = None,
     avisos: list[str] | None = None,
     aplicar_mascara_pii: bool = False,
+    preservar_institucional: bool = False,
     modelo: str | None = None,
     versao_prompt: str | None = None,
     duracao_ms: int | None = None,
@@ -104,12 +157,39 @@ def _finalizar_resultado(
         )
         for el in elementos
     ]
+    tabelas_limpas = list(_limpar_nul_json(tabelas) if tabelas else [])
     texto_bruto = "\n\n".join(el.conteudo_texto for el in elementos_limpos if el.conteudo_texto.strip())
-    info_pii = mascarar_pii(texto_bruto)
-    if aplicar_mascara_pii and info_pii.pii_detectado:
-        elementos_finais = []
+    info_pii = mascarar_pii(texto_bruto, preservar_institucional=preservar_institucional)
+    pii_detectado = info_pii.pii_detectado
+    tipos_pii = list(info_pii.tipos_detectados)
+
+    tabelas_mascaradas, det_tab, tipos_tab = _mascarar_pii_json(
+        tabelas_limpas, preservar_institucional=preservar_institucional
+    )
+    if det_tab:
+        pii_detectado = True
+        for t in tipos_tab:
+            if t not in tipos_pii:
+                tipos_pii.append(t)
+
+    elementos_finais: list[ElementoExtraido] = []
+    if aplicar_mascara_pii:
         for el in elementos_limpos:
-            texto_seguro = mascarar_pii(el.conteudo_texto).texto_mascarado
+            info_el = mascarar_pii(
+                el.conteudo_texto, preservar_institucional=preservar_institucional
+            )
+            texto_seguro = info_el.texto_mascarado
+            dados_tab_seguros = el.dados_tabela_json
+            det_el_tab = False
+            if dados_tab_seguros is not None:
+                dados_tab_seguros, det_el_tab, tipos_el_tab = _mascarar_pii_json(
+                    dados_tab_seguros, preservar_institucional=preservar_institucional
+                )
+                if det_el_tab:
+                    pii_detectado = True
+                    for t in tipos_el_tab:
+                        if t not in tipos_pii:
+                            tipos_pii.append(t)
             elementos_finais.append(
                 ElementoExtraido(
                     ordem=el.ordem,
@@ -118,28 +198,42 @@ def _finalizar_resultado(
                     elemento_hash=_hash_elemento(
                         texto_seguro,
                         f"{el.ordem}:{el.pagina}:{el.linha_inicio}",
-                    ),
+                    )
+                    if (info_el.pii_detectado or det_el_tab)
+                    else el.elemento_hash,
                     secao_hierarquia=el.secao_hierarquia,
                     pagina=el.pagina,
                     linha_inicio=el.linha_inicio,
                     linha_fim=el.linha_fim,
-                    dados_tabela_json=el.dados_tabela_json,
+                    dados_tabela_json=dados_tab_seguros,
                     metadados_origem=el.metadados_origem,
                 )
             )
         texto_final = info_pii.texto_mascarado
+        tabelas_finais = tabelas_mascaradas
     else:
+        for el in elementos_limpos:
+            if el.dados_tabela_json is not None:
+                _, det_el_tab, tipos_el_tab = _mascarar_pii_json(
+                    el.dados_tabela_json, preservar_institucional=preservar_institucional
+                )
+                if det_el_tab:
+                    pii_detectado = True
+                    for t in tipos_el_tab:
+                        if t not in tipos_pii:
+                            tipos_pii.append(t)
         elementos_finais = elementos_limpos
         texto_final = texto_bruto
+        tabelas_finais = tabelas_limpas
 
     return ResultadoExtracao(
         formato=formato,
         metodo_extracao=metodo,
         elementos=elementos_finais,
         texto_consolidado=texto_final,
-        tabelas=list(_limpar_nul_json(tabelas) if tabelas else []),
-        pii_detectado=info_pii.pii_detectado,
-        tipos_pii=list(info_pii.tipos_detectados),
+        tabelas=tabelas_finais,
+        pii_detectado=pii_detectado,
+        tipos_pii=tipos_pii,
         avisos=list(avisos or []),
         modelo_utilizado=modelo,
         versao_prompt=versao_prompt,
@@ -341,7 +435,13 @@ def _extrair_json_portal_mt(
                 secao_hierarquia=f"Informacoes / {titulo}"[:250],
                 conteudo_texto=conteudo_el,
                 elemento_hash=_hash_elemento(conteudo_el, f"{nome_arquivo}:info:{idx_info}"),
-                metadados_origem={"arquivo": nome_arquivo, "slug": slug, "bloco": "info", "titulo": titulo},
+                metadados_origem={
+                    "arquivo": nome_arquivo,
+                    "slug": slug,
+                    "bloco": "info",
+                    "titulo": titulo,
+                    "id_estrutural": f"info:{idx_info}",
+                },
             )
         )
 
@@ -359,7 +459,13 @@ def _extrair_json_portal_mt(
                 secao_hierarquia=f"Como Acessar / {step_nome}"[:250],
                 conteudo_texto=conteudo_el,
                 elemento_hash=_hash_elemento(conteudo_el, f"{nome_arquivo}:step:{idx_step}"),
-                metadados_origem={"arquivo": nome_arquivo, "slug": slug, "bloco": "steps", "canal": canal},
+                metadados_origem={
+                    "arquivo": nome_arquivo,
+                    "slug": slug,
+                    "bloco": "steps",
+                    "canal": canal,
+                    "id_estrutural": f"step:{idx_step}",
+                },
             )
         )
 
@@ -408,6 +514,7 @@ def _extrair_json_portal_mt(
                         "slug": slug,
                         "bloco": "departmentSections",
                         "municipio": cidade,
+                        "id_estrutural": f"unidades:{cidade}:{offset}",
                     },
                 )
             )
@@ -510,7 +617,7 @@ def _extrair_pdf_textual(conteudo: bytes, nome_arquivo: str) -> tuple[list[Eleme
             pag_1based = num_pag + 1
             texto_pag = pagina.get_text("text")
             blocos = [b.strip() for b in re.split(r"\n\s*\n", texto_pag) if b.strip()]
-            for bloco in blocos:
+            for idx_bloco, bloco in enumerate(blocos, start=1):
                 primeira_linha = bloco.splitlines()[0].strip()
                 if _RE_SECAO_NORMATIVA.match(primeira_linha):
                     secao_atual = primeira_linha[:250]
@@ -521,8 +628,12 @@ def _extrair_pdf_textual(conteudo: bytes, nome_arquivo: str) -> tuple[list[Eleme
                         secao_hierarquia=secao_atual,
                         pagina=pag_1based,
                         conteudo_texto=bloco,
-                        elemento_hash=_hash_elemento(bloco, f"{nome_arquivo}:pag:{pag_1based}:{len(elementos)+1}"),
-                        metadados_origem={"arquivo": nome_arquivo, "pagina": pag_1based},
+                        elemento_hash=_hash_elemento(bloco, f"{nome_arquivo}:pag:{pag_1based}:{idx_bloco}"),
+                        metadados_origem={
+                            "arquivo": nome_arquivo,
+                            "pagina": pag_1based,
+                            "id_estrutural": f"pag:{pag_1based}:bloco:{idx_bloco}",
+                        },
                     )
                 )
 
@@ -540,10 +651,12 @@ def _extrair_pdf_digitalizado(
     conteudo: bytes,
     nome_arquivo: str,
     config: ConfiguracaoDados,
+    *,
+    aplicar_mascara_pii: bool = False,
+    preservar_institucional: bool = False,
 ) -> ResultadoExtracao:
     import pymupdf
     from PIL import Image
-    import pytesseract
 
     elementos: list[ElementoExtraido] = []
     avisos: list[str] = []
@@ -551,32 +664,50 @@ def _extrair_pdf_digitalizado(
     modelo_usado: str | None = None
     versao_prompt: str | None = None
     duracao_total_ms = 0
-    metodo = "ocr_tesseract"
+    provedor_ocr = (config.extraction_ocr_provider or "auto").strip().lower()
+    metodo = "openai_vision" if provedor_ocr == "openai" else "ocr_tesseract"
 
     with pymupdf.open(stream=conteudo, filetype="pdf") as doc:
         for num_pag in range(doc.page_count):
             pag_1based = num_pag + 1
             pix = doc[num_pag].get_pixmap(dpi=150)
             img_bytes = pix.tobytes("png")
-            imagem = Image.open(BytesIO(img_bytes))
-            texto_ocr = pytesseract.image_to_string(imagem, lang="por").strip()
+            texto_ocr = ""
 
-            usar_vision = (
-                config.extraction_ocr_provider == "openai"
-                or (
-                    config.extraction_ocr_provider == "auto"
-                    and len(texto_ocr) < config.extraction_ocr_min_chars_per_page
-                    and adaptador_openai.disponivel
-                )
+            if provedor_ocr != "openai":
+                try:
+                    import pytesseract
+
+                    imagem = Image.open(BytesIO(img_bytes))
+                    texto_ocr = pytesseract.image_to_string(imagem, lang="por").strip()
+                except Exception as exc:
+                    if provedor_ocr == "tesseract" or not adaptador_openai.disponivel:
+                        avisos.append(
+                            f"Pagina {pag_1based}: OCR local indisponivel ({type(exc).__name__})."
+                        )
+
+            usar_vision = provedor_ocr == "openai" or (
+                provedor_ocr == "auto"
+                and len(texto_ocr) < config.extraction_ocr_min_chars_per_page
+                and adaptador_openai.disponivel
             )
             if usar_vision:
-                resp = adaptador_openai.ocr_imagem_pagina(img_bytes, pag_1based)
-                if resp.conteudo:
-                    texto_ocr = resp.conteudo
-                    metodo = "ocr_tesseract_e_openai_vision"
-                    modelo_usado = resp.modelo
-                    versao_prompt = resp.versao_prompt
-                    duracao_total_ms += resp.duracao_ms
+                if adaptador_openai.disponivel:
+                    resp = adaptador_openai.ocr_imagem_pagina(img_bytes, pag_1based)
+                    if resp.conteudo:
+                        texto_ocr = resp.conteudo
+                        metodo = (
+                            "openai_vision"
+                            if provedor_ocr == "openai"
+                            else "ocr_tesseract_e_openai_vision"
+                        )
+                        modelo_usado = resp.modelo
+                        versao_prompt = resp.versao_prompt
+                        duracao_total_ms += resp.duracao_ms
+                else:
+                    avisos.append(
+                        f"Pagina {pag_1based}: OPENAI_API_KEY ausente para OCR via OpenAI Vision."
+                    )
 
             if not texto_ocr:
                 avisos.append(f"Pagina {pag_1based} sem texto legivel apos OCR.")
@@ -589,7 +720,12 @@ def _extrair_pdf_digitalizado(
                     pagina=pag_1based,
                     conteudo_texto=texto_ocr,
                     elemento_hash=_hash_elemento(texto_ocr, f"{nome_arquivo}:ocr:{pag_1based}"),
-                    metadados_origem={"arquivo": nome_arquivo, "pagina": pag_1based, "ocr": metodo},
+                    metadados_origem={
+                        "arquivo": nome_arquivo,
+                        "pagina": pag_1based,
+                        "ocr": metodo,
+                        "id_estrutural": f"ocr:pag:{pag_1based}",
+                    },
                 )
             )
 
@@ -598,6 +734,8 @@ def _extrair_pdf_digitalizado(
         metodo=metodo,
         elementos=elementos,
         avisos=avisos,
+        aplicar_mascara_pii=aplicar_mascara_pii,
+        preservar_institucional=preservar_institucional,
         modelo=modelo_usado,
         versao_prompt=versao_prompt,
         duracao_ms=duracao_total_ms or None,
@@ -608,6 +746,9 @@ def _extrair_audio(
     conteudo: bytes,
     nome_arquivo: str,
     config: ConfiguracaoDados,
+    *,
+    aplicar_mascara_pii: bool = False,
+    preservar_institucional: bool = False,
 ) -> ResultadoExtracao:
     adaptador_openai = AdaptadorOpenAI(config)
     usar_openai = config.extraction_audio_provider == "openai" or (
@@ -628,20 +769,29 @@ def _extrair_audio(
             formato=FormatoEntrada.AUDIO.value,
             metodo="openai_whisper",
             elementos=[elemento] if texto else [],
+            aplicar_mascara_pii=aplicar_mascara_pii,
+            preservar_institucional=preservar_institucional,
             modelo=resp.modelo,
             versao_prompt=resp.versao_prompt,
             duracao_ms=resp.duracao_ms,
         )
 
-    from faster_whisper import WhisperModel
-
     sufixo = Path(nome_arquivo).suffix or ".wav"
-    with tempfile.NamedTemporaryFile(suffix=sufixo, delete=True) as tmp:
-        tmp.write(conteudo)
-        tmp.flush()
-        modelo = WhisperModel("base", device="cpu", compute_type="int8")
-        segmentos, _ = modelo.transcribe(tmp.name, language="pt")
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=sufixo, delete=False) as tmp:
+            tmp.write(conteudo)
+            tmp.flush()
+            tmp_path = tmp.name
+        modelo = _obter_whisper_local()
+        segmentos, _ = modelo.transcribe(tmp_path, language="pt")
         texto = " ".join(seg.text.strip() for seg in segmentos).strip()
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
     elemento = ElementoExtraido(
         ordem=1,
@@ -654,6 +804,8 @@ def _extrair_audio(
         formato=FormatoEntrada.AUDIO.value,
         metodo="faster_whisper_local",
         elementos=[elemento] if texto else [],
+        aplicar_mascara_pii=aplicar_mascara_pii,
+        preservar_institucional=preservar_institucional,
         modelo="faster-whisper-base",
     )
 
@@ -688,7 +840,7 @@ def _extrair_html(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
     secao_atual: str | None = None
     textos_vistos: set[str] = set()
 
-    for tag in alvo.find_all(["h1", "h2", "h3", "h4", "p", "li", "article"]):
+    for idx_tag, tag in enumerate(alvo.find_all(["h1", "h2", "h3", "h4", "p", "li", "article"]), start=1):
         if tag.name == "article" and tag.find(["h1", "h2", "h3", "h4", "p", "li"]):
             continue
         texto = " ".join(tag.get_text(" ", strip=True).split())
@@ -703,12 +855,16 @@ def _extrair_html(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
                 tipo_elemento="html_secao" if tag.name.startswith("h") else "html_bloco",
                 secao_hierarquia=secao_atual,
                 conteudo_texto=texto,
-                elemento_hash=_hash_elemento(texto, f"{nome_arquivo}:html:{len(elementos)+1}"),
-                metadados_origem={"arquivo": nome_arquivo, "tag": tag.name},
+                elemento_hash=_hash_elemento(texto, f"{nome_arquivo}:html:{idx_tag}"),
+                metadados_origem={
+                    "arquivo": nome_arquivo,
+                    "tag": tag.name,
+                    "id_estrutural": f"html:{tag.name}:{idx_tag}",
+                },
             )
         )
 
-    for bloco_jca in alvo.select(".journal-content-article"):
+    for idx_jca, bloco_jca in enumerate(alvo.select(".journal-content-article"), start=1):
         texto_jca = " ".join(bloco_jca.get_text(" ", strip=True).split())
         if not texto_jca or len(texto_jca) < 30:
             continue
@@ -724,8 +880,12 @@ def _extrair_html(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
                     tipo_elemento="html_bloco",
                     secao_hierarquia=secao_atual,
                     conteudo_texto=texto_jca,
-                    elemento_hash=_hash_elemento(texto_jca, f"{nome_arquivo}:jca:{len(elementos)+1}"),
-                    metadados_origem={"arquivo": nome_arquivo, "tag": "journal-content-article"},
+                    elemento_hash=_hash_elemento(texto_jca, f"{nome_arquivo}:jca:{idx_jca}"),
+                    metadados_origem={
+                        "arquivo": nome_arquivo,
+                        "tag": "journal-content-article",
+                        "id_estrutural": f"html:jca:{idx_jca}",
+                    },
                 )
             )
 
@@ -747,6 +907,7 @@ def extrair_conteudo_multiformato(
     formato: str,
     *,
     mascarar_pii_nos_elementos: bool = False,
+    preservar_institucional: bool = False,
     config: ConfiguracaoDados | None = None,
 ) -> ResultadoExtracao:
     """Roteia o arquivo para o extrator adequado ao formato preservando proveniencia (RF02/RF03)."""
@@ -759,6 +920,7 @@ def extrair_conteudo_multiformato(
             metodo="texto_direto",
             elementos=elementos,
             aplicar_mascara_pii=mascarar_pii_nos_elementos,
+            preservar_institucional=preservar_institucional,
         )
 
     if formato == FormatoEntrada.CSV.value:
@@ -770,6 +932,7 @@ def extrair_conteudo_multiformato(
             tabelas=tabelas,
             avisos=avisos,
             aplicar_mascara_pii=mascarar_pii_nos_elementos,
+            preservar_institucional=preservar_institucional,
         )
 
     if formato == FormatoEntrada.XLSX.value:
@@ -781,6 +944,7 @@ def extrair_conteudo_multiformato(
             tabelas=tabelas,
             avisos=avisos,
             aplicar_mascara_pii=mascarar_pii_nos_elementos,
+            preservar_institucional=preservar_institucional,
         )
 
     if formato == FormatoEntrada.JSON.value:
@@ -791,6 +955,7 @@ def extrair_conteudo_multiformato(
             elementos=elementos,
             tabelas=tabelas,
             aplicar_mascara_pii=mascarar_pii_nos_elementos,
+            preservar_institucional=preservar_institucional,
         )
 
     if formato == FormatoEntrada.DOCX.value:
@@ -801,6 +966,7 @@ def extrair_conteudo_multiformato(
             elementos=elementos,
             tabelas=tabelas,
             aplicar_mascara_pii=mascarar_pii_nos_elementos,
+            preservar_institucional=preservar_institucional,
         )
 
     if formato == FormatoEntrada.PDF_TEXTUAL.value:
@@ -811,37 +977,26 @@ def extrair_conteudo_multiformato(
             elementos=elementos,
             tabelas=tabelas,
             aplicar_mascara_pii=mascarar_pii_nos_elementos,
+            preservar_institucional=preservar_institucional,
         )
 
     if formato == FormatoEntrada.PDF_DIGITALIZADO.value:
-        res = _extrair_pdf_digitalizado(conteudo, nome_arquivo, cfg)
-        if mascarar_pii_nos_elementos and res.pii_detectado:
-            return _finalizar_resultado(
-                formato=res.formato,
-                metodo=res.metodo_extracao,
-                elementos=res.elementos,
-                avisos=res.avisos,
-                aplicar_mascara_pii=True,
-                modelo=res.modelo_utilizado,
-                versao_prompt=res.versao_prompt,
-                duracao_ms=res.duracao_modelo_ms,
-            )
-        return res
+        return _extrair_pdf_digitalizado(
+            conteudo,
+            nome_arquivo,
+            cfg,
+            aplicar_mascara_pii=mascarar_pii_nos_elementos,
+            preservar_institucional=preservar_institucional,
+        )
 
     if formato == FormatoEntrada.AUDIO.value:
-        res = _extrair_audio(conteudo, nome_arquivo, cfg)
-        if mascarar_pii_nos_elementos and res.pii_detectado:
-            return _finalizar_resultado(
-                formato=res.formato,
-                metodo=res.metodo_extracao,
-                elementos=res.elementos,
-                avisos=res.avisos,
-                aplicar_mascara_pii=True,
-                modelo=res.modelo_utilizado,
-                versao_prompt=res.versao_prompt,
-                duracao_ms=res.duracao_modelo_ms,
-            )
-        return res
+        return _extrair_audio(
+            conteudo,
+            nome_arquivo,
+            cfg,
+            aplicar_mascara_pii=mascarar_pii_nos_elementos,
+            preservar_institucional=preservar_institucional,
+        )
 
     if formato == "html":
         elementos, tabelas, avisos = _extrair_html(conteudo, nome_arquivo)
@@ -852,6 +1007,7 @@ def extrair_conteudo_multiformato(
             tabelas=tabelas,
             avisos=avisos,
             aplicar_mascara_pii=mascarar_pii_nos_elementos,
+            preservar_institucional=preservar_institucional,
         )
 
     raise ValueError(f"Formato sem extrator registrado: '{formato}'.")
