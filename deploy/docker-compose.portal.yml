@@ -23,6 +23,7 @@ services:
       SILO_ENDPOINT: http://seduc-silo:9000
       AGENTE_MODELO: ${AGENTE_MODELO:-gpt-6-luna}
       COOKIE_SEGURO: ${COOKIE_SEGURO:-true}
+      SUPERSET_URL: ${SUPERSET_URL:-https://superset.104.197.23.145.sslip.io}
     ports:
       - "${BIND_HOST:-127.0.0.1}:8000:8000"
     healthcheck:

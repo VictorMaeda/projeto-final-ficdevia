@@ -1,0 +1,176 @@
+dashboard_title: Ideb da rede estadual de Mato Grosso
+description: null
+css: null
+slug: seduc-ideb
+certified_by: null
+certification_details: null
+published: true
+uuid: 9efe4e8f-96ca-447c-8b99-8f9e31bfa43c
+position:
+  CHART-11:
+    children: []
+    id: CHART-11
+    meta:
+      chartId: 11
+      height: 55
+      sliceName: Resultados do Ideb com e sem nota por edição
+      uuid: 7b73839e-579f-4953-afa0-3cec06e70cb7
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    type: CHART
+  CHART-12:
+    children: []
+    id: CHART-12
+    meta:
+      chartId: 12
+      height: 55
+      sliceName: Resultados do Ideb publicados por etapa
+      uuid: 30897367-dc6e-43ff-a4e2-109cb2ec8883
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    type: CHART
+  DASHBOARD_VERSION_KEY: v2
+  GRID_ID:
+    children:
+    - ROW-0
+    id: GRID_ID
+    parents:
+    - ROOT_ID
+    type: GRID
+  HEADER_ID:
+    id: HEADER_ID
+    meta:
+      text: Ideb da rede estadual de Mato Grosso
+    type: HEADER
+  ROOT_ID:
+    children:
+    - GRID_ID
+    id: ROOT_ID
+    type: ROOT
+  ROW-0:
+    children:
+    - CHART-11
+    - CHART-12
+    id: ROW-0
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+metadata:
+  native_filter_configuration:
+  - id: NATIVE_FILTER-edicao
+    name: Edição do Ideb
+    filterType: filter_select
+    type: NATIVE_FILTER
+    targets:
+    - column:
+        name: edicao
+      datasetUuid: 0c913a59-cf12-426c-9ab4-a6821e9f0877
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    cascadeParentIds: []
+    controlValues:
+      multiSelect: true
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+  - id: NATIVE_FILTER-etapa
+    name: Etapa
+    filterType: filter_select
+    type: NATIVE_FILTER
+    targets:
+    - column:
+        name: etapa
+      datasetUuid: 0c913a59-cf12-426c-9ab4-a6821e9f0877
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    cascadeParentIds: []
+    controlValues:
+      multiSelect: true
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+  - id: NATIVE_FILTER-municipio
+    name: Município
+    filterType: filter_select
+    type: NATIVE_FILTER
+    targets:
+    - column:
+        name: municipio
+      datasetUuid: 0c913a59-cf12-426c-9ab4-a6821e9f0877
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    cascadeParentIds: []
+    controlValues:
+      multiSelect: true
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+  - id: NATIVE_FILTER-situacao
+    name: Situação da nota e da meta
+    filterType: filter_select
+    type: NATIVE_FILTER
+    targets:
+    - column:
+        name: situacao
+      datasetUuid: 0c913a59-cf12-426c-9ab4-a6821e9f0877
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    cascadeParentIds: []
+    controlValues:
+      multiSelect: true
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+  color_scheme: supersetColors
+  chart_configuration: {}
+  default_filters: '{}'
+  timed_refresh_immune_slices: []
+  expanded_slices: {}
+  refresh_frequency: 0
+  label_colors: {}
+  shared_label_colors: []
+  map_label_colors: {}
+  color_scheme_domain:
+  - '#1FA8C9'
+  - '#454E7C'
+  - '#5AC189'
+  - '#FF7F44'
+  - '#666666'
+  - '#E04355'
+  - '#FCC700'
+  - '#A868B7'
+  - '#3CCCCB'
+  - '#A38F79'
+  - '#8FD3E4'
+  - '#A1A6BD'
+  - '#ACE1C4'
+  - '#FEC0A1'
+  - '#B2B2B2'
+  - '#EFA1AA'
+  - '#FDE380'
+  - '#D3B3DA'
+  - '#9EE5E5'
+  - '#D1C6BC'
+  cross_filters_enabled: true
+version: 1.0.0

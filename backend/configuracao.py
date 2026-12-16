@@ -1,7 +1,7 @@
 # carrega configuracao do banco e do portal web pelo ambiente
 from functools import lru_cache
 
-from pydantic import Field, model_validator
+from pydantic import Field, HttpUrl, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _SENHAS_FRACAS_ADMIN = {
@@ -40,10 +40,25 @@ class Configuracao(BaseSettings):
     agente_modelo: str = Field(default="gpt-4o-mini", alias="AGENTE_MODELO")
     agente_limite_ferramentas: int = Field(default=6, ge=1, le=12, alias="AGENTE_LIMITE_FERRAMENTAS")
     agente_timeout: float = Field(default=25, ge=1, le=60, alias="AGENTE_TIMEOUT")
+    superset_url: str = Field(default="", alias="SUPERSET_URL")
+
+    @field_validator("superset_url")
+    @classmethod
+    def validar_origem_superset(cls, valor: str) -> str:
+        if not valor.strip():
+            return ""
+        url = HttpUrl(valor)
+        if url.username or url.password or url.path not in {None, "/"} or url.query or url.fragment:
+            raise ValueError("SUPERSET_URL deve conter somente a origem do Superset.")
+        return str(url).rstrip("/")
 
     @property
     def eh_producao(self) -> bool:
         return self.ambiente.strip().lower() in {"producao", "production", "prod"}
+
+    @property
+    def origem_superset(self) -> str:
+        return self.superset_url or ("" if self.eh_producao else "http://127.0.0.1:8088")
 
     @model_validator(mode="after")
     def validar_seguranca_producao(self) -> "Configuracao":

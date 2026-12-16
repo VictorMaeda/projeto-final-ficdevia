@@ -191,3 +191,11 @@ body.menu-open{overflow:hidden}
 .panel-head>div:first-child{min-width:0;flex:1}
 .section-head>div:first-child{min-width:0;flex:1}
 .detail-section,.form-section,.panel-body{overflow-wrap:anywhere}
+
+.superset-panel{margin-top:20px;overflow:hidden}
+.superset-selector{display:flex;flex-wrap:wrap;gap:8px;padding:14px 18px;border-bottom:1px solid var(--line);background:var(--surface-soft)}
+.superset-selector [aria-pressed="true"]{background:var(--highlight);color:var(--deep)}
+.superset-status{padding:18px;color:var(--muted);font-size:.875rem}
+.superset-retry{margin:0 18px 18px}
+.superset-retry[hidden]{display:none}
+.superset-mount iframe{display:block;width:100%;min-height:560px;height:75dvh;border:0}

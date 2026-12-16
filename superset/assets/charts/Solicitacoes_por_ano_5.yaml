@@ -1,0 +1,63 @@
+slice_name: Solicitações por ano
+description: Solicitações pela data de recebimento, agrupadas por ano em ordem cronológica.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  datasource: 1__table
+  viz_type: echarts_timeseries_bar
+  x_axis: ano_recebimento
+  metrics:
+  - expressionType: SIMPLE
+    column:
+      column_name: quantidade
+      type: BIGINT
+    aggregate: SUM
+    label: Solicitações
+    hasCustomLabel: true
+    optionName: metric_solicitacoes
+    sqlExpression: null
+  groupby: []
+  row_limit: 10000
+  time_range: No filter
+  granularity_sqla: dia_recebimento
+  orientation: vertical
+  show_value: true
+  show_legend: false
+  color_scheme: seduc_mt
+  x_axis_sort: name
+  x_axis_sort_asc: true
+  zoomable: false
+  xAxisLabelRotation: 0
+  y_axis_format: ',d'
+  truncateYAxis: false
+  adhoc_filters:
+  - expressionType: SIMPLE
+    subject: dia_recebimento
+    operator: IS NOT NULL
+    comparator: null
+    clause: WHERE
+    filterOptionName: com_dia_recebimento
+query_context: '{"datasource": {"id": 1, "type": "table"}, "force": false, "result_format":
+  "json", "result_type": "full", "form_data": {"datasource": "1__table", "viz_type":
+  "echarts_timeseries_bar", "x_axis": "ano_recebimento", "metrics": [{"expressionType":
+  "SIMPLE", "column": {"column_name": "quantidade", "type": "BIGINT"}, "aggregate":
+  "SUM", "label": "Solicita\u00e7\u00f5es", "hasCustomLabel": true, "optionName":
+  "metric_solicitacoes", "sqlExpression": null}], "groupby": [], "row_limit": 10000,
+  "time_range": "No filter", "granularity_sqla": "dia_recebimento", "orientation":
+  "vertical", "show_value": true, "show_legend": false, "color_scheme": "seduc_mt",
+  "x_axis_sort": "name", "x_axis_sort_asc": true, "zoomable": false, "xAxisLabelRotation":
+  0, "y_axis_format": ",d", "truncateYAxis": false, "adhoc_filters": [{"expressionType":
+  "SIMPLE", "subject": "dia_recebimento", "operator": "IS NOT NULL", "comparator":
+  null, "clause": "WHERE", "filterOptionName": "com_dia_recebimento"}]}, "queries":
+  [{"columns": ["ano_recebimento"], "metrics": [{"expressionType": "SIMPLE", "column":
+  {"column_name": "quantidade", "type": "BIGINT"}, "aggregate": "SUM", "label": "Solicita\u00e7\u00f5es",
+  "hasCustomLabel": true, "optionName": "metric_solicitacoes", "sqlExpression": null}],
+  "filters": [{"col": "dia_recebimento", "op": "IS NOT NULL"}], "orderby": [["ano_recebimento",
+  true]], "extras": {"having": "", "where": ""}, "row_limit": 10000, "order_desc":
+  false, "time_range": "No filter", "granularity": "dia_recebimento", "post_processing":
+  []}]}'
+cache_timeout: null
+uuid: 16201aff-8ed0-4cf3-a105-cac0dd466f75
+version: 1.0.0
+dataset_uuid: 6228b025-7f75-47dc-9a73-958e53fe473c

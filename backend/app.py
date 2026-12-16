@@ -62,6 +62,7 @@ from backend.esquemas.dicionario_resposta import (
     RespostaPublica,
 )
 from backend.esquemas.solicitacao import PerfilUsuario, SituacaoSolicitacao
+from backend.servicos.superset import emitir_token
 from backend.servicos.autenticacao import (
     CONTAS_DEMO_DEV,
     PERFIS_CRIADOS_POR_ADMIN,
@@ -1138,10 +1139,11 @@ def criar_app(
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@superset-ui/embedded-sdk@0.4.0/bundle/index.js; "
+            "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: https://mt0.google.com https://mt1.google.com https://mt2.google.com https://mt3.google.com https://maps.gstatic.com https://*.googleapis.com https://*.tile.openstreetmap.org; "
             "font-src 'self' data:; connect-src 'self'; "
-            "frame-src https://maps.google.com https://www.google.com; "
+            f"frame-src https://maps.google.com https://www.google.com {cfg.origem_superset}; "
             "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
         )
         if request.url.path.startswith("/api/"):
@@ -2740,6 +2742,13 @@ def criar_app(
         return _calcular_indicadores(
             sessao, inicio=inicio, fim=fim, categoria=categoria, situacao=situacao
         )
+
+    @app.get("/api/indicadores/superset/{painel}")
+    def incorporar_painel(
+        painel: str,
+        _usuario: Usuario = Depends(exigir_perfis(PERFIS_GESTAO)),
+    ) -> dict[str, str]:
+        return emitir_token(cfg, painel)
 
     @app.get("/api/relatorios")
     def listar_relatorios(

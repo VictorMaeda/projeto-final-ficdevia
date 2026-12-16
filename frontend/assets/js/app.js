@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { requestExamples } from './request-examples.js';
+import { iniciarSuperset, secaoSuperset } from './superset.js';
 
 const paths = {
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
@@ -41,7 +42,7 @@ const paths = {
 const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { user: null, services: [], servicesLoaded: false, meta: {}, records: [], schools: [], schoolClusters: [], schoolTotal: 0, schoolPage: 1, schoolMapStyle: 'm', schoolFilters: { q: '', municipio: '', etapa: '', tempo_integral: false, eja_certificadora: false, situacao: '', ordenar: 'municipio' }, selectedSchoolId: null, notifications: [], unreadNotifications: 0, notifOpen: false, notifFilter: 'all', category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], chatBusy: false, lastFilters: {}, lastDashboard: null, submission: null, afterLogin: null, authTab: 'login' };
+const state = { user: null, services: [], servicesLoaded: false, meta: {}, records: [], schools: [], schoolClusters: [], schoolTotal: 0, schoolPage: 1, schoolMapStyle: 'm', schoolFilters: { q: '', municipio: '', etapa: '', tempo_integral: false, eja_certificadora: false, situacao: '', ordenar: 'municipio' }, selectedSchoolId: null, notifications: [], unreadNotifications: 0, notifOpen: false, notifFilter: 'all', category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], chatBusy: false, submission: null, afterLogin: null, authTab: 'login' };
 let schoolSearchTimer;
 let schoolsLeafletMap = null;
 let schoolsTileLayer = null;
@@ -470,8 +471,6 @@ function resetSessionState() {
   state.notifFilter = 'all';
   state.current = null;
   state.currentReport = null;
-  state.lastDashboard = null;
-  state.lastFilters = {};
 }
 
 async function login(email, password) {
@@ -838,10 +837,6 @@ async function detail(id, token, reviewing = false) {
   if (['em_processamento', 'recebida'].includes(record.status)) pollTimer = setTimeout(async () => { try { const next = await api(`/solicitacoes/${id}`); if (token === routeVersion && next.status !== record.status) detail(id, token, reviewing); } catch {} }, 12000);
 }
 
-function dashboardFilters(filters = {}) {
-  return `<form class="filterbar" id="dashboard-filters"><div class="field"><label for="filter-start">A partir de</label><input id="filter-start" name="inicio" type="date" value="${e(filters.inicio || '')}"></div><div class="field"><label for="filter-end">Até</label><input id="filter-end" name="fim" type="date" value="${e(filters.fim || '')}"></div><div class="field"><label for="filter-category">Serviço</label><select id="filter-category" name="categoria">${option('', 'Todos', filters.categoria)}${state.services.map(s => option(s.id, s.short, filters.categoria)).join('')}</select></div><div class="field"><label for="filter-status">Situação</label><select id="filter-status" name="situacao">${option('', 'Todas', filters.situacao)}${Object.entries(state.meta.status).map(([k, v]) => option(k, v, filters.situacao)).join('')}</select></div><button class="btn" type="submit">${icon('search', 15)}Aplicar</button><button class="icon-button" type="button" data-action="clear-dashboard" aria-label="Limpar filtros">${icon('renew', 17)}</button></form>`;
-}
-
 function barChart(rows, key, unit = '') {
   const maximum = Math.max(1, ...rows.map(r => Number(r[key]) || 0));
   return `<div role="list" aria-label="Gráfico de barras">${rows.map(r => `<div class="bar-row" role="listitem"><span class="bar-label" title="${e(r.label)}">${e(r.label)}</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${r[key] == null ? 0 : Math.max(0, Number(r[key])) / maximum * 100}%"></div></div><span class="bar-value">${number(r[key])}${r[key] == null ? '' : unit}</span></div>`).join('')}</div>`;
@@ -865,12 +860,14 @@ function charts(data) {
   return `<div class="chart-grid">${chartPanel('Evolução dos atendimentos', 'Solicitações por data de abertura', data.volume, ['Data', 'Solicitações'], r => [date(r.label), r.count], lineChart(data.volume), true)}${chartPanel('Distribuição por serviço', 'Quantidade e participação no recorte', data.categories, ['Serviço', 'Quantidade', 'Participação'], r => [r.label, r.count, r.rate == null ? 'Sem base' : number(r.rate) + '%'], barChart(data.categories, 'count'))}${chartPanel('Situação dos pedidos', 'Uma contagem por protocolo, no estado atual', data.statuses, ['Situação', 'Quantidade'], r => [r.label, r.count], barChart(data.statuses, 'count'))}${chartPanel('Tempo até a resposta', 'Média em horas, apenas entre respondidos', data.times, ['Serviço', 'Média (h)', 'Pedidos usados'], r => [r.label, r.value == null ? 'Sem dados' : number(r.value), r.count], barChart(data.times, 'value', 'h'))}${chartPanel('Encaminhamento especializado', 'Casos excepcionais por serviço', data.escalations, ['Serviço', 'Encaminhados', 'Total', 'Taxa'], r => [r.label, r.count, r.total, r.rate == null ? 'Sem base' : number(r.rate) + '%'], barChart(data.escalations, 'rate', '%'))}</div>`;
 }
 
-async function dashboard(token, filters = state.lastFilters) {
+async function dashboard(token) {
   if (!requireRole(['servidor', 'admin'])) return;
-  const [data] = await Promise.all([api(`/indicadores?${new URLSearchParams(filters)}`, { signal: pageController.signal }), ensureServices()]);
+  const { signal } = pageController;
+  const data = await api('/indicadores', { signal });
   if (token !== routeVersion) return;
-  state.lastFilters = data.filters; state.lastDashboard = data;
-  $('#main').innerHTML = heading('Painel de indicadores', 'Métricas operacionais consolidadas a partir do banco de dados.', `<button class="btn btn-secondary" data-action="export-dashboard">${icon('download', 16)}Exportar CSV</button><button class="btn" data-action="generate-report"${!svcOk('database') ? ' disabled' : ''}>${icon('document', 16)}Gerar relatório</button>`) + dashboardFilters(data.filters) + `<div class="stat-grid">${stat('Solicitações recebidas', data.total, 'Protocolos únicos no recorte', 'folder', '', '#/solicitacoes')}${stat('Atendimentos concluídos', `${number(data.completion_rate)}${data.completion_rate == null ? '' : '%'}`, `${data.completed} respostas disponibilizadas`, 'check', 'blue', '#/solicitacoes?status=respondida')}${stat('Tempo médio de resposta', data.average_hours == null ? '—' : number(data.average_hours) + ' h', `${data.average_hours_count} pedidos respondidos na base`, 'clock', 'amber', '#/solicitacoes?status=respondida')}${stat('Satisfação do cidadão', data.satisfaction == null ? '—' : number(data.satisfaction) + ' / 5', `${data.rating_count} avaliações recebidas`, 'star', 'purple', '#/solicitacoes?status=respondida')}</div><div class="button-row" style="margin:0 0 22px"><a class="badge badge-amber" href="#/solicitacoes?status=aguardando_complementacao">${data.pending} aguardando complementação</a><a class="badge badge-blue" href="#/revisoes?status=aguardando_revisao">${data.review} aguardando revisão</a><a class="badge badge-green" href="#/solicitacoes?status=respondida">${data.approved} aprovadas/respondidas</a><a class="badge badge-red" href="#/revisoes?status=em_correcao">${data.rejected} em correção/reprovadas</a></div>${charts(data)}<p class="method-note">${e(data.method)} Atualizado em ${e(datetime(data.generated_at))}. Versão dos dados: ${data.data_version}.</p>`;
+  $('#main').innerHTML = heading('Painel de indicadores', 'Indicadores do atendimento e painéis do Superset.')
+    + `<div class="stat-grid">${stat('Solicitações recebidas', data.total, 'Protocolos únicos no recorte', 'folder', '', '#/solicitacoes')}${stat('Atendimentos concluídos', `${number(data.completion_rate)}${data.completion_rate == null ? '' : '%'}`, `${data.completed} respostas disponibilizadas`, 'check', 'blue', '#/solicitacoes?status=respondida')}${stat('Tempo médio de resposta', data.average_hours == null ? '—' : number(data.average_hours) + ' h', `${data.average_hours_count} pedidos respondidos na base`, 'clock', 'amber', '#/solicitacoes?status=respondida')}${stat('Satisfação do cidadão', data.satisfaction == null ? '—' : number(data.satisfaction) + ' / 5', `${data.rating_count} avaliações recebidas`, 'star', 'purple', '#/solicitacoes?status=respondida')}</div>` + secaoSuperset();
+  iniciarSuperset($('#main .superset-panel'), signal);
 }
 
 async function reports(token) {
@@ -1619,10 +1616,8 @@ document.addEventListener('click', async event => {
         document.querySelectorAll('[data-school-toggle]').forEach(el => { el.classList.remove('active'); el.setAttribute('aria-pressed', 'false'); });
         await fetchFilteredSchools();
         break;
-      case 'clear-dashboard': await dashboard(routeVersion, {}); break;
-      case 'generate-report': target.disabled = true; try { const report = await api('/relatorios', { method: 'POST', body: { filters: state.lastFilters } }); location.hash = `#/relatorio/${report.id}`; toast('Relatório gerado.'); } finally { target.disabled = false; } break;
+      case 'generate-report': target.disabled = true; try { const report = await api('/relatorios', { method: 'POST', body: {} }); location.hash = `#/relatorio/${report.id}`; toast('Relatório gerado.'); } finally { target.disabled = false; } break;
       case 'reprocess-report': target.disabled = true; try { await api(`/relatorios/${encodeURIComponent(target.dataset.id)}/reprocessar`, { method: 'POST', body: {} }); toast('Nova versão gerada com indicadores atuais.'); route(); } finally { target.disabled = false; } break;
-      case 'export-dashboard': { const data = state.lastDashboard; if (!data) break; const rows = [['Serviço', 'Quantidade', 'Participação (%)'], ...data.categories.map(r => [r.label, r.count, r.rate ?? ''])]; download('\uFEFF' + rows.map(row => row.map(c => '"' + String(c).replaceAll('"', '""') + '"').join(';')).join('\r\n'), 'atendimentos-por-servico.csv', 'text/csv;charset=utf-8'); toast('CSV exportado.'); break; }
       case 'download-report': if (state.currentReport?.status === 'aprovado') download(`${state.currentReport.title}\nVersão ${state.currentReport.version}\n\n${state.currentReport.text}\n`, 'relatorio-aprovado.txt', 'text/plain;charset=utf-8'); break;
       case 'retry-processing': target.disabled = true; try { await api(`/solicitacoes/${state.current.id}/retomar`, { method: 'POST', body: {} }); toast('Processamento retomado.'); } finally { route(); } break;
       case 'finalize-request': await api(`/solicitacoes/${state.current.id}/envio`, { method: 'POST', body: {} }); route(); toast('Envio concluído.'); break;
@@ -1733,7 +1728,6 @@ document.addEventListener('submit', async event => {
       return;
     }
     if (form.id === 'chat-form') return await sendChat(form.elements.message.value);
-    if (form.id === 'dashboard-filters') return await dashboard(routeVersion, Object.fromEntries(new FormData(form)));
     if (form.id === 'school-filters') {
       state.schoolFilters.q = form.elements.q?.value || '';
       state.schoolFilters.municipio = form.elements.municipio?.value || '';

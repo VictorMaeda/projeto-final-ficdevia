@@ -34,13 +34,15 @@ sql: "WITH faixas(ordem, rotulo) AS (\n    VALUES (1, '1 · Até 24 h'), (2, '2 
   \               WHEN horas_ate_entrega > 168 THEN 5\n           END AS faixa,\n\
   \           COUNT(*) AS quantidade\n    FROM pedidos\n    GROUP BY 1, 2, 3, 4\n\
   ), grupos AS (\n    SELECT DISTINCT situacao_atual, servico, dia_recebimento FROM\
-  \ contagens\n)\nSELECT g.situacao_atual, g.servico, g.dia_recebimento, f.rotulo\
-  \ AS faixa_tempo,\n       COALESCE(c.quantidade, 0) AS quantidade\nFROM grupos g\
-  \ CROSS JOIN faixas f\nLEFT JOIN contagens c ON c.situacao_atual = g.situacao_atual\
-  \ AND c.servico = g.servico\n                      AND c.dia_recebimento IS NOT\
-  \ DISTINCT FROM g.dia_recebimento AND c.faixa = f.ordem\nUNION ALL\nSELECT situacao_atual,\
-  \ servico, dia_recebimento, NULL AS faixa_tempo, quantidade\nFROM contagens WHERE\
-  \ faixa IS NULL"
+  \ contagens\n), indicadores AS (\n    SELECT g.situacao_atual, g.servico, g.dia_recebimento,\
+  \ f.rotulo AS faixa_tempo,\n           COALESCE(c.quantidade, 0) AS quantidade\n\
+  \    FROM grupos g CROSS JOIN faixas f\n    LEFT JOIN contagens c ON c.situacao_atual\
+  \ = g.situacao_atual AND c.servico = g.servico\n                          AND c.dia_recebimento\
+  \ IS NOT DISTINCT FROM g.dia_recebimento AND c.faixa = f.ordem\n    UNION ALL\n\
+  \    SELECT situacao_atual, servico, dia_recebimento, NULL AS faixa_tempo, quantidade\n\
+  \    FROM contagens WHERE faixa IS NULL\n)\nSELECT situacao_atual, servico, dia_recebimento,\
+  \ faixa_tempo, quantidade,\n       TO_CHAR(dia_recebimento, 'YYYY') AS ano_recebimento,\n\
+  \       TO_CHAR(dia_recebimento, 'YYYY-MM') AS mes_recebimento\nFROM indicadores"
 params: null
 template_params: null
 filter_select_enabled: true
@@ -69,7 +71,7 @@ columns:
   advanced_data_type: null
   groupby: true
   filterable: true
-  expression: null
+  expression: ''
   description: null
   python_date_format: null
   extra: null
@@ -81,7 +83,7 @@ columns:
   advanced_data_type: null
   groupby: true
   filterable: true
-  expression: null
+  expression: ''
   description: null
   python_date_format: null
   extra: null
@@ -93,7 +95,7 @@ columns:
   advanced_data_type: null
   groupby: true
   filterable: true
-  expression: null
+  expression: ''
   description: null
   python_date_format: null
   extra: null
@@ -105,11 +107,35 @@ columns:
   advanced_data_type: null
   groupby: true
   filterable: true
-  expression: null
+  expression: ''
   description: null
   python_date_format: null
   extra: null
 - column_name: servico
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: ano_recebimento
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: mes_recebimento
   verbose_name: null
   is_dttm: false
   is_active: true

@@ -6,7 +6,7 @@ from zipfile import ZipFile
 from sqlalchemy.engine import make_url
 import yaml
 
-from validate_assets import ASSETS, load_assets, validate
+from validate_assets import ASSETS, EXPECTED_COUNTS, load_assets, validate
 
 
 IMPORTS = (
@@ -73,24 +73,35 @@ def main():
             'passwords': json.dumps(passwords),
         }), f'Importação de {resource}')
 
-    with app.app_context():
-        dashboard = db.session.query(Dashboard).filter_by(slug=app.config['DASHBOARD_SLUG']).one()
-        chart_ids = [(chart.id, chart.datasource_id) for chart in dashboard.slices]
-        dashboard_id = dashboard.id
-        if not dashboard.published or len(chart_ids) != 3:
-            raise RuntimeError('O dashboard publicado deve conter três gráficos')
-    require(client.post(f'/api/v1/dashboard/{dashboard_id}/embedded', base_url=origin, headers=headers,
-                        json={'allowed_domains': [origin]}), 'Configuração da incorporação')
-    for chart_id, dataset_id in chart_ids:
-        chart = require(client.get(f'/api/v1/chart/{chart_id}', base_url=origin, headers=headers), 'Leitura de gráfico')['result']
-        query = json.loads(chart['query_context'])
-        query['force'] = True
-        query['datasource'] = {'id': dataset_id, 'type': 'table'}
-        query['form_data']['datasource'] = f'{dataset_id}__table'
-        result = require(client.post('/api/v1/chart/data', base_url=origin, headers=headers, json=query), 'Consulta de gráfico')
-        if not result.get('result') or any(entry.get('error') for entry in result['result']):
-            raise RuntimeError(f'Gráfico {chart_id} não executou a consulta')
-    print('Dashboard importado, incorporação configurada e três consultas verificadas')
+    public_client = app.test_client(use_cookies=False)
+    for key, slug in app.config['PUBLIC_DASHBOARDS'].items():
+        with app.app_context():
+            dashboard = db.session.query(Dashboard).filter_by(slug=slug).one()
+            dashboard_id = dashboard.id
+            chart_ids = [(chart.id, chart.datasource_id) for chart in dashboard.slices]
+            if not dashboard.published or len(chart_ids) != EXPECTED_COUNTS[slug]:
+                raise RuntimeError(f'Quantidade de gráficos inesperada em {slug}')
+        require(client.post(f'/api/v1/dashboard/{dashboard_id}/embedded', base_url=origin, headers=headers,
+                            json={'allowed_domains': []}), 'Configuração da incorporação')
+        session = require(public_client.get(f'/seduc/publico/token/{key}', base_url=origin,
+                                            headers={'Sec-Fetch-Site': 'same-origin'}), 'Token público')
+        frame = public_client.get(f'/embedded/{session["embedId"]}', base_url=origin,
+                                  headers={'Referer': f'{origin}/seduc/publico/{key}'})
+        if frame.status_code != 200 or 'frame-ancestors http: https:' not in frame.headers.get('Content-Security-Policy', ''):
+            raise RuntimeError(f'Incorporação externa indisponível em {slug}')
+        guest_headers = {app.config['GUEST_TOKEN_HEADER_NAME']: session['token'], 'Referer': origin + '/'}
+        for chart_id, dataset_id in chart_ids:
+            chart = require(client.get(f'/api/v1/chart/{chart_id}', base_url=origin, headers=headers),
+                            'Leitura de gráfico')['result']
+            query = json.loads(chart['query_context'])
+            query['force'] = True
+            query['datasource'] = {'id': dataset_id, 'type': 'table'}
+            query['form_data'].update(datasource=f'{dataset_id}__table', dashboardId=dashboard_id, slice_id=chart_id)
+            result = require(public_client.post('/api/v1/chart/data', base_url=origin, headers=guest_headers,
+                                                json=query), f'Consulta pública do gráfico {chart_id}')
+            if not result.get('result') or any(entry.get('error') for entry in result['result']):
+                raise RuntimeError(f'Gráfico {chart_id} não executou a consulta')
+        print(f'{slug}: {len(chart_ids)} consultas verificadas sem login', flush=True)
 
 
 if __name__ == '__main__':
