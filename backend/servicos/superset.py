@@ -24,7 +24,7 @@ def emitir_token(config: Configuracao, painel: str) -> dict[str, str]:
     if not local:
         if not origem.startswith("https://"):
             raise HTTPException(503, "A URL HTTPS do Superset ainda não foi configurada.")
-        return {"publicUrl": f"{origem}/seduc/publico/{painel}"}
+        return {"publicUrl": f"{origem}/seduc/publico/{painel}?incorporado=1"}
 
     try:
         with httpx.Client(base_url=origem, timeout=12) as cliente:

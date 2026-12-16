@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from flask import abort, jsonify, redirect, render_template_string, request, send_from_directory, url_for
+from flask import abort, jsonify, make_response, redirect, render_template_string, request, send_from_directory, url_for
 from flask_login import current_user
 from sqlalchemy.engine import URL
 from superset.config import TALISMAN_CONFIG as DEFAULT_TALISMAN_CONFIG
@@ -104,7 +104,9 @@ def FLASK_APP_MUTATOR(app):
 
     @app.get('/seduc/publico')
     def seduc_publico():
-        return render_template_string(painel_html)
+        response = make_response(render_template_string(painel_html))
+        response.headers['Cache-Control'] = 'no-store'
+        return response
 
     @app.get('/seduc/publico/<painel>')
     def seduc_painel_publico(painel):
@@ -126,7 +128,7 @@ def FLASK_APP_MUTATOR(app):
     def seduc_painel():
         if not current_user.is_authenticated:
             return redirect(url_for('AuthDBView.login', next=request.path))
-        return render_template_string(painel_html)
+        return seduc_publico()
 
     @app.get('/seduc/static/<name>')
     def seduc_static(name):

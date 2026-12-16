@@ -79,6 +79,8 @@ def main():
     nonce = re.search(r"script-src [^;]*'nonce-([^']+)'", page.headers.get('Content-Security-Policy', ''))
     if page.status_code != 200 or not nonce or page.get_data(as_text=True).count(f'nonce="{nonce[1]}"') != 2:
         raise RuntimeError('Os scripts do painel público precisam do nonce definido pela política de segurança.')
+    if not page.cache_control.no_store:
+        raise RuntimeError('A página do painel público não deve ser armazenada em cache.')
     layouts = {
         asset['slug']: asset['position'] for path, asset in assets.items() if path.startswith('dashboards/')
     }
