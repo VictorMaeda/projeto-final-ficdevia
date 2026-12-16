@@ -573,8 +573,8 @@ def test_filtros_avancados_de_escolas(tmp_path: Path) -> None:
             sessao.add_all(
                 [
                     DimEscolaMt(
-                        co_entidade="51000001",
-                        no_entidade="EE Liceu Cuiabano",
+                        co_entidade="51036479",
+                        no_entidade="EE Alina do Nascimento Tocantins",
                         co_municipio="5103403",
                         no_municipio="Cuiabá",
                         dependencia_adm="Estadual",
@@ -621,13 +621,21 @@ def test_filtros_avancados_de_escolas(tmp_path: Path) -> None:
         assert todos["counts"] == {"total": 3, "full_time": 1, "eja_certifier": 1, "cities": 2}
         assert all(i["status"] == "Em Atividade" for i in todos["items"])
         assert all(i["lat"] is not None and i["lng"] is not None for i in todos["items"])
+        por_id = {i["id"]: i for i in todos["items"]}
+        assert por_id["51036479"]["geo_precision"] == "exact"
+        assert "CIDADE ALTA" in por_id["51036479"]["address"]
+        assert por_id["51036479"]["phone"] != ""
+        assert por_id["51000003"]["geo_precision"] == "city"
         clusters = {c["city"]: c for c in todos["map_clusters"]}
         assert set(clusters.keys()) == {"Cuiabá", "Sinop"}
         assert clusters["Cuiabá"]["count"] == 2
         assert clusters["Sinop"]["count"] == 1
 
+        por_bairro = client.get("/api/escolas?q=cidade+alta").json()
+        assert [i["id"] for i in por_bairro["items"]] == ["51036479"]
+
         integral = client.get("/api/escolas?tempo_integral=true").json()
-        assert [i["id"] for i in integral["items"]] == ["51000001"]
+        assert [i["id"] for i in integral["items"]] == ["51036479"]
         assert [c["city"] for c in integral["map_clusters"]] == ["Cuiabá"]
         assert integral["map_clusters"][0]["count"] == 1
 
@@ -639,4 +647,4 @@ def test_filtros_avancados_de_escolas(tmp_path: Path) -> None:
         assert [c["city"] for c in multipalavra["map_clusters"]] == ["Sinop"]
 
         ordenado = client.get("/api/escolas?ordenar=nome").json()
-        assert [i["id"] for i in ordenado["items"]] == ["51000002", "51000001", "51000003"]
+        assert [i["id"] for i in ordenado["items"]] == ["51000002", "51036479", "51000003"]

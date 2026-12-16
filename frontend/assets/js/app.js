@@ -911,20 +911,34 @@ function ensureSchoolsMap() {
   return schoolsLeafletMap;
 }
 
-function clusterPopupHtml(cluster, focusedSchool = null) {
+function schoolMapsUrl(school) {
+  const query = school.address
+    ? `${school.name}, ${school.address}`
+    : `${school.name}, ${school.city}, Mato Grosso, Brasil`;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
+function schoolPopupHtml(school, showFilterCity = false) {
+  const href = schoolMapsUrl(school);
+  const approxNote = school.geo_precision !== 'exact'
+    ? '<p class="map-popup-note">Localização aproximada na sede do município (sem coordenada exata no Censo INEP).</p>'
+    : '';
+  return `<div class="map-popup">
+    <h3>${e(school.name)}</h3>
+    <p class="map-popup-sub">${e(school.city)} · INEP ${e(school.id)}</p>
+    ${school.address ? `<p class="map-popup-meta">${e(school.address)}</p>` : ''}
+    ${school.phone ? `<p class="map-popup-meta">Tel.: ${e(school.phone)}</p>` : ''}
+    ${approxNote}
+    <div class="school-tags" style="margin:6px 0 8px">${(school.stages || []).map(st => `<span class="badge badge-green">${e(st)}</span>`).join('')}${school.full_time ? '<span class="badge badge-blue">Tempo Integral</span>' : ''}${school.eja_certifier ? '<span class="badge badge-purple">Certificadora EJA</span>' : ''}</div>
+    <div class="map-popup-actions">
+      <a class="btn btn-sm" href="${e(href)}" target="_blank" rel="noopener noreferrer">Abrir no Google Maps</a>
+      ${showFilterCity ? `<button type="button" class="btn btn-secondary btn-sm" data-filter-city="${e(school.city)}">Ver escolas de ${e(school.city)}</button>` : ''}
+    </div>
+  </div>`;
+}
+
+function clusterPopupHtml(cluster) {
   const cityMaps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`Escolas Estaduais em ${cluster.city}, Mato Grosso, Brasil`)}`;
-  if (focusedSchool) {
-    const schoolMaps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${focusedSchool.name}, ${cluster.city}, Mato Grosso, Brasil`)}`;
-    return `<div class="map-popup">
-      <h3>${e(focusedSchool.name)}</h3>
-      <p class="map-popup-sub">${e(cluster.city)} · INEP ${e(focusedSchool.id)}</p>
-      <div class="school-tags" style="margin-bottom:8px">${(focusedSchool.stages || []).map(st => `<span class="badge badge-green">${e(st)}</span>`).join('')}${focusedSchool.full_time ? '<span class="badge badge-blue">Tempo Integral</span>' : ''}${focusedSchool.eja_certifier ? '<span class="badge badge-purple">Certificadora EJA</span>' : ''}</div>
-      <div class="map-popup-actions">
-        <a class="btn btn-sm" href="${e(schoolMaps)}" target="_blank" rel="noopener noreferrer">Abrir no Google Maps</a>
-        <button type="button" class="btn btn-secondary btn-sm" data-filter-city="${e(cluster.city)}">Ver todas de ${e(cluster.city)} (${cluster.count})</button>
-      </div>
-    </div>`;
-  }
   const preview = cluster.schools.slice(0, 12);
   const rest = cluster.schools.length - preview.length;
   return `<div class="map-popup">
@@ -935,8 +949,8 @@ function clusterPopupHtml(cluster, focusedSchool = null) {
       return `<li><a href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(s.name)}</a><br><span class="muted">INEP ${e(s.id)}${s.full_time ? ' · Integral' : ''}${s.eja_certifier ? ' · EJA' : ''}</span></li>`;
     }).join('')}${rest > 0 ? `<li class="muted">+ ${rest} escola${rest === 1 ? '' : 's'} neste município</li>` : ''}</ul>
     <div class="map-popup-actions">
-      <button type="button" class="btn btn-sm" data-filter-city="${e(cluster.city)}">Filtrar ${e(cluster.city)}</button>
-      <a class="btn btn-secondary btn-sm" href="${e(cityMaps)}" target="_blank" rel="noopener noreferrer">Abrir no Google Maps</a>
+      <button type="button" class="btn btn-sm" data-filter-city="${e(cluster.city)}">Ver escolas no mapa</button>
+      <a class="btn btn-secondary btn-sm" href="${e(cityMaps)}" target="_blank" rel="noopener noreferrer">Google Maps</a>
     </div>
   </div>`;
 }
@@ -947,18 +961,27 @@ function renderSchoolsMapMarkers(focusedSchool = null) {
   schoolsMarkersLayer.clearLayers();
 
   const clusters = state.schoolClusters || [];
+  const schoolsList = state.schools || [];
   const f = state.schoolFilters;
   const openBtn = $('#schools-map-open');
   const resetBtn = $('#schools-map-reset');
+  const mapFootHint = $('#schools-map-foot-hint');
+  const mapSum = $('#schools-map-summary');
+
+  const showIndividualPins = Boolean(
+    focusedSchool || f.municipio || clusters.length === 1 || (schoolsList.length > 0 && schoolsList.length <= 25)
+  );
 
   if (focusedSchool) {
     $('#schools-map-title').textContent = focusedSchool.name;
-    $('#schools-map-subtitle').textContent = `${focusedSchool.city} · INEP ${focusedSchool.id} · Clique no marcador ou abra no Google Maps`;
-    if (openBtn) openBtn.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${focusedSchool.name}, ${focusedSchool.city}, Mato Grosso, Brasil`)}`;
+    $('#schools-map-subtitle').textContent = `${focusedSchool.city} · INEP ${focusedSchool.id}${focusedSchool.address ? ` · ${focusedSchool.address}` : ''}`;
+    if (openBtn) openBtn.href = schoolMapsUrl(focusedSchool);
   } else {
     const local = f.municipio ? `em ${f.municipio}` : 'em todo o Mato Grosso';
     $('#schools-map-title').textContent = `Escolas estaduais ${local}`;
-    $('#schools-map-subtitle').textContent = `${state.schoolTotal} escola${state.schoolTotal === 1 ? '' : 's'} distribuída${state.schoolTotal === 1 ? '' : 's'} em ${clusters.length} município${clusters.length === 1 ? '' : 's'} · Clique em qualquer marcador no mapa`;
+    $('#schools-map-subtitle').textContent = showIndividualPins
+      ? `${state.schoolTotal} escola${state.schoolTotal === 1 ? '' : 's'} marcada${state.schoolTotal === 1 ? '' : 's'} individualmente · Clique em qualquer pin para ver endereço e rota`
+      : `${state.schoolTotal} escola${state.schoolTotal === 1 ? '' : 's'} em ${clusters.length} município${clusters.length === 1 ? '' : 's'} · Clique em uma cidade ou use o filtro de município para ver cada escola`;
     if (openBtn) openBtn.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(f.municipio ? `Escolas Estaduais em ${f.municipio}, Mato Grosso, Brasil` : 'Escolas Estaduais Mato Grosso, Brasil')}`;
   }
   if (resetBtn) resetBtn.classList.toggle('hidden', !focusedSchool);
@@ -967,7 +990,8 @@ function renderSchoolsMapMarkers(focusedSchool = null) {
     card.classList.toggle('is-selected', Boolean(focusedSchool && card.dataset.schoolId === focusedSchool.id));
   });
 
-  if (!clusters.length) {
+  if (!schoolsList.length) {
+    if (mapSum) mapSum.textContent = '0 escolas no mapa';
     map.setView([-12.68, -55.92], 6);
     return;
   }
@@ -975,32 +999,84 @@ function renderSchoolsMapMarkers(focusedSchool = null) {
   const bounds = [];
   let focusedMarker = null;
 
-  for (const cluster of clusters) {
-    const isFocusedCluster = Boolean(
-      focusedSchool && (focusedSchool.city_code === cluster.city_code || focusedSchool.city === cluster.city)
-    );
-    const size = cluster.count >= 30 ? 38 : cluster.count >= 10 ? 32 : cluster.count >= 3 ? 28 : 24;
-    const pinIcon = window.L.divIcon({
-      className: '',
-      html: `<div class="schools-map-pin${isFocusedCluster ? ' is-active' : ''}" style="width:${size}px;height:${size}px">${cluster.count}</div>`,
-      iconSize: [size, size],
-      iconAnchor: [size / 2, size / 2],
-    });
-    const marker = window.L.marker([cluster.lat, cluster.lng], { icon: pinIcon })
-      .bindTooltip(`${cluster.city} · ${cluster.count} escola${cluster.count === 1 ? '' : 's'}`, { direction: 'top', offset: [0, -size / 2] })
-      .bindPopup(clusterPopupHtml(cluster, isFocusedCluster ? focusedSchool : null), { maxWidth: 320 });
-    marker.addTo(schoolsMarkersLayer);
-    bounds.push([cluster.lat, cluster.lng]);
-    if (isFocusedCluster) focusedMarker = marker;
-  }
+  if (showIndividualPins) {
+    const targetSchools = focusedSchool && !f.municipio && clusters.length > 1 && schoolsList.length > 25
+      ? schoolsList.filter(s => s.city_code === focusedSchool.city_code || s.city === focusedSchool.city)
+      : schoolsList;
 
-  if (focusedMarker && focusedSchool?.lat != null && focusedSchool?.lng != null) {
-    map.flyTo([focusedSchool.lat, focusedSchool.lng], 12, { duration: 0.6 });
-    setTimeout(() => focusedMarker.openPopup(), 300);
-  } else if (bounds.length === 1) {
-    map.setView(bounds[0], 11);
+    const seenCoords = new Map();
+    let exactCount = 0;
+    let approxCount = 0;
+
+    for (const school of targetSchools) {
+      if (school.lat == null || school.lng == null) continue;
+      const isExact = school.geo_precision === 'exact';
+      if (isExact) exactCount += 1; else approxCount += 1;
+
+      const key = `${school.lat.toFixed(5)},${school.lng.toFixed(5)}`;
+      const dupIndex = seenCoords.get(key) || 0;
+      seenCoords.set(key, dupIndex + 1);
+
+      let plotLat = school.lat;
+      let plotLng = school.lng;
+      if (dupIndex > 0) {
+        const angle = dupIndex * 2.399963; // ângulo áureo para distribuir sem sobrepor
+        const step = isExact ? 0.00035 : 0.0014;
+        const radius = step * Math.sqrt(dupIndex);
+        plotLat += Math.cos(angle) * radius;
+        plotLng += Math.sin(angle) * radius;
+      }
+
+      const isFocused = Boolean(focusedSchool && school.id === focusedSchool.id);
+      const pinSize = isFocused ? 30 : isExact ? 22 : 18;
+      const pinIcon = window.L.divIcon({
+        className: '',
+        html: `<div class="schools-map-school-pin${isFocused ? ' is-active' : ''}${isExact ? '' : ' is-approx'}" style="width:${pinSize}px;height:${pinSize}px" aria-hidden="true"><span></span></div>`,
+        iconSize: [pinSize, pinSize],
+        iconAnchor: [pinSize / 2, pinSize / 2],
+      });
+      const marker = window.L.marker([plotLat, plotLng], { icon: pinIcon, zIndexOffset: isFocused ? 1000 : isExact ? 200 : 0 })
+        .bindTooltip(`${school.name}${isExact ? '' : ' (aprox.)'}`, { direction: 'top', offset: [0, -pinSize / 2] })
+        .bindPopup(schoolPopupHtml(school, !f.municipio && clusters.length > 1), { maxWidth: 320 });
+      marker.addTo(schoolsMarkersLayer);
+      if (isExact || exactCount === 0) bounds.push([plotLat, plotLng]);
+      if (isFocused) focusedMarker = { marker, lat: plotLat, lng: plotLng, isExact };
+    }
+
+    if (mapFootHint) {
+      mapFootHint.textContent = approxCount > 0
+        ? `Pins azuis sólidos indicam localização exata (${exactCount}); pins tracejados indicam posição aproximada no município (${approxCount}).`
+        : 'Cada pin azul indica a localização exata da escola estadual (INEP / endereço oficial).';
+    }
+    if (mapSum) mapSum.textContent = `${exactCount + approxCount} escola${exactCount + approxCount === 1 ? '' : 's'} no mapa`;
+
+    if (focusedMarker) {
+      map.flyTo([focusedMarker.lat, focusedMarker.lng], focusedMarker.isExact ? 16 : 13, { duration: 0.6 });
+      setTimeout(() => focusedMarker.marker.openPopup(), 320);
+    } else if (bounds.length === 1) {
+      map.setView(bounds[0], 15);
+    } else if (bounds.length > 1) {
+      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
+    }
   } else {
-    map.fitBounds(bounds, { padding: [36, 36], maxZoom: 11 });
+    for (const cluster of clusters) {
+      const size = cluster.count >= 30 ? 38 : cluster.count >= 10 ? 32 : cluster.count >= 3 ? 28 : 24;
+      const pinIcon = window.L.divIcon({
+        className: '',
+        html: `<div class="schools-map-pin" style="width:${size}px;height:${size}px">${cluster.count}</div>`,
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
+      });
+      const marker = window.L.marker([cluster.lat, cluster.lng], { icon: pinIcon })
+        .bindTooltip(`${cluster.city} · ${cluster.count} escola${cluster.count === 1 ? '' : 's'}`, { direction: 'top', offset: [0, -size / 2] })
+        .bindPopup(clusterPopupHtml(cluster), { maxWidth: 320 });
+      marker.addTo(schoolsMarkersLayer);
+      bounds.push([cluster.lat, cluster.lng]);
+    }
+    if (mapFootHint) mapFootHint.textContent = 'Cada círculo mostra o total no município. Filtre uma cidade (ou clique em um círculo) para ver cada escola no mapa.';
+    if (mapSum) mapSum.textContent = `${clusters.length} município${clusters.length === 1 ? '' : 's'} no mapa`;
+    if (bounds.length === 1) map.setView(bounds[0], 11);
+    else map.fitBounds(bounds, { padding: [36, 36], maxZoom: 11 });
   }
   requestAnimationFrame(() => schoolsLeafletMap?.invalidateSize());
 }
@@ -1060,7 +1136,7 @@ async function schools(token, params) {
   $('#main').innerHTML = heading('Localização de escolas', 'Filtre por município, etapa, tempo integral ou EJA e acompanhe todas as unidades de Mato Grosso no mapa.', `<span class="badge badge-green" id="schools-total-badge">${result.total} ESCOLAS</span>`)
     + `<form id="school-filters" class="school-filter-card">
       <div class="school-filter-row">
-        <div class="field search-field"><label for="school-search">Buscar por nome, município ou código INEP</label><div class="search-inline">${icon('search', 17)}<input id="school-search" name="q" value="${e(f.q)}" placeholder="Ex.: Liceu Cuiabano, Sinop, 5100..." type="search"${dbDown ? ' disabled' : ''}></div></div>
+        <div class="field search-field"><label for="school-search">Buscar por nome, bairro, município ou INEP</label><div class="search-inline">${icon('search', 17)}<input id="school-search" name="q" value="${e(f.q)}" placeholder="Ex.: Liceu Cuiabano, CPA, Sinop, 5100..." type="search"${dbDown ? ' disabled' : ''}></div></div>
         <div class="field"><label for="school-city">Município (${(result.municipios || []).length})</label><select name="municipio" id="school-city"${dbDown ? ' disabled' : ''}>${option('', 'Todos os municípios', f.municipio)}${(result.municipios || []).map(c => option(c, c, f.municipio)).join('')}</select></div>
         <div class="field"><label for="school-stage">Etapa / modalidade</label><select name="etapa" id="school-stage"${dbDown ? ' disabled' : ''}>${option('', 'Todas as etapas', f.etapa)}${(result.etapas || []).map(s => option(s, s, f.etapa)).join('')}</select></div>
         <div class="field"><label for="school-status">Situação</label><select name="situacao" id="school-status"${dbDown ? ' disabled' : ''}>${option('', 'Todas as situações', f.situacao)}${(result.situacoes || []).map(s => option(s, s, f.situacao)).join('')}</select></div>
@@ -1090,7 +1166,7 @@ async function schools(token, params) {
         </div>
       </div>
       <div id="schools-map-canvas" class="schools-map-frame" role="region" aria-label="Mapa de escolas estaduais de Mato Grosso"></div>
-      <div class="schools-map-foot"><span>Cada marcador mostra o total de escolas estaduais no município e se atualiza em tempo real com seus filtros.</span><span id="schools-map-summary"></span></div>
+      <div class="schools-map-foot"><span id="schools-map-foot-hint">Cada círculo mostra o total no município. Filtre uma cidade para ver cada escola no mapa.</span><span id="schools-map-summary"></span></div>
     </section>`
     + `<div class="schools-summary-bar"><p id="school-count" class="text-sm muted"></p></div>`
     + `<div id="school-results" class="school-grid"></div><div id="schools-pager"></div>`;
@@ -1105,8 +1181,9 @@ function renderSchoolCardsPage() {
   const start = (state.schoolPage - 1) * perPage;
   const slice = items.slice(start, start + perPage);
   $('#school-results').innerHTML = slice.length ? slice.map(s => {
-    const mapsHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${s.name}, ${s.city}, Mato Grosso, Brasil`)}`;
-    return `<article class="school-card ${state.selectedSchoolId === s.id ? 'is-selected' : ''}" data-school-id="${e(s.id)}"><div class="school-card-header"><span class="service-icon" style="margin:0">${icon('school', 24)}</span><div><h3>${e(s.name)}</h3><span class="text-xs muted">${e(s.city)} · INEP ${e(s.id)}</span></div></div><p class="text-sm muted">${e(s.network)} · ${e(s.status)}${s.census_year ? ` · Censo ${e(s.census_year)}` : ''}</p><div class="school-tags">${(s.stages || []).map(stage => `<span class="badge badge-green">${e(stage)}</span>`).join('')}${s.full_time ? '<span class="badge badge-blue">Tempo Integral</span>' : ''}${s.eja_certifier ? '<span class="badge badge-purple">Certificadora EJA</span>' : ''}</div><div class="detail-buttons"><button type="button" class="btn btn-sm" data-map-school="${e(s.id)}">${icon('pin', 14)}Ver no mapa</button><a class="btn btn-secondary btn-sm" href="${e(mapsHref)}" target="_blank" rel="noopener noreferrer">Abrir no Google Maps</a>${button('Pedir orientação', '#/nova?servico=SED07', 'chat', 'btn-secondary btn-sm')}</div></article>`;
+    const mapsHref = schoolMapsUrl(s);
+    const addressLine = s.address ? `<p class="text-xs muted school-address">${e(s.address)}${s.phone ? ` · Tel.: ${e(s.phone)}` : ''}</p>` : '';
+    return `<article class="school-card ${state.selectedSchoolId === s.id ? 'is-selected' : ''}" data-school-id="${e(s.id)}"><div class="school-card-header"><span class="service-icon" style="margin:0">${icon('school', 24)}</span><div><h3>${e(s.name)}</h3><span class="text-xs muted">${e(s.city)} · INEP ${e(s.id)}</span></div></div><p class="text-sm muted">${e(s.network)} · ${e(s.status)}${s.census_year ? ` · Censo ${e(s.census_year)}` : ''}</p>${addressLine}<div class="school-tags">${(s.stages || []).map(stage => `<span class="badge badge-green">${e(stage)}</span>`).join('')}${s.full_time ? '<span class="badge badge-blue">Tempo Integral</span>' : ''}${s.eja_certifier ? '<span class="badge badge-purple">Certificadora EJA</span>' : ''}</div><div class="detail-buttons"><button type="button" class="btn btn-sm" data-map-school="${e(s.id)}">${icon('pin', 14)}Ver no mapa</button><a class="btn btn-secondary btn-sm" href="${e(mapsHref)}" target="_blank" rel="noopener noreferrer">Abrir no Google Maps</a>${button('Pedir orientação', '#/nova?servico=SED07', 'chat', 'btn-secondary btn-sm')}</div></article>`;
   }).join('') : empty(!svcOk('database') ? 'Banco de dados fora do ar' : 'Nenhuma escola encontrada', !svcOk('database') ? 'A lista de escolas voltará quando o banco de dados reconectar.' : 'Tente remover algum filtro ou buscar por outro município/etapa.');
 
   const pager = $('#schools-pager');

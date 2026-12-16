@@ -52,6 +52,7 @@ from backend.banco.modelos import (
 from backend.banco.repositorios import RepositorioAuditoria, gerar_protocolo
 from backend.configuracao import Configuracao, carregar_configuracao
 from backend.domain import STATUS, TZ, normalize, now, service_for
+from backend.dominio.seduc.escolas_mt_geo import GEO_ESCOLAS_MT
 from backend.dominio.seduc.municipios_mt import COORDENADAS_MUNICIPIOS_MT
 from backend.esquemas.auditoria import NovoEventoAuditoria, StatusEtapa
 from backend.esquemas.dicionario_resposta import (
@@ -1669,11 +1670,15 @@ def criar_app(
         clusters: dict[str, dict[str, Any]] = {}
 
         for row in linhas:
+            co_entidade = str(row["co_entidade"]).strip()
             mun = str(row["no_municipio"] or "")
             co_mun = str(row["co_municipio"] or "").strip()
             sit_bruta = str(row["situacao_funcionamento"] or "").strip()
             sit = mapa_situacao_inep.get(sit_bruta, sit_bruta)
             etapas_row = list(row["etapas_ofertadas"] or [])
+            geo_escola = GEO_ESCOLAS_MT.get(co_entidade)
+            endereco = geo_escola[2] if geo_escola else ""
+            telefone = geo_escola[3] if geo_escola else ""
             if mun:
                 municipios_set.add(mun)
             if sit:
@@ -1682,7 +1687,7 @@ def criar_app(
                 etapas_set.add(str(et))
             if tokens_busca:
                 texto_escola = normalize(
-                    f"{row['no_entidade']} {mun} {row['co_entidade']} {' '.join(str(x) for x in etapas_row)}"
+                    f"{row['no_entidade']} {mun} {co_entidade} {endereco} {' '.join(str(x) for x in etapas_row)}"
                 )
                 if not all(tok in texto_escola for tok in tokens_busca):
                     continue
@@ -1697,14 +1702,26 @@ def criar_app(
             if sit_filtro_norm and normalize(sit) != sit_filtro_norm:
                 continue
 
-            coords = COORDENADAS_MUNICIPIOS_MT.get(co_mun)
+            coords_mun = COORDENADAS_MUNICIPIOS_MT.get(co_mun)
+            exact_lat = geo_escola[0] if geo_escola else None
+            exact_lng = geo_escola[1] if geo_escola else None
+            if exact_lat is not None and exact_lng is not None:
+                lat_val, lng_val, geo_precision = exact_lat, exact_lng, "exact"
+            elif coords_mun is not None:
+                lat_val, lng_val, geo_precision = coords_mun[0], coords_mun[1], "city"
+            else:
+                lat_val, lng_val, geo_precision = None, None, "none"
+
             item = {
-                "id": str(row["co_entidade"]),
+                "id": co_entidade,
                 "name": row["no_entidade"],
                 "city": mun,
                 "city_code": co_mun,
-                "lat": coords[0] if coords else None,
-                "lng": coords[1] if coords else None,
+                "lat": lat_val,
+                "lng": lng_val,
+                "geo_precision": geo_precision,
+                "address": endereco,
+                "phone": telefone,
                 "network": row["dependencia_adm"],
                 "status": sit,
                 "stages": etapas_row,
@@ -1713,14 +1730,15 @@ def criar_app(
                 "census_year": row["ano_censo"],
             }
             itens.append(item)
-            if coords is not None:
+            coords_cluster = coords_mun or ((lat_val, lng_val) if lat_val is not None and lng_val is not None else None)
+            if coords_cluster is not None:
                 chave_cl = co_mun or mun
                 if chave_cl not in clusters:
                     clusters[chave_cl] = {
                         "city": mun,
                         "city_code": co_mun,
-                        "lat": coords[0],
-                        "lng": coords[1],
+                        "lat": coords_cluster[0],
+                        "lng": coords_cluster[1],
                         "count": 0,
                         "full_time": 0,
                         "eja_certifier": 0,
