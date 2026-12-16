@@ -51,8 +51,10 @@ def criar_ferramentas(sessao: Session, usuario: Usuario, *,
         url = bind.url.set(drivername="postgresql").render_as_string(hide_password=False)
         try:
             return executar_sql_leitura(sql, url, limite=30)
+        except ValueError as exc:
+            return {"erro": f"{exc} Use listar_tabelas_analiticas() para ver os nomes qualificados."}
         except Exception:
-            return {"erro": "Consulta não autorizada ou base analítica indisponível."}
+            return {"erro": "Base analítica indisponível."}
 
     def localizar_escolas(mensagens: list[str], etapa: str) -> EscolasMunicipio | None:
         """Busca no cadastro público do Censo, que não informa saldos de vagas."""
