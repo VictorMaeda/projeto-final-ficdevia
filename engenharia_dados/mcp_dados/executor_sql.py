@@ -21,7 +21,7 @@ _FUNCOES_PERMITIDAS = frozenset({
     "LOWER", "UPPER", "LENGTH", "CAST", "TRY_CAST", "EXTRACT", "DATE_TRUNC",
     "TIMESTAMP_TRUNC", "CONCAT", "CONCAT_WS", "SUBSTRING", "TRIM", "REPLACE",
     "JSON_EXTRACT", "JSON_EXTRACT_SCALAR", "ARRAY_CONTAINS", "CURRENT_DATE",
-    "ILIKE", "LIKE",
+    "ILIKE", "LIKE", "ARRAY", "ANY",
 })
 
 
@@ -57,7 +57,7 @@ def validar_sql_leitura(sql: str) -> str:
             raise ValueError("Operação SQL não autorizada.")
         if isinstance(no, exp.With) and no.args.get("recursive"):
             raise ValueError("CTE recursiva não autorizada.")
-        if isinstance(no, exp.Func):
+        if isinstance(no, exp.Func) and not isinstance(no, (exp.Binary, exp.Unary)):
             nome = no.name.upper() if isinstance(no, exp.Anonymous) else no.sql_name()
             if nome not in _FUNCOES_PERMITIDAS or isinstance(no.parent, exp.Dot):
                 raise ValueError("Função SQL não autorizada.")
