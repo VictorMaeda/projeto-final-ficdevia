@@ -1473,7 +1473,7 @@ def criar_app(
             NovoEventoAuditoria(
                 protocolo=protocolo_auditoria,
                 etapa="vetorizar_documento_acervo",
-                status=StatusEtapa.CONCLUIDA if vet.status == "indexado" else StatusEtapa.ERRO,
+                status=StatusEtapa.CONCLUIDA if vet.status == "indexado" else StatusEtapa.FALHA,
                 autor_id=usuario.id,
                 fontes=[ingestao.codigo_documento],
                 modelo=vet.modelo_codigo,
@@ -1553,7 +1553,7 @@ def criar_app(
             NovoEventoAuditoria(
                 protocolo=f"ACERVO-{codigo}"[:64],
                 etapa="vetorizar_documento_acervo",
-                status=StatusEtapa.CONCLUIDA if vet.status == "indexado" else StatusEtapa.ERRO,
+                status=StatusEtapa.CONCLUIDA if vet.status == "indexado" else StatusEtapa.FALHA,
                 autor_id=usuario.id,
                 fontes=[codigo],
                 modelo=vet.modelo_codigo,
