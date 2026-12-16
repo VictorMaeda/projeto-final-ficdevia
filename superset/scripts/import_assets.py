@@ -74,13 +74,25 @@ def main():
         }), f'Importação de {resource}')
 
     public_client = app.test_client(use_cookies=False)
+    layouts = {
+        asset['slug']: asset['position'] for path, asset in assets.items() if path.startswith('dashboards/')
+    }
     for key, slug in app.config['PUBLIC_DASHBOARDS'].items():
+        expected_uuids = {
+            node['meta']['uuid'] for node in layouts[slug].values()
+            if isinstance(node, dict) and node.get('type') == 'CHART'
+        }
         with app.app_context():
             dashboard = db.session.query(Dashboard).filter_by(slug=slug).one()
             dashboard_id = dashboard.id
-            chart_ids = [(chart.id, chart.datasource_id) for chart in dashboard.slices]
+            charts = [chart for chart in dashboard.slices if str(chart.uuid) in expected_uuids]
+            chart_ids = [(chart.id, chart.datasource_id) for chart in charts]
             if not dashboard.published or len(chart_ids) != EXPECTED_COUNTS[slug]:
                 raise RuntimeError(f'Quantidade de gráficos inesperada em {slug}')
+            if len(charts) != len(dashboard.slices):
+                # A importação do Superset acrescenta vínculos e pode preservar gráficos de layouts anteriores.
+                dashboard.slices = charts
+                db.session.commit()
         require(client.post(f'/api/v1/dashboard/{dashboard_id}/embedded', base_url=origin, headers=headers,
                             json={'allowed_domains': []}), 'Configuração da incorporação')
         session = require(public_client.get(f'/seduc/publico/token/{key}', base_url=origin,
