@@ -5,3 +5,7 @@ silo.{$CORE_DOMAIN:seduc.local} {
 portal.{$CORE_DOMAIN:seduc.local} {
 	reverse_proxy seduc-portal:8000
 }
+
+superset.{$CORE_DOMAIN:seduc.local} {
+	reverse_proxy seduc-superset-superset-1:8088
+}
