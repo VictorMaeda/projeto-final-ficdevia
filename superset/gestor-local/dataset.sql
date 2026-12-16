@@ -43,12 +43,17 @@ WITH faixas(ordem, rotulo) AS (
     GROUP BY 1, 2, 3, 4
 ), grupos AS (
     SELECT DISTINCT situacao_atual, servico, dia_recebimento FROM contagens
+), indicadores AS (
+    SELECT g.situacao_atual, g.servico, g.dia_recebimento, f.rotulo AS faixa_tempo,
+           COALESCE(c.quantidade, 0) AS quantidade
+    FROM grupos g CROSS JOIN faixas f
+    LEFT JOIN contagens c ON c.situacao_atual = g.situacao_atual AND c.servico = g.servico
+                          AND c.dia_recebimento IS NOT DISTINCT FROM g.dia_recebimento AND c.faixa = f.ordem
+    UNION ALL
+    SELECT situacao_atual, servico, dia_recebimento, NULL AS faixa_tempo, quantidade
+    FROM contagens WHERE faixa IS NULL
 )
-SELECT g.situacao_atual, g.servico, g.dia_recebimento, f.rotulo AS faixa_tempo,
-       COALESCE(c.quantidade, 0) AS quantidade
-FROM grupos g CROSS JOIN faixas f
-LEFT JOIN contagens c ON c.situacao_atual = g.situacao_atual AND c.servico = g.servico
-                      AND c.dia_recebimento IS NOT DISTINCT FROM g.dia_recebimento AND c.faixa = f.ordem
-UNION ALL
-SELECT situacao_atual, servico, dia_recebimento, NULL AS faixa_tempo, quantidade
-FROM contagens WHERE faixa IS NULL
+SELECT situacao_atual, servico, dia_recebimento, faixa_tempo, quantidade,
+       TO_CHAR(dia_recebimento, 'YYYY') AS ano_recebimento,
+       TO_CHAR(dia_recebimento, 'YYYY-MM') AS mes_recebimento
+FROM indicadores

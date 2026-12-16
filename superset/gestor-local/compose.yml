@@ -5,15 +5,26 @@ services:
     environment:
       SUPERSET_CONFIG_PATH: /opt/seduc/superset_local_config.py
       SUPERSET_HOME: /app/superset_home
+      SUPERSET_ADMIN_EMAIL: admin@example.invalid
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        superset db upgrade
+        superset init
+        python /opt/seduc/init_metadata.py
+        exec /app/docker/entrypoints/run-server.sh
     ports:
       - '127.0.0.1:8088:8088'
     volumes:
       - metadata:/app/superset_home
       - ./superset_local_config.py:/opt/seduc/superset_local_config.py:ro
+      - ./paineis.py:/opt/seduc/paineis.py:ro
+      - ../scripts/init_metadata.py:/opt/seduc/init_metadata.py:ro
     healthcheck:
       test: ['CMD', 'curl', '-fsS', 'http://localhost:8088/health']
       interval: 5s
       retries: 12
+      start_period: 45s
 
 volumes:
   metadata:
