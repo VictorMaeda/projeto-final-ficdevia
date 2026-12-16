@@ -10,7 +10,33 @@ from backend.agente.contratos import ConsultaDocumental
 from backend.esquemas.dicionario_resposta import DicionarioResposta
 from engenharia_dados.extracao.pii import minimizar_para_modelo
 
-VERSAO_PROMPT = "seduc-minuta-individual-v2"
+VERSAO_PROMPT = "seduc-minuta-individual-v3"
+
+
+def _chave_documento(id_fonte: str, titulo: str) -> str:
+    base_id = id_fonte.split(":chunk:", 1)[0].strip()
+    return (titulo or base_id or id_fonte).strip().lower()
+
+
+def _numerar_citacoes(
+    texto: str,
+    referencias: list[str],
+    mapa_fontes: dict[str, str],
+) -> tuple[str, list[str]]:
+    """Substitui [ID_TECNICO] por [1], [2]... deduplicando chunks do mesmo documento."""
+    indice_por_doc: dict[str, int] = {}
+    numero_por_ref: dict[str, int] = {}
+    refs_dedup: list[str] = []
+    for ref in dict.fromkeys(referencias):
+        chave = _chave_documento(ref, mapa_fontes.get(ref, ""))
+        if chave not in indice_por_doc:
+            indice_por_doc[chave] = len(indice_por_doc) + 1
+            refs_dedup.append(ref)
+        numero_por_ref[ref] = indice_por_doc[chave]
+    resultado = texto
+    for ref, num in numero_por_ref.items():
+        resultado = resultado.replace(f"[{ref}]", f"[{num}]")
+    return resultado, refs_dedup
 
 
 class RedacaoIndividual(BaseModel):
@@ -44,8 +70,10 @@ class ProvedorOpenAIRedacao:
                             "Não invente normas, prazos, documentos obrigatórios ou dados ausentes. "
                             "Responda JSON com resultado_proposto, minuta_resposta e referencias "
                             "(lista dos IDs exatos das evidências utilizadas). Cite cada ID no texto "
-                            "como [ID]. Informe pendências e limitações, sem declarar documentos "
-                            "completos quando não houver comprovação."
+                            "como [ID] (o sistema converterá automaticamente para [1], [2]...). "
+                            "Não inclua saudação inicial (como 'Olá' ou 'Prezado'), pois o cabeçalho "
+                            "já cumprimenta o solicitante. Informe pendências e limitações, sem "
+                            "declarar documentos completos quando não houver comprovação."
                         ),
                     },
                     {"role": "user", "content": json.dumps(contexto, ensure_ascii=False)},
@@ -115,6 +143,7 @@ def redigir_minuta(
         return "Encaminhar à revisão humana por ausência de evidência", texto, []
     fontes = consulta.evidencias[:5]
     permitidas = {fonte.id for fonte in fontes}
+    mapa_titulos = {fonte.id: fonte.title for fonte in fontes}
     if provedor is None:
         trechos = "\n\n".join(
             f"{fonte.title} [{fonte.id}]:\n{fonte.content[:900]}" for fonte in fontes
@@ -123,7 +152,8 @@ def redigir_minuta(
         if pendencias:
             texto += "\n\nPendências identificadas:\n" + pendencias
         texto += "\n\nA equipe deverá conferir a aplicação dessas orientações ao pedido."
-        return "Conferir orientação fundamentada em revisão humana", texto, sorted(permitidas)
+        texto_num, refs_num = _numerar_citacoes(texto, [f.id for f in fontes], mapa_titulos)
+        return "Conferir orientação fundamentada em revisão humana", texto_num, refs_num
     resposta = RedacaoIndividual.model_validate(
         provedor.gerar(contexto_individual(dicionario, consulta))
     )
@@ -131,4 +161,7 @@ def redigir_minuta(
         f"[{ref}]" not in resposta.minuta_resposta for ref in resposta.referencias
     ):
         raise ValueError("Minuta com referência ausente ou não autorizada.")
-    return resposta.resultado_proposto, resposta.minuta_resposta, resposta.referencias
+    texto_num, refs_num = _numerar_citacoes(
+        resposta.minuta_resposta, resposta.referencias, mapa_titulos
+    )
+    return resposta.resultado_proposto, texto_num, refs_num

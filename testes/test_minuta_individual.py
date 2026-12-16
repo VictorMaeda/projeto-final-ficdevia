@@ -84,8 +84,37 @@ def test_redacao_invalida_nao_e_aceita(referencias, texto):
 
 def test_sem_ia_a_minuta_tem_trechos_e_citacoes_verificadas():
     _, texto, referencias = redigir_minuta(dicionario(), consulta())
-    assert "Procure a unidade escolar." in texto and "[DOC-1]" in texto
+    assert "Procure a unidade escolar." in texto and "[1]" in texto
+    assert "[DOC-1]" not in texto
     assert referencias == ["DOC-1"]
+
+
+def test_redacao_ia_converte_ids_de_chunk_em_numeros_e_deduplica_documento():
+    consulta_multi = ConsultaDocumental(
+        estado="evidencia",
+        evidencias=[
+            Evidencia(id="WEB_SED01_03:chunk:aaa", title="Manual Matrícula 2027", content="Passo 1.", url="/doc1"),
+            Evidencia(id="WEB_SED01_03:chunk:bbb", title="Manual Matrícula 2027", content="Passo 2.", url="/doc1"),
+            Evidencia(id="WEB_SED02_01:chunk:ccc", title="Portaria Transferência", content="Regra.", url="/doc2"),
+        ],
+    )
+    provedor = Mock()
+    provedor.gerar.return_value = {
+        "resultado_proposto": "Orientar o cidadão",
+        "minuta_resposta": (
+            "Acesse o portal [WEB_SED01_03:chunk:aaa] e confirme os documentos "
+            "[WEB_SED01_03:chunk:bbb]. Veja também a norma [WEB_SED02_01:chunk:ccc]."
+        ),
+        "referencias": [
+            "WEB_SED01_03:chunk:aaa",
+            "WEB_SED01_03:chunk:bbb",
+            "WEB_SED02_01:chunk:ccc",
+        ],
+    }
+    _, texto, referencias = redigir_minuta(dicionario(), consulta_multi, provedor=provedor)
+    assert ":chunk:" not in texto
+    assert "Acesse o portal [1] e confirme os documentos [1]. Veja também a norma [2]." == texto
+    assert referencias == ["WEB_SED01_03:chunk:aaa", "WEB_SED02_01:chunk:ccc"]
 
 
 def test_campos_extraidos_exigem_evidencia_e_detectam_conflitos():
