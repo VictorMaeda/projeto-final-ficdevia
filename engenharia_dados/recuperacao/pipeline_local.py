@@ -27,7 +27,11 @@ from engenharia_dados.banco.repositorio_persistencia_chunking import (
 )
 from engenharia_dados.configuracao_dados import carregar_configuracao_dados
 from engenharia_dados.identidade.chunking import chunk_documento
-from engenharia_dados.identidade.contratos_chunking import ChunkingConfig, ChunkingInput
+from engenharia_dados.identidade.contratos_chunking import (
+    ChunkingConfig,
+    ChunkingInput,
+    UnidadeChunk,
+)
 
 from .contratos_embeddings import ProvedorEmbeddings, SolicitacaoEmbeddingTrecho
 from .executor_postgres import ExecutorRecuperacaoPostgreSQL
@@ -97,7 +101,14 @@ def indexar_versao(
     versao = sessao.get(DocumentoVersao, versao_documento_id)
     if versao is None:
         raise ValueError("versão documental não encontrada")
-    config_chunking = ChunkingConfig(allow_hard_split=True)
+    config_chunking = ChunkingConfig(
+        unidade=UnidadeChunk.CARACTERES,
+        tamanho_minimo=200,
+        tamanho_alvo=1200,
+        tamanho_maximo=2400,
+        sobreposicao=200,
+        allow_hard_split=True,
+    )
     elementos = construir_elementos_chunking(
         sessao,
         versao_documento_id,
