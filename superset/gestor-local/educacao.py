@@ -10,16 +10,14 @@ CENSO_METRICAS = {
     'matriculas': 'Matrículas na educação básica',
     'fundamental': 'Matrículas no ensino fundamental',
     'medio': 'Matrículas no ensino médio',
-    'eja': 'Matrículas na EJA',
-    'especial': 'Matrículas na educação especial',
     'docentes': 'Vínculos docentes',
 }
 
 
-def metrica(coluna, rotulo, agregacao='SUM', tipo='BIGINT'):
+def metrica(coluna, rotulo):
     return {
-        'expressionType': 'SIMPLE', 'column': {'column_name': coluna, 'type': tipo},
-        'aggregate': agregacao, 'label': rotulo, 'hasCustomLabel': True,
+        'expressionType': 'SIMPLE', 'column': {'column_name': coluna, 'type': 'BIGINT'},
+        'aggregate': 'SUM', 'label': rotulo, 'hasCustomLabel': True,
         'optionName': f'metric_{coluna}', 'sqlExpression': None,
     }
 
@@ -35,24 +33,9 @@ def grafico(titulo, eixo, metricas, *, series=(), limite=100, horizontal=False, 
             'show_value': True, 'show_legend': bool(series) or len(metricas) > 1,
             'color_scheme': 'seduc_mt', 'x_axis_sort': 'value' if horizontal else 'name',
             'x_axis_sort_asc': not horizontal, 'truncateYAxis': False,
-            'y_axis_format': '.1f' if metricas[0]['aggregate'] == 'MAX' else ',d',
-            'adhoc_filters': [],
+            'y_axis_format': ',d', 'adhoc_filters': [],
         },
         'colunas': [eixo, *series],
-    }
-
-
-def tabela(titulo, dimensoes, metricas, *, descricao=''):
-    return {
-        'titulo': titulo, 'descricao': descricao,
-        'ordem': [[column, index != 0] for index, column in enumerate(dimensoes)],
-        'form': {
-            'viz_type': 'table', 'time_range': 'No filter', 'query_mode': 'aggregate',
-            'groupby': dimensoes, 'metrics': metricas, 'row_limit': 50000, 'server_pagination': False,
-            'include_search': True, 'page_length': 15, 'show_cell_bars': False,
-            'adhoc_filters': [],
-        },
-        'colunas': dimensoes,
     }
 
 
@@ -109,33 +92,27 @@ def provisionar_censo(api, database_id, layout, select_filters, publicar):
                 descricao='Soma dos docentes registrados nas escolas. Uma pessoa pode atuar em mais de uma escola.'),
         grafico('Municípios com mais matrículas nos anos selecionados', 'municipio',
                 [metricas['matriculas']], limite=12, horizontal=True),
-        tabela('Censo Escolar por município e ano', ['ano', 'municipio'], list(metricas.values()),
-               descricao='EJA e educação especial podem se sobrepor a outros recortes de matrícula.'),
     ]
     provisionar(api, database_id, layout, select_filters, publicar, slug=CENSO,
                 titulo='Censo Escolar da rede estadual de Mato Grosso', arquivo='censo.sql',
                 visualizacoes=visualizacoes, filtros=[('ano', 'Ano do Censo'), ('municipio', 'Município')],
                 linhas=[[(0, 6, 48), (1, 6, 48)], [(2, 6, 50), (3, 6, 50)],
-                        [(4, 12, 62)], [(5, 12, 65)]])
+                        [(4, 12, 62)]])
 
 
 def provisionar_ideb(api, database_id, layout, select_filters, publicar):
-    nota = metrica('ideb', 'Ideb observado', agregacao='MAX', tipo='NUMERIC')
-    meta = metrica('meta', 'Meta publicada', agregacao='MAX', tipo='NUMERIC')
     com_nota = metrica('com_nota', 'Com nota publicada')
     sem_nota = metrica('sem_nota', 'Sem nota publicada')
-    descricao = 'Notas e metas do Inep por escola, edição e etapa. Uma escola pode ter resultados em várias etapas.'
+    descricao = 'Contagem de resultados por escola, edição e etapa. Uma escola pode aparecer em várias etapas.'
     visualizacoes = [
         grafico('Resultados do Ideb com e sem nota por edição', 'edicao', [com_nota, sem_nota],
                 descricao=descricao),
         grafico('Resultados do Ideb publicados por etapa', 'edicao', [com_nota],
                 series=['etapa'], descricao=descricao),
-        tabela('Notas e metas do Ideb por escola', ['edicao', 'etapa', 'municipio', 'escola', 'situacao'],
-               [nota, meta], descricao=descricao),
     ]
     provisionar(api, database_id, layout, select_filters, publicar, slug=IDEB,
                 titulo='Ideb da rede estadual de Mato Grosso', arquivo='ideb.sql',
                 visualizacoes=visualizacoes,
                 filtros=[('edicao', 'Edição do Ideb'), ('etapa', 'Etapa'),
                          ('municipio', 'Município'), ('situacao', 'Situação da nota e da meta')],
-                linhas=[[(0, 6, 55), (1, 6, 55)], [(2, 12, 65)]])
+                linhas=[[(0, 6, 55), (1, 6, 55)]])

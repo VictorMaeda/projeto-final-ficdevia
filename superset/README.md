@@ -36,4 +36,4 @@ Para incorporar o painel hospedado nessa mesma página, o domínio do Superset p
 | --- | --- | --- |
 | Censo Escolar | `analytics_gold.fato_censo_escolar_mt` e `analytics_gold.dim_escola_mt` | Rede estadual por ano e município. A tabela fato tem uma linha por escola e ano. A soma de docentes representa vínculos com escolas. |
 | Ideb | `analytics_gold.fato_ideb_escola_mt` | Resultados das escolas estaduais por edição, etapa e município. Notas e metas ausentes ficam nulas. As contagens dos gráficos são de registros por escola, edição e etapa. |
-| Atendimento | `public.vw_indicadores_base` e `public.historico_estados` | Situação, serviço e tempo de resolução com o painel existente. |
+| Atendimento | `public.vw_indicadores_base` e `public.historico_estados` | Volume mensal e anual pela data de recebimento em Cuiabá, situação, serviço e tempo de resolução. |

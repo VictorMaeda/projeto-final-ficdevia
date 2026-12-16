@@ -14,8 +14,16 @@ ORIGIN = 'http://127.0.0.1:5500'
 SUPERSET = 'http://127.0.0.1:8088'
 SLUG = ATENDIMENTO
 DATASET = 'Indicadores gerenciais SEDUC'
-TITLES = ('Solicitações por situação atual', 'Solicitações por serviço', 'Tempo até a resolução')
-DIMENSIONS = ('situacao_atual', 'servico', 'faixa_tempo')
+TITLES = ('Solicitações por mês', 'Solicitações por ano',
+          'Solicitações por situação atual', 'Solicitações por serviço', 'Tempo até a resolução')
+PERIOD_DIMENSIONS = ('mes_recebimento', 'ano_recebimento')
+DIMENSIONS = (*PERIOD_DIMENSIONS, 'situacao_atual', 'servico', 'faixa_tempo')
+DESCRIPTIONS = {
+    'mes_recebimento': 'Solicitações pela data de recebimento, agrupadas por mês em ordem cronológica.',
+    'ano_recebimento': 'Solicitações pela data de recebimento, agrupadas por ano em ordem cronológica.',
+    'faixa_tempo': ('Tempo entre o recebimento e a primeira entrega válida. Na ausência de entrega, '
+                    'usa a primeira transição registrada para Respondida das solicitações nesse estado.'),
+}
 METRIC = {
     'expressionType': 'SIMPLE', 'column': {'column_name': 'quantidade', 'type': 'BIGINT'},
     'aggregate': 'SUM', 'label': 'Solicitações', 'hasCustomLabel': True,
@@ -121,20 +129,25 @@ def layout(chart_ids, titles, dashboard_title, rows):
     return result
 
 
-def chart_settings(dataset_id, dimension, display_order):
+def chart_settings(dataset_id, dimension):
     duration = dimension == 'faixa_tempo'
-    predicate = [{'col': 'faixa_tempo', 'op': 'IS NOT NULL'}] if duration else []
+    period = dimension in PERIOD_DIMENSIONS
+    monthly = dimension == 'mes_recebimento'
+    display_order = period or duration
+    required_column = 'dia_recebimento' if period else dimension if duration else None
+    predicate = [{'col': required_column, 'op': 'IS NOT NULL'}] if required_column else []
     form = {
         'datasource': f'{dataset_id}__table', 'viz_type': 'echarts_timeseries_bar',
-        'x_axis': dimension, 'metrics': [METRIC], 'groupby': [], 'row_limit': 50,
+        'x_axis': dimension, 'metrics': [METRIC], 'groupby': [], 'row_limit': 10000 if period else 50,
         'time_range': 'No filter', 'granularity_sqla': 'dia_recebimento',
-        'orientation': 'vertical' if duration else 'horizontal',
-        'show_value': True, 'show_legend': False, 'color_scheme': 'seduc_mt',
-        'x_axis_sort': 'name' if duration else 'value', 'x_axis_sort_asc': duration,
+        'orientation': 'vertical' if display_order else 'horizontal',
+        'show_value': not monthly, 'show_legend': False, 'color_scheme': 'seduc_mt',
+        'x_axis_sort': 'name' if display_order else 'value', 'x_axis_sort_asc': display_order,
+        'zoomable': monthly,
         'xAxisLabelRotation': 0, 'y_axis_format': ',d', 'truncateYAxis': False,
-        'adhoc_filters': ([{'expressionType': 'SIMPLE', 'subject': 'faixa_tempo',
+        'adhoc_filters': ([{'expressionType': 'SIMPLE', 'subject': required_column,
                             'operator': 'IS NOT NULL', 'comparator': None, 'clause': 'WHERE',
-                            'filterOptionName': 'somente_entregas_validas'}] if duration else []),
+                            'filterOptionName': f'com_{required_column}'}] if required_column else []),
     }
     query = {
         'datasource': {'id': dataset_id, 'type': 'table'},
@@ -142,7 +155,7 @@ def chart_settings(dataset_id, dimension, display_order):
         'queries': [{
             'columns': [dimension], 'metrics': [METRIC], 'filters': predicate,
             'orderby': [[dimension, True]] if display_order else [[METRIC, False]],
-            'extras': {'having': '', 'where': ''}, 'row_limit': 50, 'order_desc': not display_order,
+            'extras': {'having': '', 'where': ''}, 'row_limit': form['row_limit'], 'order_desc': not display_order,
             'time_range': 'No filter', 'granularity': 'dia_recebimento', 'post_processing': [],
         }],
     }
@@ -173,7 +186,7 @@ def native_filters(dataset_id):
 def publicar(api, dashboard_id, position, filters):
     api.call(f'dashboard/{dashboard_id}', 'PUT', {
         'position_json': json.dumps(position),
-        'json_metadata': json.dumps({'native_filter_configuration': filters,
+        'json_metadata': json.dumps({'positions': position, 'native_filter_configuration': filters,
                                      'chart_configuration': {}, 'color_scheme': 'seduc_mt'}),
         'published': True,
     })
@@ -183,19 +196,16 @@ def publicar(api, dashboard_id, position, filters):
 
 def provisionar_atendimento(api, database_id):
     dataset_id = api.find('dataset', 'table_name', DATASET)
+    sql = (HERE / 'dataset.sql').read_text(encoding='utf-8').strip()
     if dataset_id is None:
         dataset_id = api.save('dataset', {
-            'database': database_id, 'table_name': DATASET, 'schema': 'public',
-            'sql': (HERE / 'dataset.sql').read_text(encoding='utf-8').strip(),
+            'database': database_id, 'table_name': DATASET, 'schema': 'public', 'sql': sql,
         })
     dataset = api.call(f'dataset/{dataset_id}')['result']
-    columns = dataset.get('columns', [])
-    if not any(column['column_name'] == 'dia_recebimento' for column in columns):
+    columns = {column['column_name'] for column in dataset.get('columns', [])}
+    api.call(f'dataset/{dataset_id}', 'PUT', {'main_dttm_col': 'dia_recebimento', 'sql': sql})
+    if not {'dia_recebimento', *PERIOD_DIMENSIONS}.issubset(columns):
         api.call(f'dataset/{dataset_id}/refresh', 'PUT', {})
-    api.call(f'dataset/{dataset_id}', 'PUT', {
-        'main_dttm_col': 'dia_recebimento',
-        'sql': (HERE / 'dataset.sql').read_text(encoding='utf-8').strip(),
-    })
     print(f'Dataset agregado: {dataset_id}', flush=True)
 
     dashboard_id = api.find('dashboard', 'slug', SLUG)
@@ -205,7 +215,7 @@ def provisionar_atendimento(api, database_id):
         })
     chart_ids = []
     for title, dimension in zip(TITLES, DIMENSIONS, strict=True):
-        form, query = chart_settings(dataset_id, dimension, dimension == 'faixa_tempo')
+        form, query = chart_settings(dataset_id, dimension)
         existing_chart = api.find('chart', 'slice_name', title)
         if existing_chart is None and dimension == 'faixa_tempo':
             existing_chart = api.find('chart', 'slice_name', 'Tempo até a primeira entrega')
@@ -213,9 +223,7 @@ def provisionar_atendimento(api, database_id):
             'slice_name': title, 'datasource_id': dataset_id, 'datasource_type': 'table',
             'viz_type': form['viz_type'], 'params': json.dumps(form), 'query_context': json.dumps(query),
             'dashboards': [dashboard_id],
-            'description': ('Tempo entre o recebimento e a primeira entrega válida. Na ausência de entrega, '
-                            'usa a primeira transição registrada para Respondida das solicitações nesse estado.'
-                            if dimension == 'faixa_tempo' else ''),
+            'description': DESCRIPTIONS.get(dimension, ''),
         }, existing_chart)
         chart_ids.append(chart_id)
         rows = api.call('chart/data', 'POST', query)['result'][0]['data']
@@ -223,7 +231,7 @@ def provisionar_atendimento(api, database_id):
         print(f'Gráfico {chart_id}: {title} ({len(rows)} grupos, total {total})', flush=True)
 
     position = layout(chart_ids, TITLES, 'Painel de atendimento SEDUC',
-                      [[(0, 6, 50), (1, 6, 50)], [(2, 12, 45)]])
+                      [[(0, 8, 54), (1, 4, 54)], [(2, 6, 50), (3, 6, 50)], [(4, 12, 45)]])
     publicar(api, dashboard_id, position, native_filters(dataset_id))
 
 
