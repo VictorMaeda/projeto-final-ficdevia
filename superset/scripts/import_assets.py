@@ -75,12 +75,16 @@ def main():
         }), f'Importação de {resource}')
 
     public_client = app.test_client(use_cookies=False)
-    page = public_client.get('/seduc/publico', base_url=origin)
-    nonce = re.search(r"script-src [^;]*'nonce-([^']+)'", page.headers.get('Content-Security-Policy', ''))
-    if page.status_code != 200 or not nonce or page.get_data(as_text=True).count(f'nonce="{nonce[1]}"') != 2:
-        raise RuntimeError('Os scripts do painel público precisam do nonce definido pela política de segurança.')
-    if not page.cache_control.no_store:
-        raise RuntimeError('A página do painel público não deve ser armazenada em cache.')
+
+    def validar_pagina(caminho):
+        page = public_client.get(caminho, base_url=origin)
+        nonce = re.search(r"script-src [^;]*'nonce-([^']+)'", page.headers.get('Content-Security-Policy', ''))
+        if page.status_code != 200 or not nonce or page.get_data(as_text=True).count(f'nonce="{nonce[1]}"') != 2:
+            raise RuntimeError(f'Os scripts de {caminho} precisam do nonce definido pela política de segurança.')
+        if not page.cache_control.no_store:
+            raise RuntimeError(f'A página {caminho} não deve ser armazenada em cache.')
+
+    validar_pagina('/seduc/publico')
     layouts = {
         asset['slug']: asset['position'] for path, asset in assets.items() if path.startswith('dashboards/')
     }
@@ -102,6 +106,7 @@ def main():
                 db.session.commit()
         require(client.post(f'/api/v1/dashboard/{dashboard_id}/embedded', base_url=origin, headers=headers,
                             json={'allowed_domains': []}), 'Configuração da incorporação')
+        validar_pagina(f'/seduc/publico/{key}?incorporado=1')
         session = require(public_client.get(f'/seduc/publico/token/{key}', base_url=origin,
                                             headers={'Sec-Fetch-Site': 'same-origin'}), 'Token público')
         frame = public_client.get(f'/embedded/{session["embedId"]}', base_url=origin,
