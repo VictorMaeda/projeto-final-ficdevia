@@ -1,6 +1,7 @@
 from io import BytesIO
 import json
 import os
+import re
 from zipfile import ZipFile
 
 from sqlalchemy.engine import make_url
@@ -74,6 +75,10 @@ def main():
         }), f'Importação de {resource}')
 
     public_client = app.test_client(use_cookies=False)
+    page = public_client.get('/seduc/publico', base_url=origin)
+    nonce = re.search(r"script-src [^;]*'nonce-([^']+)'", page.headers.get('Content-Security-Policy', ''))
+    if page.status_code != 200 or not nonce or page.get_data(as_text=True).count(f'nonce="{nonce[1]}"') != 2:
+        raise RuntimeError('Os scripts do painel público precisam do nonce definido pela política de segurança.')
     layouts = {
         asset['slug']: asset['position'] for path, asset in assets.items() if path.startswith('dashboards/')
     }
