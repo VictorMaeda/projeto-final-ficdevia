@@ -229,12 +229,34 @@ Com `ATIVAR_CONTAS_DEMO=true` no `.env`, o portal exibe acesso rápido de demons
 
 ## 8. Testes
 
-```bash
-# Com venv ativo
-pytest -q
+Para executar a suíte completa, inicie o Docker e rode na raiz do repositório:
 
-# Ou com uv
-uv run pytest -q
+```bash
+uv run --frozen python testes/preparar_postgres.py
+uv run --frozen pytest -q
+```
+
+O primeiro comando cria uma senha aleatória em `.env.testes` (ignorado pelo Git) e sobe o
+PostgreSQL 16 com pgvector em `127.0.0.1:55434`. Se a porta estiver ocupada, altere
+`RF05_PG_PORT` nesse arquivo e repita o comando. Com o contêiner ativo, basta repetir o segundo comando.
+
+O ambiente usa tabelas de apoio sintéticas e as migrations 001 a 005 do RF05. Os dados
+são descartados ao parar o contêiner. A preparação não usa a `DATABASE_URL` do portal.
+
+| Banco de teste | Variáveis usadas pelo pytest |
+| --- | --- |
+| `rf05_test` | `RF05_PG_TEST_URL`, `RF05_PG_PROJECTION_URL` |
+| `rf05_publicflow` | `RF05_PG_PUBLIC_FLOW_URL` |
+| `rf05_embeddings_validation_005_20261213` | `RF05_PG_EMBEDDINGS_URL` |
+
+O pytest configura as quatro URLs a partir de `.env.testes`. URLs já exportadas no terminal
+têm prioridade e devem apontar apenas para bancos descartáveis. Sem o arquivo e sem essas
+variáveis, os testes de integração PostgreSQL são ignorados.
+
+Para encerrar somente o ambiente de testes:
+
+```bash
+docker compose --env-file .env.testes -f deploy/docker-compose.testes.yml down
 ```
 
 ---
