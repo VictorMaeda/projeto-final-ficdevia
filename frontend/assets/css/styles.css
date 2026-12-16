@@ -191,3 +191,11 @@ body.menu-open{overflow:hidden}
 .panel-head>div:first-child{min-width:0;flex:1}
 .section-head>div:first-child{min-width:0;flex:1}
 .detail-section,.form-section,.panel-body{overflow-wrap:anywhere}
+.intake-phases{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.intake-phase{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface-soft);font-size:.8125rem}
+.intake-phase.is-current{border-color:var(--primary);background:#fff;font-weight:600}
+.intake-phase.is-done{border-color:#c6e2d2;background:#f4faf6}
+.intake-summary-card{margin:12px 16px;padding:14px 16px;border:1px solid #c6e2d2;border-radius:12px;background:#f4faf6}
+.intake-summary-card h3{font-size:.9375rem;margin:0 0 8px;color:var(--primary)}
+.intake-attach-bar{padding:10px 16px;border-top:1px solid var(--line);background:var(--surface-soft)}
+.intake-attach-bar .dropzone{padding:12px 14px;min-height:auto}
