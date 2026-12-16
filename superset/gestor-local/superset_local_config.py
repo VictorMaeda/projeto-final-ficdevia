@@ -1,11 +1,17 @@
 import os
+import sys
+from pathlib import Path
 
 from flask import abort, jsonify, request
 from superset.config import TALISMAN_CONFIG as DEFAULT_TALISMAN_CONFIG
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from paineis import ATENDIMENTO, CATEGORICAL_SCHEMES, PAINEIS_PUBLICOS
 
 SECRET_KEY = os.environ['SUPERSET_SECRET_KEY']
-SQLALCHEMY_DATABASE_URI = 'sqlite:////app/superset_home/superset.db?check_same_thread=false'
+SQLALCHEMY_DATABASE_URI = os.environ.get(
+    'SUPERSET_LOCAL_METADATA_URI', 'sqlite:////app/superset_home/superset.db?check_same_thread=false',
+)
 FEATURE_FLAGS = {'EMBEDDED_SUPERSET': True, 'DASHBOARD_RBAC': True}
 GUEST_ROLE_NAME = 'Gamma'
 GUEST_TOKEN_JWT_SECRET = os.environ['SUPERSET_GUEST_SECRET']
@@ -13,7 +19,7 @@ GUEST_TOKEN_JWT_AUDIENCE = 'seduc-local'
 GUEST_TOKEN_JWT_EXP_SECONDS = 300
 LIVE_SERVER_ORIGIN = 'http://127.0.0.1:5500'
 SUPERSET_HOST = '127.0.0.1:8088'
-DASHBOARD_SLUG = 'seduc-atendimento-gestor'
+EXTRA_CATEGORICAL_COLOR_SCHEMES = CATEGORICAL_SCHEMES
 TALISMAN_ENABLED = True
 TALISMAN_CONFIG = {
     **DEFAULT_TALISMAN_CONFIG,
@@ -32,14 +38,20 @@ def FLASK_APP_MUTATOR(app):
     from superset.models.embedded_dashboard import EmbeddedDashboard
 
     @app.get('/seduc/guest')
-    def seduc_guest():
+    def seduc_guest_atendimento():
+        return seduc_guest(ATENDIMENTO)
+
+    @app.get('/seduc/guest/<slug>')
+    def seduc_guest(slug):
         if request.host != SUPERSET_HOST or request.headers.get('Origin') != LIVE_SERVER_ORIGIN:
             abort(403)
+        if slug not in PAINEIS_PUBLICOS:
+            abort(404)
 
         embedded = (
             db.session.query(EmbeddedDashboard)
             .join(EmbeddedDashboard.dashboard)
-            .filter(Dashboard.slug == DASHBOARD_SLUG, Dashboard.published.is_(True))
+            .filter(Dashboard.slug == slug, Dashboard.published.is_(True))
             .one_or_none()
         )
         if embedded is None or LIVE_SERVER_ORIGIN not in embedded.allowed_domains:
@@ -51,7 +63,7 @@ def FLASK_APP_MUTATOR(app):
             resources=[{'type': 'dashboard', 'id': embed_id}],
             rls=[],
         )
-        response = jsonify(embedId=embed_id, token=token, slug=DASHBOARD_SLUG)
+        response = jsonify(embedId=embed_id, token=token, slug=slug)
         response.headers['Access-Control-Allow-Origin'] = LIVE_SERVER_ORIGIN
         response.headers['Cache-Control'] = 'no-store'
         response.headers['Vary'] = 'Origin'

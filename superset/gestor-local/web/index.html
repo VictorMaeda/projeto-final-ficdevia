@@ -1,21 +1,52 @@
 <!doctype html>
 <html lang="pt-BR">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gráficos SEDUC</title>
-<style>body{margin:0}iframe{display:block;width:100%;height:100dvh;border:0}</style>
-<main id="dashboard"></main>
-<script src="https://cdn.jsdelivr.net/npm/@superset-ui/embedded-sdk@0.4.0/bundle/index.js"></script>
-<script type="module">
-  const supersetDomain = 'http://127.0.0.1:8088';
-  const guest = async () => (await fetch(supersetDomain + '/seduc/guest')).json();
-
-  await supersetEmbeddedSdk.embedDashboard({
-    id: (await guest()).embedId,
-    supersetDomain,
-    mountPoint: document.getElementById('dashboard'),
-    fetchGuestToken: async () => (await guest()).token,
-    dashboardUiConfig: { hideTitle: true, hideChartControls: true, filters: { visible: false } },
-  });
-</script>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Indicadores educacionais | SEDUC-MT</title>
+  <link rel="stylesheet" href="painel.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/@superset-ui/embedded-sdk@0.4.0/bundle/index.js"></script>
+  <script defer src="painel.js"></script>
+</head>
+<body>
+  <a class="skip" href="#conteudo">Ir para o conteúdo</a>
+  <header class="header">
+    <span class="brand">SEDUC<span>–MT</span></span>
+    <span class="header-label">Secretaria de Estado de Educação</span>
+  </header>
+  <div class="shell">
+    <aside class="sidebar">
+      <nav aria-label="Painéis da SEDUC">
+        <a href="?painel=censo" data-painel="censo">Censo Escolar</a>
+        <a href="?painel=ideb" data-painel="ideb">Ideb</a>
+        <a href="?painel=atendimento" data-painel="atendimento">Atendimento</a>
+      </nav>
+    </aside>
+    <main id="conteudo" tabindex="-1">
+      <div class="intro">
+        <p class="context" id="contexto">REDE ESTADUAL DE MATO GROSSO</p>
+        <h1 id="titulo">Indicadores educacionais</h1>
+        <p id="descricao">Matrículas, escolas e vínculos docentes do Censo Escolar do Inep.</p>
+      </div>
+      <section class="panel" aria-labelledby="painel-titulo">
+        <div class="panel-header">
+          <h2 id="painel-titulo">Censo Escolar</h2>
+          <span id="origem" class="source">Inep</span>
+        </div>
+        <p id="estado" role="status" aria-live="polite">Carregando painel…</p>
+        <button id="repetir" type="button" hidden>Tentar novamente</button>
+        <div id="dashboard" aria-label="Gráficos e tabelas do painel" hidden></div>
+        <noscript>Ative o JavaScript para visualizar o painel.</noscript>
+      </section>
+      <section class="notes" aria-labelledby="metodologia">
+        <div>
+          <h2 id="metodologia">Como ler os dados</h2>
+          <p id="nota">Cada escola é contada uma vez por ano. A soma de docentes representa vínculos com escolas.</p>
+        </div>
+        <a id="fonte" href="https://www.gov.br/inep/pt-br/acesso-a-informacao/dados-abertos/microdados/censo-escolar">Fonte no Inep</a>
+      </section>
+    </main>
+  </div>
+</body>
 </html>
