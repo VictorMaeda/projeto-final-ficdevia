@@ -17,6 +17,7 @@ class ProvedorOpenAIEmbeddings:
         *,
         cliente: Any,
         lote_maximo: int = 64,
+        max_chars_lote: int = 200_000,
         max_tentativas: int = 1,
         espera_base_segundos: float = 2.0,
     ) -> None:
@@ -24,12 +25,15 @@ class ProvedorOpenAIEmbeddings:
             raise ValueError("cliente OpenAI deve ser fornecido")
         if isinstance(lote_maximo, bool) or not isinstance(lote_maximo, int) or lote_maximo <= 0:
             raise ValueError("lote_maximo deve ser inteiro positivo")
+        if isinstance(max_chars_lote, bool) or not isinstance(max_chars_lote, int) or max_chars_lote <= 0:
+            raise ValueError("max_chars_lote deve ser inteiro positivo")
         if isinstance(max_tentativas, bool) or not isinstance(max_tentativas, int) or max_tentativas <= 0:
             raise ValueError("max_tentativas deve ser inteiro positivo")
         if isinstance(espera_base_segundos, bool) or not isinstance(espera_base_segundos, (int, float)) or espera_base_segundos < 0:
             raise ValueError("espera_base_segundos deve ser numérico não negativo")
         self.cliente = cliente
         self.lote_maximo = lote_maximo
+        self.max_chars_lote = max_chars_lote
         self.max_tentativas = max_tentativas
         self.espera_base_segundos = float(espera_base_segundos)
 
@@ -68,13 +72,30 @@ class ProvedorOpenAIEmbeddings:
         ordenados = sorted(dados, key=lambda item: item.index)
         return tuple(getattr(item, "embedding", None) for item in ordenados)
 
+    def _fatiar_lotes(self, textos: tuple[str, ...]) -> list[tuple[str, ...]]:
+        lotes: list[tuple[str, ...]] = []
+        atual: list[str] = []
+        chars_atual = 0
+        for texto in textos:
+            tam = len(texto)
+            if atual and (
+                len(atual) >= self.lote_maximo
+                or chars_atual + tam > self.max_chars_lote
+            ):
+                lotes.append(tuple(atual))
+                atual = []
+                chars_atual = 0
+            atual.append(texto)
+            chars_atual += tam
+        if atual:
+            lotes.append(tuple(atual))
+        return lotes
+
     def gerar(self, solicitacao: SolicitacaoEmbedding) -> RespostaEmbeddings:
         if not isinstance(solicitacao, SolicitacaoEmbedding):
             raise TypeError("solicitacao deve ser SolicitacaoEmbedding")
         vetores_totais: list[Any] = []
-        textos = solicitacao.textos
-        for inicio in range(0, len(textos), self.lote_maximo):
-            lote = textos[inicio : inicio + self.lote_maximo]
+        for lote in self._fatiar_lotes(solicitacao.textos):
             vetores_totais.extend(
                 self._gerar_lote(
                     lote,

@@ -243,3 +243,29 @@ def test_provider_openai_nao_faz_retry_em_resposta_invalida():
     assert chamadas == 1
 
 
+def test_provider_openai_respeita_limite_de_caracteres_por_lote():
+    chamadas = []
+
+    class EmbeddingsAPI:
+        def create(self, **kwargs):
+            chamadas.append(list(kwargs["input"]))
+            return SimpleNamespace(
+                data=[
+                    SimpleNamespace(index=idx, embedding=[float(idx + 1), 0.5])
+                    for idx, _ in enumerate(kwargs["input"])
+                ]
+            )
+
+    provedor = ProvedorOpenAIEmbeddings(
+        cliente=SimpleNamespace(embeddings=EmbeddingsAPI()),
+        lote_maximo=64,
+        max_chars_lote=10,
+    )
+    resposta = provedor.gerar(
+        SolicitacaoEmbedding(("aaaaaa", "bbbbbb", "cc"), "modelo-v1", 2)
+    )
+    assert chamadas == [["aaaaaa"], ["bbbbbb", "cc"]]
+    assert resposta.vetores == ((1.0, 0.5), (1.0, 0.5), (2.0, 0.5))
+
+
+
