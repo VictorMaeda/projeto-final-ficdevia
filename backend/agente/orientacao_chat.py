@@ -4,6 +4,7 @@ import re
 from urllib.parse import urlencode
 
 from backend.domain import normalize
+from backend.dominio.seduc.servicos import identificar_servicos_por_texto
 from engenharia_dados.catalogo.acervo_seduc_web import CATALOGO_ACERVO_WEB_SEDUC
 
 from .contratos import FerramentasPortal, ResultadoAgente
@@ -67,13 +68,13 @@ def _assunto_recente(historico: list[dict[str, str]]) -> str:
 def servico_explicito(mensagem: str) -> str | None:
     if re.search(rf"\b{_EJA}\b", _texto_normalizado(mensagem)):
         return "SED08"
+    matches = identificar_servicos_por_texto(mensagem)
+    if matches and matches[0][1] >= 3:
+        return matches[0][0]
     return None
 
 
 def servico_do_chat(mensagem: str, historico: list[dict[str, str]]) -> str | None:
-    servico = servico_explicito(mensagem)
-    if servico:
-        return servico
     texto = _texto_normalizado(mensagem)
     if _DETALHE_EJA.fullmatch(texto) or _PERGUNTA_DOCUMENTOS.fullmatch(texto):
         for item in reversed(historico):
@@ -81,8 +82,10 @@ def servico_do_chat(mensagem: str, historico: list[dict[str, str]]) -> str | Non
                 continue
             anterior = _texto_normalizado(item["conteudo"])
             if not (_DETALHE_EJA.fullmatch(anterior) or _PERGUNTA_DOCUMENTOS.fullmatch(anterior)):
-                return servico_explicito(anterior)
-    return None
+                serv_anterior = servico_explicito(anterior)
+                if serv_anterior:
+                    return serv_anterior
+    return servico_explicito(mensagem)
 
 
 def _pedido_vagas(texto: str) -> bool:
@@ -265,7 +268,7 @@ def orientar_chat(
         assunto = _assunto_recente(historico)
         if servico_explicito(assunto) == "SED08" and not re.search(r"\b(matricula|certificacao)\b", assunto):
             resposta = "Você quer conferir os documentos para se matricular na EJA ou para a certificação?"
-        elif not re.search(r"\b(matricula|rematricula|transferencia|historico|certificado|certificacao|declaracao)\b", assunto):
+        elif not identificar_servicos_por_texto(assunto) and not re.search(r"\b(matricula|rematricula|transferencia|historico|certificado|certificacao|declaracao)\b", assunto):
             resposta = _PERGUNTAS["documentos"]
     elif not resposta:
         return _orientar_vagas(texto, historico, ferramentas, versao_prompt,

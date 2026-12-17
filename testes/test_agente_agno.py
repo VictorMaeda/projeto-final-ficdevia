@@ -544,3 +544,71 @@ def test_chat_esclarece_protocolo_sem_numero_e_solicita_complementacao(tmp_path)
         r3 = client.post('/api/chat/mensagens', json={'message': 'quero saber oq houve com esssa solicitacao'})
         assert r3.status_code == 200
         assert 'SEDUC-2026-000101-AAAA' not in r3.json()['text']
+
+
+def test_sinonimos_e_erros_digitacao_no_catalogo_chat_e_rag(tmp_path, monkeypatch):
+    from backend.agente.orientacao_chat import orientar_chat, servico_do_chat
+    from backend.dominio.seduc.servicos import CATALOGO_SERVICOS_SEDUC, expandir_consulta_seduc
+
+    client, _ = _criar_cliente(tmp_path)
+    engine = client.app.state.engine
+    engine.update_execution_options(schema_translate_map={'analytics_gold': None})
+    DimServicoSeduc.__table__.create(engine, checkfirst=True)
+    with client:
+        with client.app.state.session_factory.begin() as session:
+            for item in CATALOGO_SERVICOS_SEDUC:
+                session.add(DimServicoSeduc(**item))
+
+        with client.app.state.session_factory() as session:
+            assert catalogo_do_banco(session, 'diploma')[0].id == 'SERVICO-SED05'
+            assert catalogo_do_banco(session, 'atestado de conclusao')[0].id == 'SERVICO-SED05'
+            assert catalogo_do_banco(session, 'certificado de conslusao')[0].id == 'SERVICO-SED05'
+            assert catalogo_do_banco(session, 'atestado de escolaridade')[0].id == 'SERVICO-SED06'
+            assert catalogo_do_banco(session, 'boletim')[0].id == 'SERVICO-SED04'
+            assert catalogo_do_banco(session, 'supletivo')[0].id == 'SERVICO-SED08'
+            assert catalogo_do_banco(session, 'aee')[0].id == 'SERVICO-SED09'
+
+        # Expansao para RAG corrige typos e adiciona nome oficial do servico
+        expandida = expandir_consulta_seduc('quero meu diploma de conslusao')
+        assert 'conclusao' in expandida
+        assert 'Certificado de conclusão' in expandida
+
+        # Contexto e continuacao de chat reconhecem sinonimos
+        assert servico_do_chat('preciso do meu diploma', []) == 'SED05'
+        assert servico_do_chat('certificado de conslusao', []) == 'SED05'
+        hist = [{'papel': 'usuario', 'conteudo': 'Quero meu diploma'}]
+        assert orientar_chat('Quais os documentos?', hist, VERSAO_PROMPT, ferramentas_exemplo()) is None
+        assert servico_do_chat('Quais os documentos?', hist) == 'SED05'
+
+        # Coordenador envia consulta expandida com sinonimo/typo ao recuperador
+        chamadas_busca = []
+
+        class Recuperador:
+            def buscar(self, pergunta, servico=None):
+                chamadas_busca.append((pergunta, servico))
+                return ConsultaDocumental(
+                    estado='evidencia',
+                    evidencias=[Evidencia(id='DOC-DIP', title='Certificado', content='Norma de emissão.')],
+                )
+
+        ferramentas = ferramentas_exemplo()
+        ferramentas.recuperador = Recuperador()
+
+        class AgenteTeste:
+            def __init__(self, *, tools, **kwargs):
+                self.recuperar = next(t for t in tools if t.__name__ == 'recuperar_documentos')
+
+            def run(self, entrada):
+                self.recuperar('como tirar meu diploma?')
+                self.recuperar('certificado de conslusao')
+                return SimpleNamespace(
+                    content={'texto': 'Consulte a norma de certificado.', 'referencias': ['DOC-DIP'], 'necessita_revisao': False}
+                )
+
+        monkeypatch.setattr('backend.agente.coordenador.Agent', AgenteTeste)
+        agente = CoordenadorAgno(ferramentas, modelo='teste', chave='', model=object())
+        resp = agente.responder('como tirar meu diploma?', [])
+        assert chamadas_busca[0][1] == 'SED05'
+        assert 'Certificado de conclusão' in chamadas_busca[0][0]
+        assert 'conclusao' in chamadas_busca[1][0]
+        assert resp.fontes[0]['id'] == 'DOC-DIP'

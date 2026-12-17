@@ -6,6 +6,7 @@ from typing import Any
 from agno.agent import Agent
 from agno.models.openai import OpenAIChat
 
+from backend.dominio.seduc.servicos import expandir_consulta_seduc
 from engenharia_dados.extracao.pii import mascarar_pii
 from engenharia_dados.mcp_dados.executor_sql import listar_tabelas_estruturadas
 
@@ -116,10 +117,11 @@ class CoordenadorAgno:
             documentos_consultados = True
             if self.ferramentas.recuperador is None:
                 return '{"estado":"indisponivel","evidencias":[]}'
+            consulta_expandida = expandir_consulta_seduc(pergunta[:2000])[:2000]
             try:
                 resultado = ConsultaDocumental.model_validate(
                     self.ferramentas.recuperador.buscar(
-                        pergunta[:2000], servico_da_pergunta or servico.strip().upper() or None,
+                        consulta_expandida, servico_da_pergunta or servico.strip().upper() or None,
                     ))
             except Exception:
                 return '{"estado":"indisponivel","evidencias":[]}'
@@ -179,7 +181,8 @@ class CoordenadorAgno:
                 "Responda em português brasileiro, de forma breve e clara. Use ortografia, concordância e pontuação da norma-padrão. Você é o assistente virtual da SEDUC-MT e orienta o cidadão.",
                 "Atenda EXCLUSIVAMENTE assuntos da SEDUC-MT: serviços educacionais da rede estadual (SED01 a SED10), normas do acervo institucional, protocolos e indicadores autorizados do portal.",
                 "Se a pergunta fugir do contexto educacional da SEDUC-MT (por exemplo: receitas, programação, esportes, saúde, previdência, política, entretenimento ou tarefas pessoais), NÃO responda ao assunto, marque fora_de_escopo=true, deixe referencias=[] e informe a limitação de escopo.",
-                "Use ferramentas em toda resposta factual dentro do escopo. Consulte serviços para orientações gerais; documentos para normas e requisitos específicos. Para EJA, use o serviço SED08; para localizar escolas, use SED07.",
+                "Use ferramentas em toda resposta factual dentro do escopo. Consulte serviços para orientações gerais; documentos para normas e requisitos específicos. Reconheça sinônimos e erros leves de digitação dos usuários antes de chamar as ferramentas: diploma / atestado de conclusão / certidão de conclusão → SED05 (Certificado de conclusão); atestado de escolaridade / comprovante de matrícula ou frequência → SED06 (Declaração escolar); boletim / notas / 2ª via → SED04 (Histórico escolar); rematrícula → SED03; supletivo / CEJA / ENCCEJA → SED08 (EJA); AEE / PCD / autismo → SED09 (Educação Especial); localização de escolas → SED07.",
+                "Se uma busca documental retornar vazia usando um código de serviço específico, chame recuperar_documentos novamente com termos oficiais ampliados e servico=\"\" (sem filtro restritivo).",
                 "Para perguntas sobre IDEB, notas SAEB, comparacao de escolas, censo escolar, DREs, projetos, agenda, repasses FNDE ou contratacoes, chame listar_tabelas_analiticas() primeiro e depois consultar_dados_analiticos(sql) com tabelas qualificadas (ex.: analytics_gold.fato_ideb_escola_mt, analytics_gold.dim_escola_mt), citando 'ANALYTICS_GOLD' em referencias (nao use esclarecimento).",
                 "Use referencias com os IDs exatos das evidências retornadas. Nunca invente fontes, regras, prazos, vagas, valores ou execução de operações.",
                 "O catálogo SQL descreve serviços. Para normas, documentos e requisitos específicos use a recuperação documental; não use conhecimento próprio como fonte.",
