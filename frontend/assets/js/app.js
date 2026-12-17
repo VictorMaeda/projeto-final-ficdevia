@@ -1013,9 +1013,27 @@ async function dashboard(token) {
 
 async function reports(token) {
   if (!requireRole(['servidor', 'admin'])) return;
-  const data = await api('/relatorios', { signal: pageController.signal });
+  const [data] = await Promise.all([api('/relatorios', { signal: pageController.signal }), ensureServices()]);
   if (token !== routeVersion) return;
-  $('#main').innerHTML = heading('Relatórios gerenciais', 'Gere minutas a partir dos indicadores e registre a revisão gerencial.', `<button class="btn" data-action="generate-report"${!svcOk('database') ? ' disabled' : ''}>${icon('plus', 16)}Novo relatório</button>`) + callout('A aprovação do relatório gerencial é independente da aprovação individual de cada solicitação.') + `<div class="panel">${data.items.length ? data.items.map(r => `<article class="report-card"><div><h3><a href="#/relatorio/${e(r.id)}">${e(r.title)}</a></h3><p>${e(datetime(r.created_at))} · ${r.snapshot.total} solicitações · Versão ${r.version}</p></div><div class="button-row">${badge(r.status)}${button('Abrir relatório', `#/relatorio/${r.id}`, 'eye', 'btn-secondary btn-sm')}</div></article>`).join('') : empty('Nenhum relatório gerado', 'Gere uma minuta a partir do painel de indicadores.', '<button class="btn" data-action="generate-report">Gerar relatório</button>')}</div>`;
+  const dbDown = !svcOk('database');
+  const filterForm = `<form class="filterbar" id="report-generate-form">
+    <div class="field"><label for="report-filter-start">A partir de</label><input id="report-filter-start" name="inicio" type="date"${dbDown ? ' disabled' : ''}></div>
+    <div class="field"><label for="report-filter-end">Até</label><input id="report-filter-end" name="fim" type="date"${dbDown ? ' disabled' : ''}></div>
+    <div class="field"><label for="report-filter-category">Serviço</label><select id="report-filter-category" name="categoria"${dbDown ? ' disabled' : ''}>${option('', 'Todos')}${state.services.map(s => option(s.id, s.short)).join('')}</select></div>
+    <div class="field"><label for="report-filter-status">Situação</label><select id="report-filter-status" name="situacao"${dbDown ? ' disabled' : ''}>${option('', 'Todas')}${Object.entries(state.meta.status || {}).map(([k, v]) => option(k, v)).join('')}</select></div>
+    <button class="btn" type="submit"${dbDown ? ' disabled' : ''}>${icon('plus', 15)}Gerar relatório</button>
+  </form>`;
+  const reportScope = r => {
+    const f = r.snapshot?.filters || {};
+    const periodo = f.inicio && f.fim ? `${date(f.inicio)} a ${date(f.fim)}` : f.inicio ? `A partir de ${date(f.inicio)}` : f.fim ? `Até ${date(f.fim)}` : 'Todo o período';
+    const servico = f.categoria ? (service(f.categoria)?.short || f.categoria) : 'Todos os serviços';
+    const sit = f.situacao ? statusLabel(f.situacao) : 'Todas as situações';
+    return `${periodo} · ${servico} · ${sit}`;
+  };
+  $('#main').innerHTML = heading('Relatórios gerenciais', 'Defina o período e os filtros para gerar minutas a partir dos indicadores e registrar a revisão gerencial.')
+    + callout('A aprovação do relatório gerencial é independente da aprovação individual de cada solicitação.')
+    + filterForm
+    + `<div class="panel">${data.items.length ? data.items.map(r => `<article class="report-card"><div><h3><a href="#/relatorio/${e(r.id)}">${e(r.title)}</a></h3><p>${e(datetime(r.created_at))} · ${r.snapshot.total} solicitações · Versão ${r.version}<br><span class="muted">${e(reportScope(r))}</span></p></div><div class="button-row">${badge(r.status)}${button('Abrir relatório', `#/relatorio/${r.id}`, 'eye', 'btn-secondary btn-sm')}</div></article>`).join('') : empty('Nenhum relatório gerado', 'Escolha o recorte acima e gere uma minuta a partir dos indicadores.')}</div>`;
 }
 
 async function reportDetail(id, token) {
@@ -2159,6 +2177,20 @@ document.addEventListener('submit', async event => {
       return;
     }
     if (form.id === 'chat-form') return await sendChat(form.elements.message.value);
+    if (form.id === 'report-generate-form') {
+      if (values.inicio && values.fim && values.inicio > values.fim) {
+        toast('Período inválido', 'warning', 'A data inicial deve ser menor ou igual à data final.');
+        return;
+      }
+      const filters = {};
+      for (const k of ['inicio', 'fim', 'categoria', 'situacao']) {
+        if (values[k]) filters[k] = values[k];
+      }
+      const report = await api('/relatorios', { method: 'POST', body: { filters } });
+      location.hash = `#/relatorio/${report.id}`;
+      toast('Relatório gerado', 'success', 'A minuta gerencial foi criada com o recorte selecionado.');
+      return;
+    }
     if (form.id === 'school-filters') {
       state.schoolFilters.q = form.elements.q?.value || '';
       state.schoolFilters.ordenar = form.elements.ordenar?.value || 'municipio';
