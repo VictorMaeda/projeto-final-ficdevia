@@ -93,6 +93,21 @@ button.nav-item:hover{background:#ffffff0d}
 .acervo-service-check input{width:auto;min-height:0;margin:0;accent-color:var(--primary)}
 .acervo-file-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface-soft);font-size:.8125rem;margin-top:10px}
 .acervo-file-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acervo-dialog{border:1px solid var(--line);border-radius:16px;padding:0;width:min(960px,calc(100vw - 24px));max-height:calc(100dvh - 24px);margin:auto;background:#fff;color:var(--ink);box-shadow:0 24px 80px #11206240;overflow:hidden}
+.acervo-dialog[open]{display:flex;flex-direction:column}
+.acervo-dialog::backdrop{background:#0e193f80;backdrop-filter:blur(3px)}
+.acervo-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 24px;border-bottom:1px solid var(--line);background:#fff;flex-shrink:0}
+.acervo-dialog-head h2{font-size:1.125rem;margin:0}
+.acervo-dialog-body{overflow-y:auto;padding:16px 24px 18px}
+.acervo-dialog-body .mb-14{margin-bottom:10px}
+.acervo-dialog-body .field{margin-bottom:10px}
+.acervo-dialog-body .field label{margin-bottom:5px}
+.acervo-dialog-body input,.acervo-dialog-body select{min-height:38px;padding:8px 11px}
+.acervo-dialog-body textarea{min-height:58px;padding:8px 11px}
+.acervo-dialog-body .dropzone{padding:14px}
+.acervo-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+.acervo-form-grid .acervo-field-wide{grid-column:1/-1}
+@media(max-width:720px){.acervo-form-grid{grid-template-columns:1fr}}
 
 /* Alerta global de serviços fora do ar (Banco, Silo, OpenAI) */
 .service-status-region{padding:16px 32px 0;max-width:1640px;width:100%;margin:0 auto}

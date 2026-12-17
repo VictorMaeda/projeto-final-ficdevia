@@ -8,8 +8,8 @@ catalog: seduc_dados
 schema: public
 sql: |-
   WITH faixas(ordem, rotulo) AS (
-      VALUES (1, '1 · Até 24 h'), (2, '2 · De 24 a 48 h'), (3, '3 · De 48 a 72 h'),
-             (4, '4 · De 72 h a 7 dias'), (5, '5 · Mais de 7 dias')
+      VALUES (1, 'Até 24 h'), (2, 'De 24 a 48 h'), (3, 'De 48 a 72 h'),
+             (4, 'De 72 h a 7 dias'), (5, 'Mais de 7 dias')
   ), pedidos AS (
       SELECT
           CASE v.situacao

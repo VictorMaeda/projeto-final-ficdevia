@@ -1510,25 +1510,35 @@ async function acervo(token) {
     ? `<div class="acervo-grid">${result.items.map(s => `<article class="acervo-card"><div class="button-row"><span class="document-icon">${icon('document', 27)}</span><span class="badge badge-gray">${e(s.id)} · ${e(s.kind)}</span>${staff && !s.indexed ? '<span class="badge badge-amber">Indexação pendente</span>' : ''}</div><h3>${e(s.title)}</h3><p>${e(s.note || `${s.orgao} · Versão ${s.version}`)}</p><div class="acervo-card-actions">${s.url ? `<a class="btn btn-secondary btn-sm" href="${e(s.url)}" target="_blank" rel="noopener noreferrer">${icon('eye', 15)}Consultar documento</a>` : ''}${staff && !s.indexed && s.versao_documento_id ? `<button type="button" class="btn btn-secondary btn-sm" data-reindex-acervo="${e(s.id)}"${dbDown || aiDown ? ` disabled title="${e(aiDown ? svcDetail('ai') : 'Banco indisponível')}"` : ''}>${icon('renew', 15)}${aiDown ? 'IA indisponível' : 'Indexar para a IA'}</button>` : ''}</div></article>`).join('')}</div>`
     : `<div class="panel">${empty(dbDown ? 'Banco de dados fora do ar' : 'Acervo ainda não sincronizado', dbDown ? 'Os documentos oficiais aparecerão assim que a conexão com o banco de dados for restabelecida.' : staff ? 'Cadastre um documento oficial no formulário ao lado para disponibilizá-lo no portal e na IA.' : 'Execute a sincronização do catálogo documental para disponibilizar os documentos oficiais.')}</div>`;
 
-  const formHtml = staff ? `<aside class="aside-stack sticky-aside">
-    <form class="panel" id="acervo-create-form" novalidate><div class="form-section">
-      <h2>Cadastrar documento oficial</h2>
+  const modalHtml = staff ? `<dialog id="acervo-dialog" class="acervo-dialog" aria-labelledby="acervo-dialog-title">
+    <div class="acervo-dialog-head">
+      <h2 id="acervo-dialog-title">Cadastrar documento oficial</h2>
+      <button type="button" class="icon-button" data-action="close-acervo-modal" aria-label="Fechar janela">${icon('close', 16)}</button>
+    </div>
+    <form class="acervo-dialog-body" id="acervo-create-form" novalidate>
       ${uploadBlocked ? callout(dbDown ? 'Cadastro bloqueado: banco de dados fora do ar.' : 'Cadastro bloqueado: armazenamento de arquivos (Silo) fora do ar.', 'warning') : '<p class="mb-14 field-hint">O arquivo é salvo no acervo oficial da SEDUC-MT.</p>'}
-      <div class="field"><label for="acervo-titulo">Título do documento</label><input id="acervo-titulo" name="titulo" required minlength="3" maxlength="300" placeholder="Ex.: Portaria de Matrícula 2027"${uploadBlocked ? ' disabled' : ''}></div>
-      <div class="field"><label for="acervo-codigo">Código <span class="optional">opcional</span></label><input id="acervo-codigo" name="codigo_documento" maxlength="50" placeholder="Ex.: DOC17. Se ficar em branco, o código será gerado automaticamente."${uploadBlocked ? ' disabled' : ''}></div>
-      <div class="field"><label for="acervo-tipo">Tipo</label><select id="acervo-tipo" name="tipo" required${uploadBlocked ? ' disabled' : ''}>${tipos.map(t => option(t)).join('')}</select></div>
-      <div class="field"><label for="acervo-orgao">Órgão emissor</label><input id="acervo-orgao" name="orgao" value="SEDUC-MT" maxlength="200" required${uploadBlocked ? ' disabled' : ''}></div>
-      <div class="field"><label>Serviços relacionados <span class="optional">opcional</span></label><div class="acervo-services-grid">${servicosDisponiveis.map(s => `<label class="acervo-service-check"><input type="checkbox" name="servicos" value="${e(s.id)}"${uploadBlocked ? ' disabled' : ''}><span>${e(s.label)}</span></label>`).join('')}</div></div>
-      <div class="field"><label for="acervo-finalidade">Finalidade ou resumo <span class="optional">opcional</span></label><textarea id="acervo-finalidade" name="finalidade" maxlength="500" placeholder="Descreva brevemente o assunto do documento."${uploadBlocked ? ' disabled' : ''}></textarea></div>
-      <div class="field"><label for="acervo-url">URL oficial de origem <span class="optional">opcional</span></label><input id="acervo-url" name="url_origem" type="url" maxlength="500" placeholder="https://www3.seduc.mt.gov.br/..."${uploadBlocked ? ' disabled' : ''}></div>
-      <div class="field"><label>Arquivo do documento</label><label class="dropzone${uploadBlocked ? ' is-disabled' : ''}" id="acervo-dropzone" for="acervo-file">${icon('upload', 26)}<p><strong>${uploadBlocked ? 'Envio de arquivos indisponível no momento' : 'Escolha o arquivo'}</strong>${uploadBlocked ? '' : ' ou arraste aqui'}</p><small>PDF, DOCX, TXT, MD, HTML, JSON, XLSX ou CSV · Até ${maxMb} MB</small><input id="acervo-file" name="file" type="file" accept="${(state.meta.upload?.extensions || ['.pdf', '.docx', '.txt', '.md', '.html', '.htm', '.json', '.xlsx', '.csv']).join(',')}"${uploadBlocked ? ' disabled' : ''}></label><div id="acervo-selected-file"></div></div>
+      <div class="acervo-form-grid">
+        <div class="field"><label for="acervo-titulo">Título do documento</label><input id="acervo-titulo" name="titulo" required minlength="3" maxlength="300" placeholder="Ex.: Portaria de Matrícula 2027"${uploadBlocked ? ' disabled' : ''}></div>
+        <div class="field"><label for="acervo-codigo">Código <span class="optional">opcional</span></label><input id="acervo-codigo" name="codigo_documento" maxlength="50" placeholder="Ex.: DOC17 (vazio = automático)"${uploadBlocked ? ' disabled' : ''}></div>
+        <div class="field"><label for="acervo-tipo">Tipo</label><select id="acervo-tipo" name="tipo" required${uploadBlocked ? ' disabled' : ''}>${tipos.map(t => option(t)).join('')}</select></div>
+        <div class="field"><label for="acervo-orgao">Órgão emissor</label><input id="acervo-orgao" name="orgao" value="SEDUC-MT" maxlength="200" required${uploadBlocked ? ' disabled' : ''}></div>
+        <div class="field acervo-field-wide"><label>Serviços relacionados <span class="optional">opcional</span></label><div class="acervo-services-grid">${servicosDisponiveis.map(s => `<label class="acervo-service-check"><input type="checkbox" name="servicos" value="${e(s.id)}"${uploadBlocked ? ' disabled' : ''}><span>${e(s.label)}</span></label>`).join('')}</div></div>
+        <div class="field"><label for="acervo-finalidade">Finalidade ou resumo <span class="optional">opcional</span></label><textarea id="acervo-finalidade" name="finalidade" maxlength="500" placeholder="Descreva brevemente o assunto do documento."${uploadBlocked ? ' disabled' : ''}></textarea></div>
+        <div class="field"><label for="acervo-url">URL oficial de origem <span class="optional">opcional</span></label><input id="acervo-url" name="url_origem" type="url" maxlength="500" placeholder="https://www3.seduc.mt.gov.br/..."${uploadBlocked ? ' disabled' : ''}></div>
+        <div class="field acervo-field-wide"><label>Arquivo do documento</label><label class="dropzone${uploadBlocked ? ' is-disabled' : ''}" id="acervo-dropzone" for="acervo-file">${icon('upload', 22)}<p><strong>${uploadBlocked ? 'Envio de arquivos indisponível no momento' : 'Escolha o arquivo'}</strong>${uploadBlocked ? '' : ' ou arraste aqui'}</p><small>PDF, DOCX, TXT, MD, HTML, JSON, XLSX ou CSV · Até ${maxMb} MB</small><input id="acervo-file" name="file" type="file" accept="${(state.meta.upload?.extensions || ['.pdf', '.docx', '.txt', '.md', '.html', '.htm', '.json', '.xlsx', '.csv']).join(',')}"${uploadBlocked ? ' disabled' : ''}></label><div id="acervo-selected-file"></div></div>
+      </div>
       <div class="form-error" id="acervo-error" role="alert"></div>
-      <button class="btn btn-wide" type="submit" id="acervo-submit-btn"${uploadBlocked ? ' disabled' : ''}>${icon('upload', 16)}${aiDown ? 'Cadastrar no acervo' : 'Cadastrar e vetorizar'}</button>
-    </div></form>
-  </aside>` : '';
+      <div class="button-row" style="justify-content:flex-end">
+        <button type="button" class="btn btn-secondary" data-action="close-acervo-modal">Cancelar</button>
+        <button class="btn" type="submit" id="acervo-submit-btn"${uploadBlocked ? ' disabled' : ''}>${icon('upload', 16)}${aiDown ? 'Cadastrar no acervo' : 'Cadastrar e vetorizar'}</button>
+      </div>
+    </form>
+  </dialog>` : '';
 
-  const content = staff ? `<div class="two-columns acervo-layout"><section>${cardsHtml}</section>${formHtml}</div>` : cardsHtml;
-  $('#main').innerHTML = heading('Documentos e fontes oficiais', 'Acervo institucional autorizado e vigente da SEDUC-MT.', `<span class="badge badge-green">${result.items.length} FONTES</span>`) + content;
+  const actionsHtml = staff
+    ? `<span class="badge badge-green">${result.items.length} FONTES</span><button type="button" class="btn btn-sm" data-action="open-acervo-modal">${icon('plus', 15)}Cadastrar documento</button>`
+    : `<span class="badge badge-green">${result.items.length} FONTES</span>`;
+  $('#main').innerHTML = heading('Documentos e fontes oficiais', 'Acervo institucional autorizado e vigente da SEDUC-MT.', actionsHtml) + cardsHtml + modalHtml;
 }
 
 function chatWelcomeMessage() {
@@ -1801,6 +1811,7 @@ async function route() {
 }
 
 document.addEventListener('click', async event => {
+  if (event.target.id === 'acervo-dialog') { $('#acervo-dialog')?.close(); return; }
   if (state.notifOpen && !event.target.closest('#notif-wrap')) closeNotificationsPopover();
   document.querySelectorAll('.multi-filter[open]').forEach(el => {
     if (!el.contains(event.target)) el.removeAttribute('open');
@@ -1955,6 +1966,8 @@ document.addEventListener('click', async event => {
       case 'close-menu': closeMenu(); break;
       case 'new-chat': await createNewChat(); break;
       case 'delete-active-chat': await deleteChatConversation(state.activeConversationId); break;
+      case 'open-acervo-modal': $('#acervo-dialog')?.showModal(); $('#acervo-titulo')?.focus(); break;
+      case 'close-acervo-modal': $('#acervo-dialog')?.close(); break;
       case 'login': if (!state.user) state.afterLogin = target.dataset.loginTarget || (!location.hash.startsWith('#/inicio') ? location.hash : null); openLogin('login'); break;
       case 'register': if (!state.user && !location.hash.startsWith('#/inicio')) state.afterLogin = location.hash; openLogin('register'); break;
       case 'profile': openLogin('login'); break;
@@ -2136,6 +2149,7 @@ document.addEventListener('submit', async event => {
         } else {
           toast('Documento salvo no acervo', 'warning', `Vetorização pendente: ${res.indexacao?.motivo || 'verifique a configuração da IA.'}`);
         }
+        $('#acervo-dialog')?.close();
         route();
       } catch (error) {
         errBox.textContent = error.message;
