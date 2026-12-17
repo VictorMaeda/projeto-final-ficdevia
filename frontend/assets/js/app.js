@@ -45,7 +45,7 @@ const paths = {
 const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { user: null, services: [], servicesLoaded: false, meta: {}, records: [], schools: [], schoolClusters: [], schoolTotal: 0, schoolPage: 1, schoolMapStyle: 'm', schoolFilters: { q: '', municipio: [], etapa: [], tempo_integral: false, eja_certificadora: false, situacao: [], ordenar: 'municipio' }, selectedSchoolId: null, notifications: [], unreadNotifications: 0, notifOpen: false, notifFilter: 'all', category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], conversations: [], activeConversationId: null, chatBusy: false, submission: null, afterLogin: null, authTab: 'login' };
+const state = { user: null, intakeChat: [], intakeDraft: null, intakeBusy: false, services: [], servicesLoaded: false, meta: {}, records: [], schools: [], schoolClusters: [], schoolTotal: 0, schoolPage: 1, schoolMapStyle: 'm', schoolFilters: { q: '', municipio: [], etapa: [], tempo_integral: false, eja_certificadora: false, situacao: [], ordenar: 'municipio' }, selectedSchoolId: null, notifications: [], unreadNotifications: 0, notifOpen: false, notifFilter: 'all', category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], conversations: [], activeConversationId: null, chatBusy: false, submission: null, afterLogin: null, authTab: 'login' };
 let schoolSearchTimer;
 let schoolsLeafletMap = null;
 let schoolsTileLayer = null;
@@ -496,6 +496,9 @@ function resetSessionState() {
   state.chat = [];
   state.conversations = [];
   state.activeConversationId = null;
+  state.intakeChat = [];
+  state.intakeDraft = null;
+  state.intakeBusy = false;
   state.submission = null;
   state.files = [];
   state.requestDraft = null;
@@ -703,21 +706,223 @@ function renderField(f) {
   return `<div class="field"><label for="field-${e(f.key)}">${e(f.label)}${!f.required ? '<span class="optional">opcional</span>' : ''}</label>${f.type === 'select' ? `<select id="field-${e(f.key)}" name="${e(f.key)}" ${f.required ? 'required' : ''}>${option('', 'Selecione')}${f.options.map(v => option(v)).join('')}</select>` : `<input id="field-${e(f.key)}" name="${e(f.key)}" type="${e(f.type)}" maxlength="1000" ${f.required ? 'required' : ''} placeholder="${f.required ? 'Informe' : 'Opcional'}">`}<span class="field-error" data-error="${e(f.key)}"></span></div>`;
 }
 
+function defaultIntakeDraft() {
+  return {
+    service_id: null,
+    service_title: null,
+    purpose: null,
+    beneficiary: null,
+    student: '',
+    relationship: '',
+    fields: {},
+    description: '',
+    contexto_suficiente: false,
+    perguntas_realizadas: 0,
+    fase_atual: 'servico_e_objetivo',
+    fases: [
+      { id: 'servico_e_objetivo', titulo: 'Serviço e objetivo', status: 'atual' },
+      { id: 'beneficiario', titulo: 'Identificação do beneficiário', status: 'pendente' },
+      { id: 'dados_obrigatorios', titulo: 'Dados obrigatórios do serviço', status: 'pendente' },
+      { id: 'esclarecimento_contexto', titulo: 'Esclarecimento do contexto', status: 'pendente' },
+      { id: 'confirmacao_envio', titulo: 'Revisão e envio', status: 'pendente' },
+    ],
+    campos_faltantes: [],
+    sugestao_contexto: '',
+    pronto_para_enviar: false,
+  };
+}
+
+function renderIntakeChatView(dbDown, storageDown, aiUp, maxMb) {
+  if (!state.intakeDraft) state.intakeDraft = defaultIntakeDraft();
+  if (!state.intakeChat.length) {
+    state.intakeChat.push({
+      role: 'assistant',
+      text: dbDown
+        ? 'O banco de dados está fora do ar no momento. A abertura por chat voltará quando a conexão retornar.'
+        : `Olá, ${state.user.name.split(' ')[0]}! Vou conduzir você pelas etapas do protocolo de abertura antes de enviar seu pedido.\n\nPara começar, conte o que você precisa (ex.: matrícula, transferência, histórico, EJA ou lista de escolas) e se busca uma orientação, um registro formal ou conferência de documentos.`,
+    });
+  }
+  const draft = state.intakeDraft;
+  const starterChips = [
+    'Quero matricular meu filho no Ensino Médio em Cuiabá.',
+    'Preciso saber quais escolas têm EJA Médio e as 10 melhores por IDEB.',
+    'Quero conferir documentos para matrícula em 2027.',
+  ];
+  const fasesHtml = (draft.fases || []).map(f => {
+    const cls = f.status === 'concluida' ? 'is-done' : f.status === 'atual' ? 'is-current' : '';
+    const badgeCls = f.status === 'concluida' ? 'badge-green' : f.status === 'atual' ? 'badge-blue' : 'badge-gray';
+    const rotulo = f.status === 'concluida' ? 'Concluída' : f.status === 'atual' ? 'Atual' : 'Pendente';
+    return `<li class="intake-phase ${cls}"><span>${e(f.titulo)}</span><span class="badge ${badgeCls}">${rotulo}</span></li>`;
+  }).join('');
+  const camposColetados = Object.entries(draft.fields || {}).filter(([, v]) => v);
+  const resumoEnvio = draft.pronto_para_enviar ? `<div class="intake-summary-card" id="intake-summary-card">
+    <h3>Resumo estruturado pronto para abertura</h3>
+    <p class="text-sm"><strong>Serviço:</strong> ${e(draft.service_title || draft.service_id)} · <strong>Objetivo:</strong> ${e(draft.purpose)}</p>
+    <p class="text-sm"><strong>Beneficiário:</strong> ${e(draft.student)} (${e(draft.relationship)})</p>
+    ${camposColetados.length ? `<p class="text-sm"><strong>Dados:</strong> ${camposColetados.map(([k, v]) => `${e(fieldLabel(k))}: ${e(v)}`).join(' · ')}</p>` : ''}
+    <p class="text-sm pre-wrap" style="margin-top:6px"><strong>Descrição consolidada:</strong> ${e(draft.description)}</p>
+    <div class="button-row" style="margin-top:12px">
+      <button type="button" class="btn" data-action="submit-intake-request" id="submit-intake-btn"${dbDown ? ' disabled' : ''}>${icon('plus', 16)}Confirmar e enviar solicitação</button>
+      <button type="button" class="btn btn-secondary" data-action="reset-intake-chat">Reiniciar conversa</button>
+    </div>
+  </div>` : '';
+
+  return `<div class="chat-layout"><section class="chat-panel">
+    <div class="chat-head">
+      <span class="bot-avatar">${icon('chat', 22)}</span>
+      <div><h2>Triagem guiada por chat</h2><p>${dbDown ? 'Bloqueado: banco de dados fora do ar' : aiUp ? 'Assistente IA coletando fases obrigatórias do protocolo' : 'Modo protocolo guiado ativo'}</p></div>
+      <span class="badge ${dbDown ? 'badge-red' : aiUp ? 'badge-green' : 'badge-amber'}" style="margin-left:auto">${dbDown ? 'OFFLINE' : aiUp ? 'IA GUIADA' : 'PROTOCOLO'}</span>
+    </div>
+    <div class="chat-messages" id="intake-messages" tabindex="0" role="log" aria-label="Triagem para abertura de atendimento" aria-live="polite">
+      ${state.intakeChat.map(m => `<div class="chat-message ${m.role === 'user' ? 'user' : ''}">
+        <span class="${m.role === 'user' ? 'avatar' : 'bot-avatar'}" aria-hidden="true">${m.role === 'user' ? e(state.user.initials) : icon('chat', 17)}</span>
+        <div class="bubble"><div class="pre-wrap">${chatText(m)}</div></div>
+      </div>`).join('') + (state.intakeBusy ? '<div class="chat-message"><span class="bot-avatar"><span class="spinner"></span></span><div class="bubble">Validando fase do protocolo…</div></div>' : '')}
+    </div>
+    ${state.intakeChat.length <= 1 ? `<div class="chat-mobile-suggestions" style="display:flex" aria-label="Exemplos de abertura">${starterChips.map(s => `<button type="button" class="filter-chip" data-intake-question="${e(s)}"${dbDown ? ' disabled' : ''}>${e(s)}</button>`).join('')}</div>` : ''}
+    ${resumoEnvio}
+    <div class="intake-attach-bar">
+      <label class="dropzone${storageDown || dbDown ? ' is-disabled' : ''}" id="dropzone" for="request-files">${icon('upload', 20)}<span><strong>${storageDown ? 'Anexos indisponíveis no momento' : 'Anexar documentos (opcional)'}</strong> · Até ${maxMb} MB</span><input id="request-files" type="file" multiple accept="${(state.meta.upload?.extensions || []).join(',')}"${storageDown || dbDown ? ' disabled' : ''}></label>
+      <ul class="file-list" id="selected-files"></ul>
+    </div>
+    <div class="form-error" id="intake-error" role="alert" style="padding:0 16px"></div>
+    <form class="chat-input-form" id="intake-chat-form">
+      <label for="intake-input" class="sr-only">Sua resposta</label>
+      <input id="intake-input" name="message" maxlength="2000" placeholder="${dbDown ? 'Banco de dados fora do ar…' : 'Responda às perguntas ou detalhe o seu pedido…'}" autocomplete="off" required${dbDown || state.intakeBusy ? ' disabled' : ''}>
+      <button class="btn" type="submit" aria-label="Enviar resposta"${dbDown || state.intakeBusy ? ' disabled' : ''}>${icon('send', 17)}</button>
+    </form>
+  </section>
+  <aside class="aside-stack">
+    <section class="panel"><div class="panel-body">
+      <h3>Protocolo de abertura</h3>
+      <p class="text-sm muted">Fases obrigatórias antes da criação do protocolo.</p>
+      <ul class="intake-phases">${fasesHtml}</ul>
+      <div class="service-guide-section">
+        <h4>Dados coletados</h4>
+        <dl class="definition-grid">
+          <div><dt>Serviço</dt><dd>${e(draft.service_title || 'A definir')}</dd></div>
+          <div><dt>Objetivo</dt><dd>${e(draft.purpose || 'A definir')}</dd></div>
+          <div><dt>Beneficiário</dt><dd>${e(draft.student ? `${draft.student} (${draft.relationship})` : 'A definir')}</dd></div>
+          ${camposColetados.map(([k, v]) => `<div><dt>${e(fieldLabel(k))}</dt><dd>${e(v)}</dd></div>`).join('')}
+        </dl>
+      </div>
+      ${draft.campos_faltantes?.length ? `<div class="service-guide-section"><h4>Campos obrigatórios pendentes</h4><ul class="guide-chips">${draft.campos_faltantes.map(c => `<li>${e(c)}</li>`).join('')}</ul></div>` : ''}
+      <div class="service-guide-section button-row">
+        <button type="button" class="btn btn-secondary btn-wide" data-action="intake-to-form"${!draft.service_id ? ' disabled' : ''}>Transferir para formulário manual</button>
+        <button type="button" class="btn btn-secondary btn-wide" data-action="reset-intake-chat">Limpar conversa</button>
+      </div>
+    </div></section>
+  </aside></div>`;
+}
+
+async function sendIntakeChat(message) {
+  if (state.intakeBusy || !message.trim()) return;
+  if (!state.intakeDraft) state.intakeDraft = defaultIntakeDraft();
+  const texto = message.trim();
+  state.intakeChat.push({ role: 'user', text: texto });
+  state.intakeBusy = true;
+  route();
+  const session = state.user?.id;
+  try {
+    const res = await api('/solicitacoes/assistente', {
+      method: 'POST',
+      body: {
+        message: texto,
+        history: state.intakeChat.slice(0, -1),
+        draft: state.intakeDraft,
+      },
+    });
+    if (session === state.user?.id) {
+      state.intakeDraft = res.draft_state;
+      state.intakeChat.push({ role: 'assistant', text: res.assistant_message });
+    }
+  } catch (error) {
+    if (error.status === 503) refreshServiceStatus(false);
+    if (session === state.user?.id) {
+      state.intakeChat.push({ role: 'assistant', text: error.message });
+    }
+  } finally {
+    state.intakeBusy = false;
+    await route();
+    $('#intake-input')?.focus();
+  }
+}
+
+async function submitIntakeRequest(btn) {
+  const draft = state.intakeDraft;
+  if (!draft || !draft.pronto_para_enviar || !draft.service_id) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Abrindo protocolo…'; }
+  if ($('#intake-error')) $('#intake-error').textContent = '';
+  try {
+    if (!state.submission) state.submission = { token: crypto.randomUUID(), record: null };
+    if (!state.submission.record) {
+      state.submission.record = await api('/solicitacoes', {
+        method: 'POST',
+        body: {
+          service_id: draft.service_id,
+          purpose: draft.purpose,
+          description: draft.description,
+          student: draft.student || state.user.name,
+          relationship: draft.relationship || 'Próprio estudante',
+          fields: draft.fields || {},
+          client_token: state.submission.token,
+          source: 'web_chat',
+        },
+      });
+    }
+    const record = await api(`/solicitacoes/${state.submission.record.id}`);
+    const pendingFiles = state.files.filter(f => !record.attachments.some(a => a.name === f.name && a.size === f.size));
+    if (pendingFiles.length) {
+      const files = new FormData();
+      pendingFiles.forEach(f => files.append('files', f));
+      await api(`/solicitacoes/${record.id}/anexos`, { method: 'POST', body: files });
+    }
+    await api(`/solicitacoes/${record.id}/envio`, { method: 'POST', body: {} });
+    state.submission = null; state.files = []; state.requestDraft = null; state.intakeChat = []; state.intakeDraft = null;
+    loadNotifications();
+    location.hash = `#/solicitacao/${record.id}`;
+    toast(`Pedido registrado via chat. Protocolo ${record.protocol}.`);
+  } catch (error) {
+    if ($('#intake-error')) $('#intake-error').textContent = error.message;
+    toast(error.message, true);
+  } finally {
+    if (btn?.isConnected) { btn.disabled = false; btn.innerHTML = `${icon('plus', 16)}Confirmar e enviar solicitação`; }
+  }
+}
+
 async function newRequest(query, token) {
   if (!requireRole(['cidadao', 'admin'])) return;
   await ensureServices();
   if (token !== routeVersion) return;
   const draft = state.requestDraft?.owner === state.user.id ? state.requestDraft : null;
-  state.files = []; state.submission = null;
+  const modoChat = query.get('modo') === 'chat';
+  if (!modoChat) state.files = [];
+  state.submission = null;
   const dbDown = !svcOk('database');
   const storageDown = !svcOk('storage');
+  const aiUp = svcOk('ai');
   const selected = service(query.get('servico')) || service(draft?.values.service_id) || state.services[0];
   if (!selected) {
     $('#main').innerHTML = heading('Abrir atendimento', 'Escolha o serviço desejado para registrar seu pedido.') + `<div class="panel">${empty(dbDown ? 'Banco de dados fora do ar' : 'Catálogo indisponível', dbDown ? 'Não é possível abrir solicitações enquanto o banco de dados estiver indisponível.' : 'Nenhum serviço disponível na base neste momento. Tente novamente mais tarde.', button('Ver serviços', '#/servicos', 'book', 'btn-secondary'))}</div>`;
     return;
   }
   const maxMb = state.meta.upload?.max_file_mb || 50;
+  const servicoParam = query.get('servico') ? `?servico=${encodeURIComponent(query.get('servico'))}` : '';
+  const modeTabs = `<div class="tabs" role="tablist" aria-label="Forma de abertura do atendimento" style="margin-bottom:16px">
+    <a class="tab ${!modoChat ? 'active' : ''}" href="#/nova${servicoParam}" role="tab" aria-selected="${!modoChat}">Formulário manual (principal)</a>
+    <a class="tab ${modoChat ? 'active' : ''}" href="#/nova?modo=chat" role="tab" aria-selected="${modoChat}">Abrir por chat (assistido)</a>
+  </div>`;
+  if (modoChat) {
+    $('#main').innerHTML = heading('Abrir atendimento', 'Converse com o assistente para cumprir as etapas obrigatórias antes de protocolar seu pedido.', button('Minhas solicitações', '#/solicitacoes', 'folder', 'btn-secondary'))
+      + modeTabs
+      + renderIntakeChatView(dbDown, storageDown, aiUp, maxMb);
+    addFiles([]);
+    const container = $('#intake-messages');
+    if (container) container.scrollTop = container.scrollHeight;
+    return;
+  }
   $('#main').innerHTML = heading('Abrir atendimento', 'Preencha os dados abaixo. Após o envio, você receberá um protocolo para acompanhar a resposta.', button('Minhas solicitações', '#/solicitacoes', 'folder', 'btn-secondary'))
+    + modeTabs
     + `<div class="two-columns"><form class="panel" id="request-form" novalidate>
       <div class="form-section">
         <div class="form-section-title"><span class="step-number">1</span><h2>Serviço e beneficiário</h2></div>
@@ -1978,6 +2183,7 @@ document.addEventListener('click', async event => {
     if (target.dataset.openChat) { await selectChatConversation(target.dataset.openChat); return; }
     if (target.dataset.deleteChat) { await deleteChatConversation(target.dataset.deleteChat); return; }
     if (target.dataset.question) await sendChat(target.dataset.question);
+    if (target.dataset.intakeQuestion) await sendIntakeChat(target.dataset.intakeQuestion);
     if (target.dataset.rating) { await api(`/solicitacoes/${target.dataset.id}/avaliacao`, { method: 'POST', body: { rating: Number(target.dataset.rating) } }); document.querySelectorAll('[data-rating]').forEach(el => { el.classList.toggle('selected', el === target); el.setAttribute('aria-pressed', el === target ? 'true' : 'false'); }); toast('Avaliação registrada', 'success', `Obrigado! Nota ${target.dataset.rating} de 5 salva.`); }
     switch (target.dataset.action) {
       case 'menu': setMenu(!$('#sidebar').classList.contains('open')); if ($('#sidebar').classList.contains('open')) $('#sidebar a')?.focus(); break;
@@ -2057,6 +2263,39 @@ document.addEventListener('click', async event => {
         break;
       }
       case 'finalize-request': await api(`/solicitacoes/${state.current.id}/envio`, { method: 'POST', body: {} }); route(); toast('Envio concluído', 'success', 'Solicitação encaminhada para análise da equipe.'); break;
+      case 'submit-intake-request':
+        await submitIntakeRequest(target);
+        break;
+      case 'reset-intake-chat':
+        state.intakeChat = [];
+        state.intakeDraft = null;
+        state.files = [];
+        await route();
+        toast('Conversa de triagem reiniciada.');
+        break;
+      case 'intake-to-form': {
+        const d = state.intakeDraft;
+        if (!d?.service_id) break;
+        state.requestDraft = {
+          owner: state.user.id,
+          values: {
+            service_id: d.service_id,
+            purpose: d.purpose || 'Orientação',
+            beneficiary: d.beneficiary || 'self',
+            student: d.student || '',
+            relationship: d.relationship || '',
+            description: d.description || '',
+            ...(d.fields || {}),
+          },
+          files: [...state.files],
+          submission: null,
+          example: '',
+          appliedExample: '',
+        };
+        location.hash = `#/nova?servico=${encodeURIComponent(d.service_id)}`;
+        toast('Dados transferidos para o formulário manual.');
+        break;
+      }
     }
   } catch (error) {
     if (error.status === 503) refreshServiceStatus(false);
@@ -2190,6 +2429,11 @@ document.addEventListener('submit', async event => {
       location.hash = `#/relatorio/${report.id}`;
       toast('Relatório gerado', 'success', 'A minuta gerencial foi criada com o recorte selecionado.');
       return;
+    }
+    if (form.id === 'intake-chat-form') {
+      const msg = form.elements.message.value;
+      form.elements.message.value = '';
+      return await sendIntakeChat(msg);
     }
     if (form.id === 'school-filters') {
       state.schoolFilters.q = form.elements.q?.value || '';

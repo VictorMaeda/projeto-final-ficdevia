@@ -22,6 +22,10 @@ from sqlalchemy import Engine, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
+from backend.agente.abertura_atendimento import (
+    VERSAO_PROMPT_ABERTURA,
+    AgenteAberturaAtendimento,
+)
 from backend.agente.adaptador_rf05 import AdaptadorRecuperacaoRF05
 from backend.agente.contratos import ConsultaDocumental, ResultadoAgente
 from backend.agente.coordenador import VERSAO_PROMPT, AgenteIndisponivel, CoordenadorAgno
@@ -93,7 +97,9 @@ from backend.servicos.minuta_individual import (
     VERSAO_PROMPT as VERSAO_PROMPT_INDIVIDUAL,
 )
 from backend.servicos.minuta_individual import (
+    ProvedorOpenAIAnaliticoSQL,
     ProvedorOpenAIRedacao,
+    precisa_consulta_analitica,
     redigir_minuta,
 )
 from backend.servicos.notificacoes import (
@@ -119,6 +125,7 @@ from engenharia_dados.extracao.validador_entrada import (
     EXTENSOES_SUPORTADAS,
     ErroValidacaoEntrada,
 )
+from engenharia_dados.mcp_dados.executor_sql import executar_sql_leitura
 from engenharia_dados.storage.silo_cliente import ClienteSilo, ProtocoloStorage
 
 logger = logging.getLogger(__name__)
@@ -178,6 +185,13 @@ class CriarSolicitacaoPayload(BaseModel):
     relationship: str | None = Field(default="", max_length=100)
     fields: dict[str, Any] = Field(default_factory=dict)
     client_token: str | None = Field(default=None, max_length=100)
+    source: str | None = Field(default=None, max_length=20)
+
+
+class AberturaChatPayload(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    history: list[dict[str, Any]] = Field(default_factory=list, max_length=30)
+    draft: dict[str, Any] = Field(default_factory=dict)
 
 
 class ComplementacaoPayload(BaseModel):
@@ -841,6 +855,9 @@ def criar_app(
     provedor_minuta=None,
     provedor_minuta_individual=None,
     provedor_embeddings=None,
+    provedor_sql_minuta=None,
+    executor_sql_minuta=None,
+    agente_abertura_factory=None,
 ) -> FastAPI:
     cfg = config or carregar_configuracao()
     cfg_dados = config_dados or carregar_configuracao_dados()
@@ -1054,6 +1071,9 @@ def criar_app(
     app.state.agente_factory = agente_factory
     app.state.provedor_minuta = provedor_minuta
     app.state.provedor_minuta_individual = provedor_minuta_individual
+    app.state.provedor_sql_minuta = provedor_sql_minuta
+    app.state.executor_sql_minuta = executor_sql_minuta
+    app.state.agente_abertura_factory = agente_abertura_factory
 
     def obter_sessao() -> Iterator[Session]:
         if not banco_inicializado:
@@ -1930,13 +1950,14 @@ def criar_app(
         protocolo = gerar_protocolo(sessao)
         servico_codigo = str(srv["id"]) if _servico_existe_gold(sessao, str(srv["id"])) else None
         definir_contexto_sessao_pg(sessao, autor_id=usuario.id, motivo="Solicitação recebida")
+        canal = "web_chat" if payload.source == "web_chat" else "web"
         sol = Solicitacao(
             protocolo=protocolo,
             solicitante_id=usuario.solicitante_id,
             categoria=str(srv["id"]),
             servico_codigo=servico_codigo,
             situacao=SituacaoSolicitacao.RECEBIDA.value,
-            canal_origem="web",
+            canal_origem=canal,
             texto_solicitacao=payload.description.strip(),
             chave_idempotencia=chave_idemp,
             versao_atual=1,
@@ -1964,10 +1985,65 @@ def criar_app(
                 etapa="criar_solicitacao",
                 status=StatusEtapa.CONCLUIDA,
                 autor_id=usuario.id,
-                detalhes={"categoria": sol.categoria, "finalidade": sol.finalidade},
+                detalhes={
+                    "categoria": sol.categoria,
+                    "finalidade": sol.finalidade,
+                    "canal": canal,
+                },
             )
         )
         return _serializar_solicitacao(_carregar_solicitacao(sessao, sol.id), usuario)
+
+    @app.post("/api/solicitacoes/assistente")
+    def conduzir_abertura_por_chat(
+        payload: AberturaChatPayload,
+        usuario: Usuario = Depends(exigir_perfis({PerfilUsuario.CIDADAO.value, PerfilUsuario.ADMIN.value})),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        mensagem = payload.message.strip()
+        if not mensagem:
+            raise APIError(422, "Descreva sua necessidade para iniciar o atendimento.")
+
+        inicio = time.monotonic()
+        chave = (
+            cfg_dados.openai_api_key.get_secret_value().strip()
+            if cfg_dados.openai_api_key
+            else ""
+        )
+        if app.state.agente_abertura_factory is not None:
+            agente = app.state.agente_abertura_factory()
+        else:
+            agente = AgenteAberturaAtendimento(
+                modelo=cfg.agente_modelo,
+                chave=chave if cfg.agente_ativo else "",
+                timeout=cfg.agente_timeout,
+            )
+
+        resultado = agente.avancar(
+            mensagem,
+            historico=payload.history,
+            rascunho=payload.draft,
+            usuario_nome=usuario.nome,
+        )
+        sessao.add(
+            EventoAuditoria(
+                protocolo=f"abertura:{usuario.id}",
+                etapa="abertura_chat",
+                ferramenta="agente_abertura",
+                status="concluida",
+                modelo=resultado.modelo,
+                versao_prompt=VERSAO_PROMPT_ABERTURA,
+                duracao_ms=int((time.monotonic() - inicio) * 1000),
+                autor_id=usuario.id,
+                detalhes={
+                    "fase_atual": resultado.draft_state.fase_atual,
+                    "service_id": resultado.draft_state.service_id,
+                    "pronto_para_enviar": resultado.draft_state.pronto_para_enviar,
+                },
+            )
+        )
+        sessao.flush()
+        return resultado.model_dump(mode="json")
 
     @app.get("/api/solicitacoes/{solicitacao_id}")
     def consultar_solicitacao(
@@ -2177,6 +2253,68 @@ def criar_app(
             # Conteúdo de candidatas/conflitos nunca passa para a redação ou checkpoint.
             if resposta.estado != "evidencia":
                 resposta.evidencias = []
+
+            if precisa_consulta_analitica(consulta, sol.categoria) or resposta.estado == "ausente":
+                bind = sessao.get_bind()
+                chave = (
+                    cfg_dados.openai_api_key.get_secret_value().strip()
+                    if cfg_dados.openai_api_key
+                    else ""
+                )
+                provedor_sql = app.state.provedor_sql_minuta
+                if provedor_sql is None and cfg.agente_ativo and chave:
+                    provedor_sql = ProvedorOpenAIAnaliticoSQL(
+                        chave=chave, modelo=cfg.agente_modelo, timeout=cfg.agente_timeout
+                    )
+                executor_custom = app.state.executor_sql_minuta
+                pode_consultar_sql = provedor_sql is not None and (
+                    executor_custom is not None or bind.dialect.name == "postgresql"
+                )
+                if pode_consultar_sql:
+                    def _executar_analytics_minuta(sql_query: str) -> dict[str, Any]:
+                        if executor_custom is not None:
+                            return executor_custom(sql_query)
+                        url = bind.url.set(drivername="postgresql").render_as_string(
+                            hide_password=False
+                        )
+                        try:
+                            return executar_sql_leitura(sql_query, url, limite=30)
+                        except ValueError as exc:
+                            return {
+                                "erro": f"{exc} Use listar_tabelas_analiticas() para ver nomes qualificados."
+                            }
+                        except Exception:
+                            return {"erro": "Base analítica indisponível."}
+
+                    inicio_sql = time.monotonic()
+                    try:
+                        evidencias_sql = provedor_sql.consultar(
+                            categoria=sol.categoria,
+                            texto_mascarado=consulta,
+                            campos_formulario=dict(sol.dados_formulario or {}),
+                            dados_analiticos=_executar_analytics_minuta,
+                        )
+                    except Exception:
+                        evidencias_sql = []
+                    if evidencias_sql:
+                        resposta.evidencias = list(
+                            (evidencias_sql + list(resposta.evidencias))[:8]
+                        )
+                        if resposta.estado == "ausente":
+                            resposta.estado = "evidencia"
+                        sessao.add(
+                            EventoAuditoria(
+                                execucao_id=coordenador.execucao.id,
+                                protocolo=sol.protocolo,
+                                etapa="recuperacao_analitica",
+                                ferramenta="consultar_dados_analiticos",
+                                status="concluida",
+                                fontes=[e.id for e in evidencias_sql],
+                                autor_id=autor_id,
+                                duracao_ms=int((time.monotonic() - inicio_sql) * 1000),
+                            )
+                        )
+
             sessao.add(EventoAuditoria(
                 execucao_id=coordenador.execucao.id, protocolo=sol.protocolo,
                 etapa="recuperacao_individual", ferramenta="recuperador_documental",
