@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session, selectinload, sessionmaker
 from backend.agente.adaptador_rf05 import AdaptadorRecuperacaoRF05
 from backend.agente.contratos import ConsultaDocumental, ResultadoAgente
 from backend.agente.coordenador import VERSAO_PROMPT, AgenteIndisponivel, CoordenadorAgno
+from backend.agente.orientacao_chat import eh_consulta_protocolo_sem_numero, orientar_protocolo
 from backend.agente.ferramentas import criar_ferramentas
 from backend.agente.fontes_banco import RecuperadorPostgresSilo, revisar_texto_fonte, servicos_do_banco
 from backend.agente.processamento import CoordenadorProcessamento, FerramentaProcessamento
@@ -2835,6 +2836,9 @@ def criar_app(
                     )
                     if pendencias_abertas:
                         resposta_texto += " Pendências abertas: " + "; ".join(map(_descricao_pendencia_publica, pendencias_abertas)) + "."
+                    resposta_texto += " Acesse o atendimento pelo botão abaixo para enviar a complementação."
+                else:
+                    resposta_texto += " Ainda não há resposta final aprovada; acompanhe o andamento nos detalhes do pedido."
                 extra["request_id"] = str(sol.id)
         else:
             ferramentas = criar_ferramentas(sessao, usuario, calcular_indicadores=_calcular_indicadores,
@@ -2845,20 +2849,23 @@ def criar_app(
             inicio = time.monotonic()
             modelo = cfg.agente_modelo
             try:
-                if not cfg.agente_ativo:
-                    raise AgenteIndisponivel("Orientações por IA estão temporariamente indisponíveis. Você pode consultar um protocolo ou abrir uma solicitação.")
-                if app.state.agente_factory:
-                    coordenador = app.state.agente_factory(ferramentas)
+                if app.state.agente_factory is None and eh_consulta_protocolo_sem_numero(mensagem):
+                    resultado = orientar_protocolo(ferramentas, VERSAO_PROMPT)
                 else:
-                    chave = cfg_dados.openai_api_key.get_secret_value() if cfg_dados.openai_api_key else ""
-                    if not cfg.permitir_texto_cidadao_ia_externa:
-                        chave = ""
-                    coordenador = CoordenadorAgno(ferramentas, modelo=modelo, chave=chave,
-                        limite_ferramentas=cfg.agente_limite_ferramentas, timeout=cfg.agente_timeout)
-                resultado = ResultadoAgente.model_validate(coordenador.responder(mascarar_pii(mensagem).texto_mascarado, [
-                    {"papel": item.papel, "conteudo": mascarar_pii(item.conteudo[:2000]).texto_mascarado,
-                     "assunto": "vagas" if any(f.get("id") == "WEB_SED07_01" for f in item.fontes or []) else ""}
-                    for item in historico]))
+                    if not cfg.agente_ativo:
+                        raise AgenteIndisponivel("Orientações por IA estão temporariamente indisponíveis. Você pode consultar um protocolo ou abrir uma solicitação.")
+                    if app.state.agente_factory:
+                        coordenador = app.state.agente_factory(ferramentas)
+                    else:
+                        chave = cfg_dados.openai_api_key.get_secret_value() if cfg_dados.openai_api_key else ""
+                        if not cfg.permitir_texto_cidadao_ia_externa:
+                            chave = ""
+                        coordenador = CoordenadorAgno(ferramentas, modelo=modelo, chave=chave,
+                            limite_ferramentas=cfg.agente_limite_ferramentas, timeout=cfg.agente_timeout)
+                    resultado = ResultadoAgente.model_validate(coordenador.responder(mascarar_pii(mensagem).texto_mascarado, [
+                        {"papel": item.papel, "conteudo": mascarar_pii(item.conteudo[:2000]).texto_mascarado,
+                         "assunto": "vagas" if any(f.get("id") == "WEB_SED07_01" for f in item.fontes or []) else ""}
+                        for item in historico]))
                 resposta_texto, fontes = resultado.texto, resultado.fontes
                 extra = {"mode": "agno" if resultado.modelo else "orientacao",
                          "escalated": resultado.revisao_necessaria}

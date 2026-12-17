@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.banco.metadados import tabela_existe
-from backend.banco.modelos import Solicitacao, Usuario
+from backend.banco.modelos import Pendencia, Solicitacao, Usuario
 from backend.domain import STATUS, normalize
 from engenharia_dados.banco.modelos_dados import DimEscolaMt
 from engenharia_dados.mcp_dados.executor_sql import executar_sql_leitura
@@ -20,6 +20,24 @@ def criar_ferramentas(sessao: Session, usuario: Usuario, *,
     def catalogo(termo: str) -> list[Evidencia]:
         return catalogo_do_banco(sessao, termo)
 
+    def _pendencias_abertas(solicitacao_id: int) -> list[str]:
+        descricoes = list(
+            sessao.scalars(
+                select(Pendencia.descricao).where(
+                    Pendencia.solicitacao_id == solicitacao_id,
+                    Pendencia.resolvida_em.is_(None),
+                )
+            ).all()
+        )
+        limpas: list[str] = []
+        for desc in descricoes:
+            texto = (desc or "").strip()
+            if texto.startswith("Falha ao ler anexo"):
+                limpas.append("Verifique ou reenvie um dos arquivos anexados.")
+            elif texto:
+                limpas.append(texto)
+        return limpas
+
     def protocolo(numero: str) -> dict:
         query = select(Solicitacao).where(Solicitacao.protocolo == numero.strip().upper())
         if usuario.perfil not in {"servidor", "admin"}:
@@ -30,9 +48,41 @@ def criar_ferramentas(sessao: Session, usuario: Usuario, *,
         solicitacao = sessao.scalar(query)
         if solicitacao is None:
             return {"autorizado": False}
-        return {"autorizado": True, "protocolo": solicitacao.protocolo,
-                "situacao": STATUS.get(solicitacao.situacao, solicitacao.situacao),
-                "request_id": str(solicitacao.id)}
+        return {
+            "autorizado": True,
+            "protocolo": solicitacao.protocolo,
+            "categoria": solicitacao.categoria,
+            "situacao": STATUS.get(solicitacao.situacao, solicitacao.situacao),
+            "codigo_situacao": solicitacao.situacao,
+            "pendencias": _pendencias_abertas(solicitacao.id),
+            "request_id": str(solicitacao.id),
+        }
+
+    def listar_solicitacoes(limite: int = 5) -> list[dict]:
+        """Lista resumo seguro dos atendimentos recentes autorizados para o usuário."""
+        limite_seguro = max(1, min(int(limite), 10))
+        query = select(Solicitacao)
+        if usuario.perfil not in {"servidor", "admin"}:
+            if usuario.solicitante_id is None:
+                return []
+            query = query.where(Solicitacao.solicitante_id == usuario.solicitante_id)
+        else:
+            # Equipe vê solicitações recentes (priorizando as suas se existir vínculo, ou gerais da fila)
+            query = query.order_by(Solicitacao.atualizado_em.desc(), Solicitacao.id.desc())
+        if usuario.perfil not in {"servidor", "admin"}:
+            query = query.order_by(Solicitacao.atualizado_em.desc(), Solicitacao.id.desc())
+        registros = list(sessao.scalars(query.limit(limite_seguro)).all())
+        return [
+            {
+                "protocolo": item.protocolo,
+                "categoria": item.categoria,
+                "situacao": STATUS.get(item.situacao, item.situacao),
+                "codigo_situacao": item.situacao,
+                "pendencias": _pendencias_abertas(item.id),
+                "request_id": str(item.id),
+            }
+            for item in registros
+        ]
 
     def indicadores() -> dict:
         if usuario.perfil not in {"servidor", "admin"}:
@@ -84,4 +134,5 @@ def criar_ferramentas(sessao: Session, usuario: Usuario, *,
 
     return FerramentasPortal(catalogo=catalogo, protocolo=protocolo,
                             indicadores=indicadores, recuperador=recuperador,
-                            dados_analiticos=dados_analiticos, localizar_escolas=localizar_escolas)
+                            dados_analiticos=dados_analiticos, localizar_escolas=localizar_escolas,
+                            listar_solicitacoes=listar_solicitacoes)

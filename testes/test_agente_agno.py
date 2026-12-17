@@ -481,3 +481,66 @@ def test_orientacao_nao_intercepta_outros_assuntos(mensagem):
     from backend.agente.orientacao_chat import orientar_chat
 
     assert orientar_chat(mensagem, [], VERSAO_PROMPT, ferramentas_exemplo()) is None
+
+
+def test_chat_esclarece_protocolo_sem_numero_e_solicita_complementacao(tmp_path):
+    from backend.banco.modelos import Pendencia
+
+    client, _ = _criar_cliente(tmp_path)
+    with client:
+        assert client.post('/api/auth/login', json={'email': 'cidadao@demo.local', 'password': 'demo1234'}).status_code == 200
+        # 1. Nenhuma solicitacao ainda
+        r0 = client.post('/api/chat/mensagens', json={'message': 'quero saber oq houve com esssa solicitacao'})
+        assert r0.status_code == 200
+        assert 'assistente virtual' in r0.json()['text'].lower()
+        assert 'não encontrei solicitações' in r0.json()['text'].lower()
+
+        # 2. Uma solicitacao aguardando complementacao -> lista pendencia e link
+        with client.app.state.session_factory.begin() as session:
+            owner = session.scalar(select(Usuario).where(Usuario.email == 'cidadao@demo.local'))
+            sol1 = Solicitacao(
+                protocolo='SEDUC-2026-000101-AAAA',
+                solicitante_id=owner.solicitante_id,
+                categoria='SED01',
+                situacao='aguardando_complementacao',
+                texto_solicitacao='Texto privado do cidadao.',
+            )
+            session.add(sol1)
+            session.flush()
+            session.add(Pendencia(solicitacao_id=sol1.id, descricao='Confirme o turno desejado.'))
+
+        r1 = client.post('/api/chat/mensagens', json={'message': 'o que houve com essa solicitação?'})
+        assert r1.status_code == 200
+        body1 = r1.json()
+        assert 'SEDUC-2026-000101-AAAA' in body1['text']
+        assert 'Confirme o turno desejado.' in body1['text']
+        assert 'Texto privado' not in body1['text']
+        assert any(s['url'].startswith('#/solicitacao/') for s in body1['sources'])
+
+        # 3. Duas solicitacoes -> pergunta de qual protocolo se trata
+        with client.app.state.session_factory.begin() as session:
+            owner = session.scalar(select(Usuario).where(Usuario.email == 'cidadao@demo.local'))
+            sol2 = Solicitacao(
+                protocolo='SEDUC-2026-000102-BBBB',
+                solicitante_id=owner.solicitante_id,
+                categoria='SED04',
+                situacao='respondida',
+            )
+            session.add(sol2)
+
+        r2 = client.post('/api/chat/mensagens', json={'message': 'quero saber oq houve com esssa solicitacao'})
+        assert r2.status_code == 200
+        body2 = r2.json()
+        assert 'de qual delas' in body2['text'].lower()
+        assert 'SEDUC-2026-000101-AAAA' in body2['text']
+        assert 'SEDUC-2026-000102-BBBB' in body2['text']
+        assert len(body2['sources']) == 2
+
+        # 4. Outro cidadao nao ve protocolos do primeiro
+        with client.app.state.session_factory.begin() as session:
+            criar_usuario(session, nome='Outro Cidadao', email='outro2@teste.local', senha='senha1234', perfil='cidadao')
+        client.post('/api/auth/logout')
+        assert client.post('/api/auth/login', json={'email': 'outro2@teste.local', 'password': 'senha1234'}).status_code == 200
+        r3 = client.post('/api/chat/mensagens', json={'message': 'quero saber oq houve com esssa solicitacao'})
+        assert r3.status_code == 200
+        assert 'SEDUC-2026-000101-AAAA' not in r3.json()['text']

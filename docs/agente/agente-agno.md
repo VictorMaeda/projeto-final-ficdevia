@@ -32,7 +32,7 @@ O modelo também pode solicitar um esclarecimento predefinido. O portal usa uma 
 |---|---|
 | **Performance** | Respostas fundamentadas em fontes autorizadas e vigentes; zero exposição de decisões não aprovadas ou dados de outros titulares; bloqueio de referências inventadas; encaminhamento humano diante de ausência de evidência ou erro; respeito a limites de ferramentas e timeout com auditoria completa. |
 | **Environment** | Portal SEDUC Atende (serviços SED01–SED10), PostgreSQL (`public`, `catalogo_local`, `acervo_estruturado`, `analytics_gold`), Silo (S3) e usuários autenticados (`cidadao`, `servidor`, `admin`). |
-| **Actuators** | Ferramentas autorizadas somente de consulta (`consultar_servicos`, `consultar_protocolo`, `consultar_indicadores`, `recuperar_documentos`), resposta estruturada com fontes verificáveis, encaminhamento à revisão humana e registro em `public.auditoria_eventos`. |
+| **Actuators** | Ferramentas autorizadas somente de consulta (`consultar_servicos`, `consultar_protocolo`, `listar_minhas_solicitacoes`, `consultar_indicadores`, `recuperar_documentos`, `listar_tabelas_analiticas`, `consultar_dados_analiticos`), resposta estruturada com fontes verificáveis, encaminhamento à revisão humana e registro em `public.auditoria_eventos`. |
 | **Sensors** | Mensagens do usuário e histórico recente da sessão autenticada, identidade/perfil da sessão, retornos das consultas SQL/Silo e estados da recuperação documental (`evidencia`, `ausente`, `revisao_necessaria`, `indisponivel`). |
 
 ## Componentes e comportamento
@@ -48,9 +48,10 @@ O modelo também pode solicitar um esclarecimento predefinido. O portal usa uma 
 As ferramentas são:
 
 1. `consultar_servicos`: consulta `analytics_gold.dim_servico_seduc` no PostgreSQL. Retorna nome, descrição e público cadastrados, sem tratar o catálogo como comprovação normativa. As telas também usam esse catálogo; não exibem serviços fictícios quando ele está vazio.
-2. `consultar_protocolo`: retorna apenas protocolo, situação e link do atendimento autorizado; omite descrição, anexos e dados pessoais. Cidadão acessa somente seus pedidos; servidor/admin acessam atendimentos da equipe.
+2. `consultar_protocolo` e `listar_minhas_solicitacoes`: retornam apenas protocolo, situação, pendências abertas e link do atendimento autorizado; omitem descrição privada, anexos, minutas não aprovadas e dados pessoais. Cidadão acessa somente seus pedidos; servidor/admin acessam atendimentos da equipe.
 3. `consultar_indicadores`: somente servidor/admin recebem indicadores calculados. Cidadão recebe negativa antes de qualquer consulta de métricas.
 4. `recuperar_documentos`: usa `AdaptadorRecuperacaoRF05` por padrão. No PostgreSQL com tabelas de proveniência RF05 (`acervo_estruturado.documentos_chunks_spans_trechos`) e chave OpenAI configurada, abre sessão somente leitura própria por chamada, executa `PonteConsultaTextual` + `ExecutorRecuperacaoPostgreSQL` e mapeia `EstadoRecuperacao` estritamente: apenas `EVIDENCIA` sem pendência vira `evidencia`; `AUSENCIA` vira `ausente`; `REVISAO_NECESSARIA`, `CONFLITO` e `NAO_CONFIAVEL` viram `revisao_necessaria` sem expor `candidatas_revisao`. Quando o PostgreSQL ainda não possui as tabelas RF05 ou não há chave de embeddings, delega a `RecuperadorPostgresSilo` (`public.vw_acervo_recuperavel` + conferência `HEAD` de tamanho/SHA-256 no Silo). Em bancos não PostgreSQL retorna `indisponivel`.
+5. `listar_tabelas_analiticas` e `consultar_dados_analiticos`: executam somente `SELECT`/`WITH` validados por AST (`sqlglot`) sobre tabelas públicas autorizadas em `analytics_gold` (escolas, Censo, IDEB, DREs), com transação somente leitura e papel `seduc_analytics_reader`.
 
 O agente pode orientar e consultar. Ele não aprova, publica, altera pedidos, cria usuários ou emite documentos oficiais. Fontes da resposta vêm das ferramentas, nunca de URLs inventadas pelo modelo. Referências desconhecidas são bloqueadas. Sem evidências válidas, ou quando a recuperação exige revisão, a saída é conservadora e encaminha à equipe.
 
