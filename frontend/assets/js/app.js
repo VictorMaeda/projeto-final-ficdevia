@@ -189,7 +189,7 @@ const sourceList = (sources, { numbered = false } = {}) => {
   }).join('')}</div>`;
 };
 const colors = ['green', 'blue', 'amber', 'purple'];
-const statusClass = value => ({ respondida: 'success', aprovada: 'success', reprovada: 'red', aguardando_revisao: 'blue', aguardando_complementacao: 'amber', em_correcao: 'red', erro_processamento: 'red', em_processamento: 'purple', aprovado: 'success', reprovado: 'red' })[value] || 'gray';
+const statusClass = value => ({ respondida: 'success', aprovada: 'success', reprovada: 'red', aguardando_revisao: 'blue', aguardando_complementacao: 'amber', em_correcao: 'amber', erro_processamento: 'red', em_processamento: 'purple', aprovado: 'success', reprovado: 'red' })[value] || 'gray';
 const statusLabel = value => state.meta.status?.[value] || ({ aprovado: 'Aprovado', reprovado: 'Reprovado' })[value] || value;
 const badge = value => `<span class="badge badge-${statusClass(value)} badge-dot">${e(statusLabel(value))}</span>`;
 const heading = (title, description, actions = '') => `<div class="page-heading"><div><h1>${e(title)}</h1>${description ? `<p>${e(description)}</p>` : ''}</div>${actions ? `<div class="heading-actions">${actions}</div>` : ''}</div>`;

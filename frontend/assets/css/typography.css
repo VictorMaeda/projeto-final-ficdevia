@@ -25,8 +25,12 @@ table,th,.protocol,.chart-panel table td,.chart-panel table th{font-size:.8125re
 .school-card p,.report-card p,.chart-panel summary{color:var(--muted)}
 .line-chart text{fill:var(--muted)}
 .review-note,.support-card p{color:var(--muted)}
-.badge-amber{color:#805b20}.badge-blue{color:#49658d}
-.badge-success{background:#e7f2ec;color:#286546}
+.badge{padding:5px 11px;border-radius:999px;border:1px solid #b4c2d6;font-weight:650;letter-spacing:.01em}
+.badge-dot:before{width:7px;height:7px}
+.badge-amber{background:#ffefc7;border-color:#e5a93b;color:#7a4604}
+.badge-blue{background:#dceafe;border-color:#74a2ec;color:#143f8e}
+.badge-success{background:#d7f3e3;border-color:#5ec08b;color:#0d5932}
+.badge-green{background:#e1eefb;border-color:#84ace2;color:#163b7a}
 /* Paleta institucional inspirada na referência da SEDUC enviada pelo usuário. */
 .topbar{background:var(--primary);border-bottom:3px solid var(--accent)}
 .topbar .breadcrumb,.topbar .breadcrumb strong,.topbar .top-date,.topbar .user-name,.topbar .user-button{color:#fff}
@@ -89,8 +93,11 @@ table,th,.protocol,.chart-panel table td,.chart-panel table th{font-size:.8125re
 input,select,textarea{color:var(--ink);border-color:var(--control-border)}
 input::placeholder,textarea::placeholder{color:#4b5870;opacity:1;font-size:inherit}
 .btn-secondary,.icon-button,.tab,.chat-suggestion{border-color:var(--control-border)}
-.badge-red{color:#8d302a}.badge-gray{color:var(--muted)}.badge-purple{color:#604480}
-.callout.warning{color:#6e501c}.callout.blue{color:#304f6e}
+.badge-red{background:#fde0dd;border-color:#e4837c;color:#8f1d17}
+.badge-gray{background:#e9eef5;border-color:#b4c2d6;color:#2c3b51}
+.badge-purple{background:#ede4ff;border-color:#b18eed;color:#522593}
+.callout.warning{background:#fff6df;border-color:#e3b354;color:#634109}
+.callout.blue{background:#e8f1fc;border-color:#8cb0e2;color:#183b6e}
 .form-error:not(:empty){color:#8d302a}
 .field label,th,.definition-grid dt{font-weight:600}
 .sidebar :focus-visible,.topbar :focus-visible,.hero :focus-visible{outline-color:#fff}
