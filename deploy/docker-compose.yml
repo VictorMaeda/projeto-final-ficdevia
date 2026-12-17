@@ -88,7 +88,7 @@ services:
       ]
     ports:
       - "7077:7077"
-      - "${SPARK_UI_PORT:-8082}:8080"
+      - "127.0.0.1:${SPARK_UI_PORT:-8082}:8080"
       - "8091:8091"
     volumes:
       - ..:/app
@@ -180,7 +180,7 @@ services:
       SILO_SECRET_KEY: ${SILO_SECRET_KEY:-seduc_silo_dev_secret}
       CATALINA_OPTS: "-DPOSTGRES_HOST=postgres -DPOSTGRES_PORT=5432 -DPOSTGRES_DB=${POSTGRES_DB:-seduc_dados} -DPOSTGRES_USER=${POSTGRES_USER:-seduc_admin} -DPOSTGRES_PASSWORD=${POSTGRES_PASSWORD:-seduc_dev_password}"
     ports:
-      - "${HOP_WEB_PORT:-8084}:8080"
+      - "127.0.0.1:${HOP_WEB_PORT:-8084}:8080"
     volumes:
       - hop_config:/hop/config
       - hop_audit:/hop/audit

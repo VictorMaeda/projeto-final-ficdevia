@@ -1,12 +1,64 @@
 import json
 from unittest.mock import Mock
 
+import httpx
 import pytest
+from openai import APIStatusError, OpenAI
 
 from backend.agente.contratos import ConsultaDocumental, Evidencia
 from backend.esquemas.dicionario_resposta import DicionarioResposta
+from backend.servicos import minuta_individual
 from backend.servicos.minuta_individual import contexto_individual, redigir_minuta
 from engenharia_dados.extracao.campos_solicitacao import extrair_campos
+
+
+@pytest.mark.parametrize(
+    ("status", "codigo", "retry_after", "falhas", "espera"),
+    [
+        (None, None, None, 1, 0.5),
+        (503, None, "1.25", 1, 1.25),
+        (503, None, None, 2, 0.5),
+        (429, "insufficient_quota", None, 3, None),
+        (429, None, "30", 3, None),
+        (401, None, None, 3, None),
+    ],
+)
+def test_provedor_repete_uma_vez_somente_falha_temporaria(
+    monkeypatch, status, codigo, retry_after, falhas, espera,
+):
+    chamadas = []
+
+    def responder(request):
+        chamadas.append(request)
+        if len(chamadas) <= falhas:
+            if status is None:
+                raise httpx.ReadTimeout("timeout simulado", request=request)
+            headers = {"Retry-After": retry_after} if retry_after else {}
+            return httpx.Response(status, headers=headers, json={"error": {"code": codigo}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"resultado":"ok"}'}}]})
+
+    def cliente(**kwargs):
+        http_client = httpx.Client(transport=httpx.MockTransport(responder))
+        return OpenAI(http_client=http_client, **kwargs)
+
+    pausa = Mock()
+    monkeypatch.setattr(minuta_individual, "OpenAI", cliente)
+    monkeypatch.setattr(minuta_individual, "sleep", pausa)
+    provedor = minuta_individual.ProvedorOpenAIRedacao(chave="teste-local", modelo="modelo", timeout=5)
+
+    if falhas == 1:
+        assert provedor.gerar({"categoria": "SED01"}) == {"resultado": "ok"}
+    else:
+        with pytest.raises(APIStatusError):
+            provedor.gerar({"categoria": "SED01"})
+
+    if espera is None:
+        pausa.assert_not_called()
+        assert len(chamadas) == 1
+    else:
+        pausa.assert_called_once_with(espera)
+        assert len(chamadas) == 2
+        assert chamadas[0].content == chamadas[1].content
 
 
 def dicionario():

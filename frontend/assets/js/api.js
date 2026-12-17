@@ -13,7 +13,7 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
   else if (body !== undefined) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(body); }
   let response;
   try { response = await fetch(`/api${path}`, options); }
-  catch (error) { if (error.name === 'AbortError') throw error; throw new APIError('Não foi possível acessar o servidor. Confira se o Python está em execução.', 0); }
+  catch (error) { if (error.name === 'AbortError') throw error; throw new APIError('Não foi possível conectar-se ao portal. Verifique sua conexão e tente novamente.', 0); }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new APIError(payload.error || 'Não foi possível concluir a operação.', response.status, payload.fields, payload);
   return payload;

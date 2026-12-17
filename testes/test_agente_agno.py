@@ -294,6 +294,14 @@ def test_servicos_refletem_apenas_registros_do_banco(tmp_path):
         with client.app.state.session_factory.begin() as session:
             session.get(DimServicoSeduc, 'SED01').descricao = 'Conteúdo atualizado diretamente na base.'
         assert client.get('/api/servicos').json()['items'][0]['description'] == 'Conteúdo atualizado diretamente na base.'
+        with client.app.state.session_factory.begin() as session:
+            registro = session.get(DimServicoSeduc, 'SED01')
+            registro.nome = 'Matricula escolar'
+            registro.publico_alvo = 'Estudantes e responsaveis legais'
+        item = client.get('/api/servicos').json()['items'][0]
+        assert item['title'] == 'Matrícula escolar'
+        assert item['audience'] == 'Estudantes e responsáveis legais'
+        assert item['description'] == 'Conteúdo atualizado diretamente na base.'
 
 
 def test_recuperacao_nao_tem_implementacao_local_como_fallback(tmp_path):

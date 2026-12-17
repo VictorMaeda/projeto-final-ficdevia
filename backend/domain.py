@@ -44,7 +44,7 @@ STAGE = _field(
     "select",
     ["Ensino Fundamental", "Ensino Médio", "EJA Fundamental", "EJA Médio", "Não sei informar"],
 )
-GRADE = _field("serie", "Ano / série", required=False)
+GRADE = _field("serie", "Ano ou série", required=False)
 SHIFT = _field(
     "turno",
     "Turno de preferência",
@@ -56,7 +56,7 @@ SCHOOL = _field("escola", "Escola de referência", required=False)
 BIRTH = _field("data_nascimento", "Data de nascimento do estudante", "date", required=False)
 BASE_DOCS = [
     "Identificação do estudante (RG e CPF, conforme o caso)",
-    "Identificação do responsável legal, quando menor de 18 anos",
+    "Identificação do responsável legal, se o estudante tiver menos de 18 anos",
     "Histórico escolar ou atestado de transferência, conforme o caso",
     "Comprovante de endereço e demais documentos previstos na Portaria 663/2026",
 ]
@@ -115,7 +115,7 @@ SERVICES: list[dict[str, object]] = [
         ],
         "guidance": (
             "A transferência entre escolas estaduais deve ser solicitada à escola de origem, "
-            "observando disponibilidade de vaga e compatibilidade de etapa, ano e modalidade na "
+            "observando a disponibilidade de vaga e a compatibilidade de etapa, ano e modalidade na "
             "unidade de destino (Portaria 663/2026 e Lei Estadual 7.338/2000)."
         ),
         "note": "Caso ainda não tenha definido a escola de destino, informe na descrição.",
@@ -164,7 +164,7 @@ SERVICES: list[dict[str, object]] = [
         ],
         "documents": [
             "Documento de identificação do estudante ou responsável",
-            "Procuração, quando solicitado por representante",
+            "Procuração, quando o pedido for feito por um representante",
         ],
         "guidance": (
             "O histórico escolar deve ser solicitado na escola em que o estudante esteve "
@@ -200,7 +200,7 @@ SERVICES: list[dict[str, object]] = [
         ],
         "documents": [
             "Documento de identificação",
-            "Resultado e código de validação do exame (quando ENCCEJA ou equivalente)",
+            "Resultado e código de validação do exame, no caso do Encceja ou de exame equivalente",
         ],
         "guidance": (
             "O encaminhamento para emissão do certificado depende da forma de conclusão "
@@ -230,7 +230,7 @@ SERVICES: list[dict[str, object]] = [
         ],
         "documents": ["Identificação e representação, conforme o tipo de declaração"],
         "guidance": (
-            "Atestados de matrícula/frequência são solicitados à unidade escolar, enquanto "
+            "Atestados de matrícula ou de frequência são solicitados à unidade escolar, enquanto "
             "declarações de proficiência de exames seguem o fluxo do setor de certificação."
         ),
         "note": "Informe o tipo de declaração e a unidade escolar para agilizar o encaminhamento.",
@@ -324,7 +324,7 @@ SERVICES: list[dict[str, object]] = [
         "short": "Conferir documentos",
         "icon": "checklist",
         "group": "Documentos",
-        "description": "Conferência do checklist de documentos para matrícula.",
+        "description": "Conferência da lista de documentos para matrícula.",
         "fields": [
             YEAR,
             CITY,
@@ -340,7 +340,7 @@ SERVICES: list[dict[str, object]] = [
         ],
         "documents": BASE_DOCS,
         "guidance": (
-            "A lista de documentos para matrícula consta no art. 5 da Portaria 663/2026, com itens "
+            "A lista de documentos para matrícula consta no art. 5º da Portaria 663/2026, com itens "
             "condicionais conforme a etapa e a situação do estudante. A conferência oficial é "
             "concluída pela escola."
         ),
@@ -366,3 +366,10 @@ def normalize(value: object) -> str:
     return "".join(
         c for c in unicodedata.normalize("NFKD", str(value).lower()) if not unicodedata.combining(c)
     )
+
+
+def revisar_texto_catalogado(texto: str, referencia: str) -> str:
+    """Aplica a grafia revisada a registros antigos que têm o mesmo texto."""
+    if normalize(texto.replace("nº ", "n ")) == normalize(referencia.replace("nº ", "n ")):
+        return referencia
+    return texto

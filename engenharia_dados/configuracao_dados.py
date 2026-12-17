@@ -1,7 +1,9 @@
 # Configuracoes centralizadas da camada de Engenharia de Dados
 from functools import lru_cache
+from ipaddress import ip_address
 
-from pydantic import Field, SecretStr, model_validator
+from sqlalchemy.engine import make_url
+from pydantic import Field, HttpUrl, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,12 +15,13 @@ class ConfiguracaoDados(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         populate_by_name=True,
+        hide_input_in_errors=True,
     )
 
     ambiente: str = Field(default="desenvolvimento", alias="AMBIENTE")
 
     # PostgreSQL
-    url_banco: str = Field(default="sqlite:///./seduc_dev.db", alias="DATABASE_URL")
+    url_banco: str = Field(default="sqlite:///./seduc_dev.db", alias="DATABASE_URL", repr=False)
     exibir_sql: bool = Field(default=False, alias="EXIBIR_SQL")
 
     # Silo (pgsty/silo - S3 compativel)
@@ -61,15 +64,26 @@ class ConfiguracaoDados(BaseSettings):
     @model_validator(mode="after")
     def validar_ambiente_producao(self) -> "ConfiguracaoDados":
         """Impede que defaults locais sejam usados acidentalmente em produção."""
-        if self.ambiente.lower() != "producao":
+        if self.ambiente.strip().lower() not in {"producao", "production", "prod"}:
             return self
         if not self.url_banco.startswith(("postgresql://", "postgresql+")):
             raise ValueError("AMBIENTE=producao exige DATABASE_URL PostgreSQL")
-        if not self.silo_endpoint.startswith("https://"):
+        if make_url(self.url_banco).password in {"seduc_dev_password", "secret"}:
+            raise ValueError("DATABASE_URL usa uma senha de desenvolvimento.")
+        try:
+            endpoint = HttpUrl(self.silo_endpoint)
+        except ValueError as exc:
+            raise ValueError("AMBIENTE=producao exige um SILO_ENDPOINT HTTPS válido") from exc
+        host = (endpoint.host or "").strip("[]").rstrip(".")
+        try:
+            local = ip_address(host).is_loopback
+        except ValueError:
+            local = host == "localhost" or host.endswith(".localhost")
+        if endpoint.scheme != "https" or endpoint.username or endpoint.password or local:
             raise ValueError("AMBIENTE=producao exige SILO_ENDPOINT HTTPS externo")
-        if self.silo_access_key == "seduc_silo_admin":
+        if self.silo_access_key.strip() in {"", "seduc_silo_admin"}:
             raise ValueError("AMBIENTE=producao exige SILO_ACCESS_KEY configurada")
-        if self.silo_secret_key.get_secret_value() == "seduc_silo_dev_secret":
+        if self.silo_secret_key.get_secret_value().strip() in {"", "seduc_silo_dev_secret"}:
             raise ValueError("AMBIENTE=producao exige SILO_SECRET_KEY configurada")
         return self
 

@@ -274,7 +274,7 @@ def test_pdf_digitalizado_respeita_provider_openai_e_trata_tesseract_ausente() -
     with patch("pytesseract.image_to_string", side_effect=RuntimeError("tesseract nao instalado")):
         res_auto = extrair_conteudo_multiformato("scan.pdf", pdf_img, "pdf_digitalizado", config=cfg_auto)
     assert res_auto.elementos == []
-    assert any("OCR local indisponivel" in aviso for aviso in res_auto.avisos)
+    assert any("OCR local indisponível" in aviso for aviso in res_auto.avisos)
 
 
 def test_audio_openai_e_local_windows_safe_limpa_temporario() -> None:
@@ -342,3 +342,16 @@ def test_mascarar_pii_preserva_institucional_quando_solicitado() -> None:
 
     somente_oficial = mascarar_pii("Fale com matricula@seduc.mt.gov.br", preservar_institucional=True)
     assert somente_oficial.pii_detectado is False
+
+
+@pytest.mark.parametrize(("nome", "conteudo"), [
+    ("arquivo.docx", b"texto"),
+    ("arquivo.xlsx", b"PK\x03\x04texto"),
+    ("arquivo.mp3", b"texto"),
+    ("arquivo.json", b"{invalido"),
+    ("arquivo.csv", b"a,b\n1,2,3"),
+    ("arquivo.html", b"texto"),
+])
+def test_validacao_rejeita_conteudo_incompativel_com_extensao(nome, conteudo):
+    with pytest.raises(ValueError):
+        validar_entrada_multiformato(nome, conteudo)

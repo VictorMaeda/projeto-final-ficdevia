@@ -1,4 +1,5 @@
 hop.{$PUBLIC_DOMAIN:seduc.local} {
+	header Strict-Transport-Security "max-age=31536000"
 	basic_auth {
 		{$UI_AUTH_USER:seduc} {$UI_AUTH_HASH}
 	}
@@ -6,6 +7,7 @@ hop.{$PUBLIC_DOMAIN:seduc.local} {
 }
 
 spark.{$PUBLIC_DOMAIN:seduc.local} {
+	header Strict-Transport-Security "max-age=31536000"
 	basic_auth {
 		{$UI_AUTH_USER:seduc} {$UI_AUTH_HASH}
 	}
@@ -13,19 +15,6 @@ spark.{$PUBLIC_DOMAIN:seduc.local} {
 }
 
 silo.{$PUBLIC_DOMAIN:seduc.local} {
+	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy silo:9001
-}
-
-:8084 {
-	basic_auth {
-		{$UI_AUTH_USER:seduc} {$UI_AUTH_HASH}
-	}
-	reverse_proxy hop-web:8080
-}
-
-:8082 {
-	basic_auth {
-		{$UI_AUTH_USER:seduc} {$UI_AUTH_HASH}
-	}
-	reverse_proxy spark-master:8080
 }

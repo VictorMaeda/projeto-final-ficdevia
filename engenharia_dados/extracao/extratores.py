@@ -1,8 +1,7 @@
 # Extratores multiformato (RF02 / RF03) preservando hierarquia, tabelas e proveniencia de origem
-import csv
 from dataclasses import dataclass, field
 from datetime import date, time, timedelta
-from io import BytesIO, StringIO
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -14,6 +13,15 @@ from backend.esquemas.solicitacao import FormatoEntrada
 from engenharia_dados.configuracao_dados import ConfiguracaoDados, carregar_configuracao_dados
 from engenharia_dados.extracao.openai_adaptador import AdaptadorOpenAI
 from engenharia_dados.extracao.pii import mascarar_pii
+from engenharia_dados.extracao.validador_entrada import (
+    LIMITE_COLUNAS_TABELA,
+    LIMITE_LINHAS_TABELA,
+    LIMITE_PAGINAS_OCR,
+    LIMITE_PAGINAS_PDF,
+    decodificar_texto,
+    ler_csv,
+    validar_pacote_office,
+)
 from engenharia_dados.storage.silo_cliente import calcular_sha256_bytes
 
 _RE_SECAO_NORMATIVA = re.compile(
@@ -105,15 +113,6 @@ class ResultadoExtracao:
 
 def _hash_elemento(texto: str, contexto: str) -> str:
     return calcular_sha256_bytes(f"{contexto}::{texto}".encode("utf-8"))
-
-
-def _decodificar_texto(conteudo: bytes) -> str:
-    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
-        try:
-            return conteudo.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return conteudo.decode("utf-8", errors="replace")
 
 
 def _limpar_nul(texto: str) -> str:
@@ -243,7 +242,7 @@ def _finalizar_resultado(
 
 
 def _extrair_texto_puro(conteudo: bytes, nome_arquivo: str) -> list[ElementoExtraido]:
-    texto = _decodificar_texto(conteudo)
+    texto = decodificar_texto(conteudo)
     elementos: list[ElementoExtraido] = []
     secao_atual: str | None = None
     for idx, linha in enumerate(texto.splitlines(), start=1):
@@ -268,30 +267,15 @@ def _extrair_texto_puro(conteudo: bytes, nome_arquivo: str) -> list[ElementoExtr
 
 
 def _extrair_csv(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]], list[str]]:
-    texto = _decodificar_texto(conteudo)
-    avisos: list[str] = []
-    amostra = texto[:4096]
-    try:
-        dialeto = csv.Sniffer().sniff(amostra, delimiters=",;\t|")
-    except csv.Error:
-        dialeto = csv.excel
-
-    leitor = csv.reader(StringIO(texto), dialeto, strict=True)
-    linhas = list(leitor)
-    if not linhas:
+    cabecalho, linhas = ler_csv(conteudo)
+    if not cabecalho:
         return [], [], ["CSV sem linhas."]
 
-    cabecalho = [c.strip() or f"coluna_{i}" for i, c in enumerate(linhas[0], start=1)]
-    if len(set(cabecalho)) != len(cabecalho):
-        raise ValueError("CSV com nomes de colunas repetidos.")
+    avisos: list[str] = []
     registros: list[dict[str, Any]] = []
     elementos: list[ElementoExtraido] = []
 
-    for num_linha, row in enumerate(linhas[1:], start=2):
-        if not any(celula.strip() for celula in row):
-            continue
-        if len(row) != len(cabecalho):
-            raise ValueError(f"CSV na linha {num_linha} tem {len(row)} colunas. Esperadas {len(cabecalho)}.")
+    for num_linha, row in linhas:
         registro: dict[str, Any] = {}
         for col_idx, nome_col in enumerate(cabecalho):
             valor = row[col_idx].strip() if col_idx < len(row) else ""
@@ -311,26 +295,35 @@ def _extrair_csv(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtra
             )
         )
     if len(registros) == 0:
-        avisos.append("CSV contem apenas cabecalho sem linhas de dados.")
+        avisos.append("O CSV contém apenas o cabeçalho, sem linhas de dados.")
     return elementos, [{"aba": "csv", "colunas": cabecalho, "registros": registros}], avisos
 
 
 def _extrair_xlsx(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]], list[str]]:
     import openpyxl
 
+    validar_pacote_office(conteudo, ".xlsx")
     wb = openpyxl.load_workbook(BytesIO(conteudo), read_only=True, data_only=True)
     elementos: list[ElementoExtraido] = []
     tabelas: list[dict[str, Any]] = []
     avisos: list[str] = []
 
     try:
+        if len(wb.sheetnames) > 25:
+            raise ValueError("Planilha excede o limite de abas.")
+        total_linhas = 0
         for nome_aba in wb.sheetnames:
             ws = wb[nome_aba]
+            if ws.max_column is not None and ws.max_column > LIMITE_COLUNAS_TABELA:
+                raise ValueError("Planilha excede o limite de colunas.")
+            ws.reset_dimensions()
             linhas_iter = ws.iter_rows(values_only=True)
             primeira = next(linhas_iter, None)
             if primeira is None:
-                avisos.append(f"Aba '{nome_aba}' vazia.")
+                avisos.append(f"A aba “{nome_aba}” está vazia.")
                 continue
+            if len(primeira) > LIMITE_COLUNAS_TABELA:
+                raise ValueError("Planilha excede o limite de colunas.")
             cabecalho = [
                 str(c).strip() if c is not None and str(c).strip() else f"coluna_{i}"
                 for i, c in enumerate(primeira, start=1)
@@ -339,6 +332,9 @@ def _extrair_xlsx(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
                 raise ValueError(f"Aba '{nome_aba}' com nomes de colunas repetidos.")
             registros_aba: list[dict[str, Any]] = []
             for num_linha, row in enumerate(linhas_iter, start=2):
+                total_linhas += 1
+                if total_linhas > LIMITE_LINHAS_TABELA or len(row or ()) > LIMITE_COLUNAS_TABELA:
+                    raise ValueError("Planilha excede o limite de linhas ou colunas.")
                 if row is None or all(v is None or str(v).strip() == "" for v in row):
                     continue
                 registro: dict[str, Any] = {}
@@ -404,21 +400,21 @@ def _extrair_json_portal_mt(
     orgao = (dados.get("department") or {}).get("name") or "SEDUC-MT"
     descricao = _limpar_html_simples(str(dados.get("description") or ""))
     resumo_linhas = [
-        f"Servico/Projeto: {nome}",
-        f"Orgao: {orgao}",
-        f"Gratuito: {'Sim' if dados.get('isFree') else 'Nao'} | "
-        f"Online: {'Sim' if dados.get('isOnline') else 'Nao'} | "
-        f"Digital: {'Sim' if dados.get('isDigital') else 'Nao'}",
-        f"Publico: {', '.join(str(t) for t in (dados.get('targets') or [])) or 'Cidadao'}",
+        f"Serviço ou projeto: {nome}",
+        f"Órgão: {orgao}",
+        f"Gratuito: {'Sim' if dados.get('isFree') else 'Não'} | "
+        f"Online: {'Sim' if dados.get('isOnline') else 'Não'} | "
+        f"Digital: {'Sim' if dados.get('isDigital') else 'Não'}",
+        f"Público: {', '.join(str(t) for t in (dados.get('targets') or [])) or 'Cidadão'}",
         f"Link oficial: {str(dados.get('link') or '').strip()}",
-        f"Descricao: {descricao}",
+        f"Descrição: {descricao}",
     ]
     resumo_texto = "\n".join(resumo_linhas)
     elementos.append(
         ElementoExtraido(
             ordem=1,
             tipo_elemento="portal_mt_resumo",
-            secao_hierarquia="Resumo do Servico/Projeto",
+            secao_hierarquia="Resumo do serviço ou projeto",
             conteudo_texto=resumo_texto,
             dados_tabela_json={
                 "slug": slug,
@@ -434,7 +430,7 @@ def _extrair_json_portal_mt(
     )
 
     for idx_info, info in enumerate(dados.get("info") or [], start=1):
-        titulo = str(info.get("title") or f"Informacao {idx_info}").strip()
+        titulo = str(info.get("title") or f"Informação {idx_info}").strip()
         texto = _limpar_html_simples(str(info.get("text") or ""))
         if not texto:
             continue
@@ -443,7 +439,7 @@ def _extrair_json_portal_mt(
             ElementoExtraido(
                 ordem=len(elementos) + 1,
                 tipo_elemento="portal_mt_info",
-                secao_hierarquia=f"Informacoes / {titulo}"[:250],
+                secao_hierarquia=f"Informações / {titulo}"[:250],
                 conteudo_texto=conteudo_el,
                 elemento_hash=_hash_elemento(conteudo_el, f"{nome_arquivo}:info:{idx_info}"),
                 metadados_origem={
@@ -467,7 +463,7 @@ def _extrair_json_portal_mt(
             ElementoExtraido(
                 ordem=len(elementos) + 1,
                 tipo_elemento="portal_mt_etapa",
-                secao_hierarquia=f"Como Acessar / {step_nome}"[:250],
+                secao_hierarquia=f"Como acessar / {step_nome}"[:250],
                 conteudo_texto=conteudo_el,
                 elemento_hash=_hash_elemento(conteudo_el, f"{nome_arquivo}:step:{idx_step}"),
                 metadados_origem={
@@ -505,7 +501,7 @@ def _extrair_json_portal_mt(
             lote = lista[offset : offset + 15]
             linhas_lote = [
                 f"- {u['nome']} | {u['endereco']} ({u['bairro']}) - {u['municipio']}"
-                + (f" | Horario: {u['horario']}" if u["horario"] else "")
+                + (f" | Horário: {u['horario']}" if u["horario"] else "")
                 for u in lote
             ]
             texto_lote = f"Unidades de atendimento em {cidade} ({len(lote)}):\n" + "\n".join(linhas_lote)
@@ -513,7 +509,7 @@ def _extrair_json_portal_mt(
                 ElementoExtraido(
                     ordem=len(elementos) + 1,
                     tipo_elemento="portal_mt_unidades",
-                    secao_hierarquia=f"Unidades de Atendimento / {cidade}"[:250],
+                    secao_hierarquia=f"Unidades de atendimento / {cidade}"[:250],
                     conteudo_texto=texto_lote,
                     dados_tabela_json=lote,
                     elemento_hash=_hash_elemento(
@@ -544,7 +540,7 @@ def _objeto_json_sem_duplicatas(pares: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _extrair_json(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]]]:
-    dados = json.loads(_decodificar_texto(conteudo), object_pairs_hook=_objeto_json_sem_duplicatas)
+    dados = json.loads(decodificar_texto(conteudo), object_pairs_hook=_objeto_json_sem_duplicatas)
     if (
         isinstance(dados, dict)
         and "slug" in dados
@@ -575,6 +571,7 @@ def _extrair_json(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtr
 def _extrair_docx(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]]]:
     import docx
 
+    validar_pacote_office(conteudo, ".docx")
     doc = docx.Document(BytesIO(conteudo))
     elementos: list[ElementoExtraido] = []
     tabelas: list[dict[str, Any]] = []
@@ -640,6 +637,8 @@ def _extrair_pdf_textual(conteudo: bytes, nome_arquivo: str) -> tuple[list[Eleme
     secao_atual: str | None = None
 
     with pymupdf.open(stream=conteudo, filetype="pdf") as doc:
+        if doc.needs_pass or doc.page_count > LIMITE_PAGINAS_PDF:
+            raise ValueError("PDF protegido ou com páginas acima do limite.")
         extrair_tabelas = doc.page_count <= 80
         for num_pag in range(doc.page_count):
             pagina = doc[num_pag]
@@ -693,53 +692,48 @@ def _extrair_pdf_digitalizado(
     modelo_usado: str | None = None
     versao_prompt: str | None = None
     duracao_total_ms = 0
-    provedor_ocr = (config.extraction_ocr_provider or "auto").strip().lower()
-    metodo = "openai_vision" if provedor_ocr == "openai" else "ocr_tesseract"
+    usar_vision = config.extraction_ocr_provider.strip().lower() == "openai"
+    metodo = "openai_vision" if usar_vision else "ocr_tesseract"
 
     with pymupdf.open(stream=conteudo, filetype="pdf") as doc:
+        if doc.needs_pass or doc.page_count > LIMITE_PAGINAS_OCR:
+            raise ValueError("PDF protegido ou com páginas acima do limite de OCR.")
         for num_pag in range(doc.page_count):
             pag_1based = num_pag + 1
-            pix = doc[num_pag].get_pixmap(dpi=150)
+            pagina = doc[num_pag]
+            largura = pagina.rect.width * 150 / 72
+            altura = pagina.rect.height * 150 / 72
+            if max(largura, altura) > 8000 or largura * altura > 16_000_000:
+                raise ValueError("Página do PDF excede as dimensões de OCR.")
+            pix = pagina.get_pixmap(dpi=150)
             img_bytes = pix.tobytes("png")
             texto_ocr = ""
 
-            if provedor_ocr != "openai":
+            if not usar_vision:
                 try:
                     import pytesseract
 
                     imagem = Image.open(BytesIO(img_bytes))
-                    texto_ocr = pytesseract.image_to_string(imagem, lang="por").strip()
+                    texto_ocr = pytesseract.image_to_string(imagem, lang="por", timeout=15).strip()
                 except Exception as exc:
-                    if provedor_ocr == "tesseract" or not adaptador_openai.disponivel:
-                        avisos.append(
-                            f"Pagina {pag_1based}: OCR local indisponivel ({type(exc).__name__})."
-                        )
-
-            usar_vision = provedor_ocr == "openai" or (
-                provedor_ocr == "auto"
-                and len(texto_ocr) < config.extraction_ocr_min_chars_per_page
-                and adaptador_openai.disponivel
-            )
-            if usar_vision:
+                    avisos.append(
+                        f"Página {pag_1based}: OCR local indisponível ({type(exc).__name__})."
+                    )
+            else:
                 if adaptador_openai.disponivel:
                     resp = adaptador_openai.ocr_imagem_pagina(img_bytes, pag_1based)
                     if resp.conteudo:
                         texto_ocr = resp.conteudo
-                        metodo = (
-                            "openai_vision"
-                            if provedor_ocr == "openai"
-                            else "ocr_tesseract_e_openai_vision"
-                        )
                         modelo_usado = resp.modelo
                         versao_prompt = resp.versao_prompt
                         duracao_total_ms += resp.duracao_ms
                 else:
                     avisos.append(
-                        f"Pagina {pag_1based}: OPENAI_API_KEY ausente para OCR via OpenAI Vision."
+                        f"Página {pag_1based}: OCR pela OpenAI indisponível. A chave da API está ausente."
                     )
 
             if not texto_ocr:
-                avisos.append(f"Pagina {pag_1based} sem texto legivel apos OCR.")
+                avisos.append(f"Página {pag_1based} sem texto legível após o reconhecimento óptico de caracteres.")
                 continue
 
             elementos.append(
@@ -780,9 +774,7 @@ def _extrair_audio(
     preservar_institucional: bool = False,
 ) -> ResultadoExtracao:
     adaptador_openai = AdaptadorOpenAI(config)
-    usar_openai = config.extraction_audio_provider == "openai" or (
-        config.extraction_audio_provider == "auto" and adaptador_openai.disponivel
-    )
+    usar_openai = config.extraction_audio_provider.strip().lower() == "openai"
 
     if usar_openai:
         resp = adaptador_openai.transcrever_audio(conteudo, nome_arquivo)
@@ -842,14 +834,14 @@ def _extrair_audio(
 def _extrair_html(conteudo: bytes, nome_arquivo: str) -> tuple[list[ElementoExtraido], list[dict[str, Any]], list[str]]:
     from bs4 import BeautifulSoup
 
-    html_texto = _decodificar_texto(conteudo)
+    html_texto = decodificar_texto(conteudo)
     soup = BeautifulSoup(html_texto, "html.parser")
     for tag in soup(["script", "style", "noscript", "svg"]):
         tag.decompose()
 
     avisos: list[str] = []
     if _RE_PLACEHOLDER_JS.search(soup.get_text(" ")):
-        avisos.append("HTML contem placeholders de data [DD/MM/AAAA] preenchidos dinamicamente por JS.")
+        avisos.append("O HTML contém campos de data [DD/MM/AAAA] preenchidos pelo JavaScript.")
 
     alvo = soup
     conteiner_principal = (
@@ -938,9 +930,14 @@ def extrair_conteudo_multiformato(
     mascarar_pii_nos_elementos: bool = False,
     preservar_institucional: bool = False,
     config: ConfiguracaoDados | None = None,
+    midia_sensivel: bool = False,
 ) -> ResultadoExtracao:
     """Roteia o arquivo para o extrator adequado ao formato preservando proveniencia (RF02/RF03)."""
     cfg = config or carregar_configuracao_dados()
+    if len(conteudo) > cfg.extraction_max_file_mb * 1024 * 1024:
+        raise ValueError("Arquivo excede o limite de extração.")
+    if midia_sensivel:
+        cfg = cfg.model_copy(update={"extraction_audio_provider": "local", "extraction_ocr_provider": "tesseract"})
 
     if formato == FormatoEntrada.TEXTO.value:
         elementos = _extrair_texto_puro(conteudo, nome_arquivo)

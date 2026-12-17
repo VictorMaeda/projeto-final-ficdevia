@@ -144,7 +144,7 @@ def test_anexo_arbitrario_nao_dispensa_campo_obrigatorio(tmp_path):
         assert client.post(f"/api/solicitacoes/{req}/envio").status_code == 200
         login(client, "servidor")
         analise = client.get(f"/api/solicitacoes/{req}").json()["analysis"]
-        assert any("documentos_mencionados" in p for p in analise["pendencias"])
+        assert any("Documentos mencionados" in p for p in analise["pendencias"])
 
 
 @pytest.mark.parametrize("filtros", [{}, {"fim": "2026-12-01"}, {"inicio": "2026-01-01"}])
@@ -265,16 +265,21 @@ def test_falha_na_extracao_pode_ser_retomada_sem_perder_protocolo(tmp_path, monk
             assert sessao.scalar(select(func.count(DicionarioRespostaTabela.id))) == 1
 
 
-def test_audio_gravado_compoe_busca_e_minuta_com_dados_mascarados(tmp_path, monkeypatch):
-    from engenharia_dados.extracao.openai_adaptador import AdaptadorOpenAI, RespostaOpenAI
+def test_audio_gravado_fica_local_e_busca_usa_somente_categoria(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from engenharia_dados.extracao import extratores
+    from engenharia_dados.extracao.openai_adaptador import AdaptadorOpenAI
 
     client, _ = _criar_cliente(tmp_path)
+    client.app.state.config.permitir_texto_cidadao_ia_externa = False
     client.app.state.config_dados.extraction_audio_provider = "openai"
-    transcrever = Mock(return_value=RespostaOpenAI(
-        conteudo="Preciso da segunda via do histórico. Contato pessoa@teste.local.",
-        modelo="whisper-1", versao_prompt="teste", duracao_ms=10,
-    ))
-    monkeypatch.setattr(AdaptadorOpenAI, "transcrever_audio", transcrever)
+    externo = Mock()
+    local = Mock()
+    local.transcribe.return_value = ([SimpleNamespace(
+        text="Preciso da segunda via do histórico. Contato pessoa@teste.local.",
+    )], None)
+    monkeypatch.setattr(AdaptadorOpenAI, "transcrever_audio", externo)
+    monkeypatch.setattr(extratores, "_obter_whisper_local", lambda: local)
     recuperador = Mock()
     recuperador.buscar.return_value = ConsultaDocumental(
         estado="evidencia", evidencias=[Evidencia(id="DOC-1", title="Manual", content="Consulte a escola.")],
@@ -295,12 +300,14 @@ def test_audio_gravado_compoe_busca_e_minuta_com_dados_mascarados(tmp_path, monk
         enviado = client.post(f"{rota}/anexos", files={"files": ("gravacao.webm", gravacao, "audio/webm")})
         assert enviado.status_code == 201
         assert client.post(f"{rota}/envio").status_code == 200
-        transcrever.assert_called_once_with(gravacao, "gravacao.webm")
+        externo.assert_not_called()
+        local.transcribe.assert_called_once()
         consulta = recuperador.buscar.call_args.args[0]
         trecho = provedor.gerar.call_args.args[0]["anexos"][0]["trechos"][0]["texto"]
-        for texto in (consulta, trecho):
-            assert "segunda via do histórico" in texto
-            assert "pessoa@teste.local" not in texto
+        assert consulta.startswith("SED")
+        assert "segunda via do histórico" not in consulta
+        assert "segunda via do histórico" in trecho
+        assert "pessoa@teste.local" not in trecho
         with client.app.state.session_factory() as sessao:
             extracao = sessao.scalar(select(ExtracaoDocumento))
             assert extracao.metodo == "transcricao"

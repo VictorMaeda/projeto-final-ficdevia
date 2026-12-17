@@ -54,22 +54,23 @@ def _criar_cliente(tmp_path: Path, *, ativar_demo: bool = True, max_mb: int = 5)
 
 
 def test_configuracao_bloqueia_ajustes_inseguros_em_producao() -> None:
+    banco = "postgresql+psycopg://portal:senha-de-teste@db.example.invalid/seduc"
     with pytest.raises(ValueError, match="COOKIE_SEGURO"):
         Configuracao(
-            ambiente="producao",
+            ambiente="producao", url_banco=banco, _env_file=None,
             ativar_contas_demo=False,
             cookie_seguro=False,
             admin_senha="SenhaForteProducao!2026",
         )
     with pytest.raises(ValueError, match="ADMIN_SENHA"):
         Configuracao(
-            ambiente="producao",
+            ambiente="producao", url_banco=banco, _env_file=None,
             ativar_contas_demo=False,
             cookie_seguro=True,
             admin_senha="demo1234",
         )
     valida = Configuracao(
-        ambiente="producao",
+        ambiente="producao", url_banco=banco, _env_file=None,
         ativar_contas_demo=False,
         cookie_seguro=True,
         admin_senha="SenhaForteProducao!2026",
@@ -77,14 +78,17 @@ def test_configuracao_bloqueia_ajustes_inseguros_em_producao() -> None:
     assert valida.eh_producao is True
     assert valida.ativar_contas_demo is False
 
-    # Flag explicita permite habilitar acesso de demonstracao mesmo em producao quando desejado
-    com_flag = Configuracao(
-        ambiente="producao",
-        ativar_contas_demo=True,
-        cookie_seguro=True,
-        admin_senha="SenhaForteProducao!2026",
-    )
-    assert com_flag.ativar_contas_demo is True
+    for ambiente in ("producao", "prod", " Production "):
+        with pytest.raises(ValueError, match="ATIVAR_CONTAS_DEMO"):
+            Configuracao(
+                ambiente=ambiente, ativar_contas_demo=True, cookie_seguro=True,
+                admin_senha="SenhaForteProducao!2026", _env_file=None,
+            )
+        with pytest.raises(ValueError, match="DATABASE_URL"):
+            Configuracao(
+                ambiente=ambiente, ativar_contas_demo=False, cookie_seguro=True,
+                admin_senha="SenhaForteProducao!2026", _env_file=None,
+            )
 
 
 def test_meta_nao_expoe_senhas_e_login_demo_respeita_flag(tmp_path: Path) -> None:
@@ -648,3 +652,26 @@ def test_filtros_avancados_de_escolas(tmp_path: Path) -> None:
 
         ordenado = client.get("/api/escolas?ordenar=nome").json()
         assert [i["id"] for i in ordenado["items"]] == ["51000002", "51036479", "51000003"]
+
+
+def test_login_limita_requisicoes_e_valida_origem(tmp_path: Path) -> None:
+    with _criar_cliente(tmp_path) as client:
+        body = {"email": "exemplo@teste.invalid", "password": "senha-incorreta"}
+        resposta = client.post("/api/auth/login", json=body, headers={"origin": "http://outro.invalid"})
+        assert resposta.status_code == 403
+        resposta = client.post(
+            "/api/auth/login", json=body, headers={"referer": "http://testserver.evil.invalid/"},
+        )
+        assert resposta.status_code == 403
+        for _ in range(10):
+            resposta = client.post("/api/auth/login", json=body, headers={"origin": "http://testserver"})
+            assert resposta.status_code == 401
+        resposta = client.post("/api/auth/login", json=body, headers={"origin": "http://testserver"})
+        assert resposta.status_code == 429
+        assert int(resposta.headers["Retry-After"]) > 0
+
+
+def test_upload_rejeita_corpo_acima_do_limite(tmp_path: Path) -> None:
+    with _criar_cliente(tmp_path) as client:
+        resposta = client.post("/api/acervo", headers={"content-length": "104857601"})
+        assert resposta.status_code == 413

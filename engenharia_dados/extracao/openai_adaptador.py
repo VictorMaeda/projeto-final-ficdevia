@@ -130,9 +130,9 @@ class AdaptadorOpenAI:
                 },
                 {
                     "role": "user",
-                    "content": (
-                        f"Categoria sugerida: {categoria_sugerida}\n"
-                        f"Texto mascarado:\n{texto_seguro}"
+                    "content": json.dumps(
+                        {"categoria_sugerida": categoria_sugerida, "texto_nao_confiavel": texto_seguro},
+                        ensure_ascii=False,
                     ),
                 },
             ],

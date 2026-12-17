@@ -21,7 +21,7 @@ function microphoneError(error) {
     case 'NotReadableError':
       return 'O microfone está indisponível. Feche outros aplicativos que possam estar usando o dispositivo.';
     default:
-      return 'Não foi possível gravar. Tente de novo ou escolha um arquivo de áudio.';
+      return 'Não foi possível gravar. Tente novamente ou escolha um arquivo de áudio.';
   }
 }
 
@@ -49,7 +49,7 @@ export function setupRecorder({ input, icon, upload, hasSpace, attach, signal })
     <button type="button" class="btn btn-sm" data-stop hidden>${icon('stop', 16)}Parar e anexar</button>
     <span class="recording-clock" role="timer" hidden></span>
     <button type="button" class="btn btn-secondary btn-sm" data-discard hidden>Descartar</button>
-    <span role="status">O áudio será transcrito ao enviar o pedido.</span>`;
+    <span role="status">O áudio será transcrito após o envio do pedido.</span>`;
   const start = panel.querySelector('[data-record]');
   const stop = panel.querySelector('[data-stop]');
   const discard = panel.querySelector('[data-discard]');
@@ -148,7 +148,7 @@ export function setupRecorder({ input, icon, upload, hasSpace, attach, signal })
   discard.addEventListener('click', cancel);
   form.addEventListener('reset', () => {
     cancel();
-    status.textContent = 'O áudio será transcrito ao enviar o pedido.';
+    status.textContent = 'O áudio será transcrito após o envio do pedido.';
   });
   form.addEventListener('submit', event => {
     if (!current) return;

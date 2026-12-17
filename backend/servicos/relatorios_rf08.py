@@ -67,9 +67,9 @@ def construir_snapshot_rf08(
             denominadores={"total_solicitacoes": 0},
             estado=EstadoIndicadores.AUSENTE,
             revisao_necessaria=True,
-            motivo="nenhuma solicitacao encontrada para o periodo e filtros informados",
+            motivo="Nenhuma solicitação foi encontrada no período com os filtros informados.",
         )
-        return snapshot, ("Recorte sem solicitações registradas; minuta requer conferência humana.",)
+        return snapshot, ("Não há solicitações registradas no recorte analisado. A minuta precisa de revisão humana.",)
 
     indicadores: dict[str, Any] = {
         "total_solicitacoes": total,
@@ -153,7 +153,7 @@ class ProvedorMinutaDeterministico:
             (
                 f"Situação atual: {indicadores['aguardando_complementacao']} aguardando complementação, "
                 f"{indicadores['aguardando_revisao']} aguardando revisão e "
-                f"{indicadores['reprovadas_ou_correcao']} em correção/reprovadas."
+                f"{indicadores['reprovadas_ou_correcao']} em correção ou reprovadas."
             ),
             tempo_txt,
         ]
