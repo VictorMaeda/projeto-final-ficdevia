@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, func, select, text
@@ -1672,11 +1672,11 @@ def criar_app(
     @app.get("/api/escolas")
     def listar_escolas(
         q: str = Query(default=""),
-        municipio: str = Query(default=""),
-        etapa: str = Query(default=""),
+        municipio: list[str] = Query(default=[]),
+        etapa: list[str] = Query(default=[]),
         tempo_integral: bool | None = Query(default=None),
         eja_certificadora: bool | None = Query(default=None),
-        situacao: str = Query(default=""),
+        situacao: list[str] = Query(default=[]),
         ordenar: str = Query(default="municipio"),
         limite: int = Query(default=1000, ge=1, le=2000),
         sessao: Session = Depends(obter_sessao),
@@ -1711,8 +1711,19 @@ def criar_app(
 
         mapa_situacao_inep = {"1": "Em Atividade", "2": "Paralisada", "3": "Extinta"}
         tokens_busca = [tok for tok in normalize(q).split() if tok]
-        mun_filtro_norm = normalize(municipio) if municipio else ""
-        sit_filtro_norm = normalize(situacao) if situacao else ""
+        muns_filtro_norm = {
+            normalize(parte)
+            for item in municipio
+            for parte in item.split(",")
+            if parte.strip()
+        }
+        etapas_filtro = {item.strip() for item in etapa if item.strip()}
+        sits_filtro_norm = {
+            normalize(parte)
+            for item in situacao
+            for parte in item.split(",")
+            if parte.strip()
+        }
         municipios_set: set[str] = set()
         etapas_set: set[str] = set()
         situacoes_set: set[str] = set()
@@ -1741,15 +1752,15 @@ def criar_app(
                 )
                 if not all(tok in texto_escola for tok in tokens_busca):
                     continue
-            if mun_filtro_norm and normalize(mun) != mun_filtro_norm:
+            if muns_filtro_norm and normalize(mun) not in muns_filtro_norm:
                 continue
-            if etapa and etapa not in etapas_row:
+            if etapas_filtro and not (etapas_filtro & {str(x) for x in etapas_row}):
                 continue
             if tempo_integral is not None and bool(row["tempo_integral"]) is not tempo_integral:
                 continue
             if eja_certificadora is not None and bool(row["unidade_certificadora_eja"]) is not eja_certificadora:
                 continue
-            if sit_filtro_norm and normalize(sit) != sit_filtro_norm:
+            if sits_filtro_norm and normalize(sit) not in sits_filtro_norm:
                 continue
 
             coords_mun = COORDENADAS_MUNICIPIOS_MT.get(co_mun)
@@ -3284,6 +3295,12 @@ def criar_app(
     @app.get("/index.html")
     def pagina_inicial() -> FileResponse:
         return FileResponse(FRONTEND_DIR / "index.html")
+
+    @app.get("/{caminho:path}", include_in_schema=False)
+    def redirecionar_rota_desconhecida(caminho: str) -> RedirectResponse:
+        if caminho == "api" or caminho.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Recurso não encontrado.")
+        return RedirectResponse(url="/", status_code=302)
 
     return app
 

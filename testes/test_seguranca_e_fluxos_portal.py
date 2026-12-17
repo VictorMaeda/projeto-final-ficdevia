@@ -792,3 +792,80 @@ def test_cidadao_pode_excluir_anexo_enquanto_editavel_e_bloqueia_apos_envio(tmp_
         assert bloq.status_code == 409
         detalhe = client.get(f"/api/solicitacoes/{req_id}").json()
         assert [a["id"] for a in detalhe["attachments"]] == [id_rg]
+
+
+def test_rota_web_desconhecida_redireciona_para_inicio_e_api_mantem_404(tmp_path):
+    client = _criar_cliente(tmp_path)
+    with client:
+        resp_web = client.get("/solicitacoes", follow_redirects=False)
+        assert resp_web.status_code == 302
+        assert resp_web.headers["location"] == "/"
+
+        resp_api = client.get("/api/inexistente")
+        assert resp_api.status_code == 404
+
+
+def test_escolas_aceita_multiplos_filtros_cumulativos(tmp_path):
+    from engenharia_dados.banco.modelos_dados import DimEscolaMt
+
+    client = _criar_cliente(tmp_path)
+    engine = client.app.state.engine
+    engine.update_execution_options(schema_translate_map={"analytics_gold": None})
+    DimEscolaMt.__table__.create(engine, checkfirst=True)
+    with client.app.state.session_factory.begin() as sessao:
+        sessao.add_all(
+            [
+                DimEscolaMt(
+                    co_entidade="51000001",
+                    no_entidade="EE Cuiabá Centro",
+                    co_municipio="5103403",
+                    no_municipio="Cuiabá",
+                    dependencia_adm=2,
+                    situacao_funcionamento="1",
+                    etapas_ofertadas=["Ensino Médio"],
+                    tempo_integral=False,
+                    unidade_certificadora_eja=False,
+                    ano_censo=2025,
+                    is_current=True,
+                ),
+                DimEscolaMt(
+                    co_entidade="51000002",
+                    no_entidade="EE Sinop Norte",
+                    co_municipio="5107909",
+                    no_municipio="Sinop",
+                    dependencia_adm=2,
+                    situacao_funcionamento="1",
+                    etapas_ofertadas=["EJA"],
+                    tempo_integral=False,
+                    unidade_certificadora_eja=True,
+                    ano_censo=2025,
+                    is_current=True,
+                ),
+                DimEscolaMt(
+                    co_entidade="51000003",
+                    no_entidade="EE Rondonópolis Sul",
+                    co_municipio="5107602",
+                    no_municipio="Rondonópolis",
+                    dependencia_adm=2,
+                    situacao_funcionamento="2",
+                    etapas_ofertadas=["Ensino Fundamental"],
+                    tempo_integral=False,
+                    unidade_certificadora_eja=False,
+                    ano_censo=2025,
+                    is_current=True,
+                ),
+            ]
+        )
+
+    with client:
+        resp_muns = client.get("/api/escolas?municipio=Cuiab%C3%A1&municipio=Sinop")
+        assert resp_muns.status_code == 200
+        assert resp_muns.json()["total"] == 2
+
+        resp_cumul = client.get(
+            "/api/escolas?municipio=Cuiab%C3%A1&municipio=Sinop&etapa=EJA&situacao=Em%20Atividade"
+        )
+        assert resp_cumul.status_code == 200
+        dados = resp_cumul.json()
+        assert dados["total"] == 1
+        assert dados["items"][0]["name"] == "EE Sinop Norte"
