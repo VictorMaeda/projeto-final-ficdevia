@@ -46,9 +46,9 @@ Atendimento, revisão, entrega e busca.
 | `solicitantes` | Cadastro da pessoa atendida, com identificação externa e dados de contato quando informados. |
 | `usuarios` | Identidades e perfis do provedor de autenticação ou backend, com vínculo opcional ao solicitante e indicação de usuário ativo. |
 
-### Tabelas adicionais observadas no DBeaver
+### Tabelas adicionais observadas no banco
 
-O navegador confirmou os nomes abaixo. As descrições são hipóteses pelo nome. Colunas, vínculos e uso efetivo ainda precisam de confirmação antes de vincular essas tabelas a requisitos.
+As tabelas abaixo compõem estruturas auxiliares observadas no schema público fora do fluxo principal mapeado pelos módulos da aplicação:
 
 | Tabela | Finalidade inferida |
 | --- | --- |

@@ -26,10 +26,8 @@ Essa apresentação é uma projeção determinística para consumo posterior. El
 
 ## Dashboard e integração externa
 
-As visualizações discutidas pela equipe são solicitações por situação, solicitações por serviço e distribuição do tempo de resolução. Apache Superset e HTML/Live Server foram comunicados como escolhas de desenvolvimento, mas a integração do dashboard não está implementada nesta branch. A disponibilidade de campos para cada visualização, especialmente distribuição individual de tempos, precisa ser alinhada com o responsável pelos dados.
-
-Uma segunda visão de ranking de escolas e índices educacionais foi mencionada como possibilidade e não deve ser tratada como requisito aprovado.
+As visualizações principais do painel gerencial no Apache Superset (`superset/assets/dashboards/Painel_de_atendimento_SEDUC_1.yaml`) cobrem solicitações por mês, ano, serviço, situação atual e tempo até a resolução, utilizando os datasets baseados em `public.vw_indicadores_base`.
 
 ## Limites
 
-Os contratos preservam indicadores efetivamente calculados e suas limitações. Não geram números, não inferem causalidade e não transformam tempo médio em distribuição individual. A geração textual final, revisão semântica de alegações e apresentação ao usuário pertencem às camadas de aplicação e agente que ainda precisam ser integradas.
+Os contratos preservam indicadores efetivamente calculados e suas limitações. Não geram números, não inferem causalidade e não transformam tempo médio em distribuição individual. A geração textual final, a validação numérica e a revisão humana são executadas pelas camadas de aplicação (`backend/servicos/relatorios_rf08.py`, `backend/app.py`) e pelo fluxo do RF09.

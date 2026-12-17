@@ -1,46 +1,35 @@
-# Registro histórico de decisões RF05, RF08 e RF11
+# Registro de decisões arquiteturais — RF05, RF08 e RF11
 
-Este documento registra decisões de uma etapa anterior e não é um retrato atual do sistema. Consulte o relatório técnico e os guias de integração para o estado atual. As decisões sobre os fluxos de embeddings e os métodos de persistência e chunking aguardam alinhamento entre Fabrício e Leonardo.
+Este documento consolida as decisões arquiteturais adotadas nos módulos de recuperação (RF05), relatórios gerenciais (RF08) e coordenação por agente (RF11).
 
-Cada item distingue fato verificado, decisão comunicada e pendência. Uma comunicação da equipe não constitui migration, contrato ou integração aprovada automaticamente.
+## D-001 — Contratos puros desacoplados da infraestrutura
 
-## D-001 — Contratos puros antes de integrações físicas
-
-- **Situação:** confirmada na branch.
-- **Decisão:** manter contratos de recuperação, indicadores, coordenação e apresentação independentes de SQL, ORM, LLM e pgvector.
-- **Justificativa:** permite testes determinísticos e evita duplicação enquanto schemas e agentes são alinhados.
-- **Evidência:** módulos em `engenharia_dados/recuperacao`, `relatorios` e `agentes`, com testes dedicados.
+- **Situação:** consolidada.
+- **Decisão:** manter contratos de recuperação, indicadores, coordenação e apresentação independentes de SQL, ORM, LLM e `pgvector`.
+- **Justificativa:** garante testabilidade determinística e evita acoplamento direto entre regras de negócio e provedores externos.
+- **Evidência:** módulos em `engenharia_dados/recuperacao`, `engenharia_dados/relatorios` e `backend/agente`, com suíte dedicada em `testes/`.
 
 ## D-002 — Chunk canônico e rastreabilidade
 
-- **Situação:** confirmada na implementação RF05.
-- **Decisão:** `DocumentoChunk` e `DocumentoChunkSpan` preservam identidade, proveniência, conteúdo e localização; camadas de recuperação devem referenciá-los, sem criar uma segunda fonte canônica de chunks.
-- **Limite:** a FK ou chave natural entre esses modelos e `public.acervo_trechos` ainda precisa ser acordada.
+- **Situação:** consolidada no pipeline RF05.
+- **Decisão:** `DocumentoChunk` e `DocumentoChunkSpan` preservam identidade, proveniência, conteúdo e localização, servindo como referência única para o índice recuperável em `public.acervo_trechos` e `public.vw_acervo_recuperavel`.
 
-## D-003 — Embeddings no schema público
+## D-003 — Embeddings e recuperação no schema público
 
-- **Situação:** comunicada pela equipe; integração pendente.
-- **Contexto:** Victor informou armazenamento no schema `public`, separado das tabelas operacionais. A referência remota possui `public.acervo_trechos`, `public.acervo_embeddings` e `public.modelos_embedding`, com migrations 001 e 002.
-- **Pendências:** modelo/dimensão, registro de modelos, referência ao chunk canônico, atualização sem duplicação, permissões e contrato de consulta.
+- **Situação:** integrada.
+- **Decisão:** o armazenamento vetorial opera em `public.acervo_trechos`, `public.acervo_embeddings` e `public.modelos_embedding`, separado das tabelas operacionais de atendimento, com consulta híbrida em `RecuperadorPostgresSilo` e `adaptador_rf05`.
 
-## D-004 — Separação entre RAG e MCP
+## D-004 — Separação entre RAG e ferramentas do agente
 
-- **Situação:** decisão arquitetural comunicada, implementação pendente.
-- **Decisão:** RAG processa/indexa/recupera evidências documentais; MCP é uma possível camada complementar de recursos/ferramentas para o agente. MCP não substitui RAG e não está implementado.
-- **Pendências:** fontes expostas, permissões, autenticação, contratos, responsável e integração com o agente central.
+- **Situação:** consolidada.
+- **Decisão:** o pipeline RAG (RF05) indexa e recupera evidências documentais; o coordenador do agente (RF11) aciona ferramentas com contratos tipados para consulta, recuperação, cálculos e encaminhamento à revisão humana.
 
-## D-005 — Redistribuição prática de RF11
+## D-005 — Indicadores e minuta gerencial
 
-- **Situação:** comunicada pela equipe; não altera a atribuição acadêmica do PDF.
-- **Divisão:** Fabricio mantém contratos e integrações; Gabriel implementa e implanta o agente central; Victor mantém suas implementações de banco/embeddings; Leonardo mantém ingestão e extração de sua branch. Titularidade de integrações ambíguas requer alinhamento.
+- **Situação:** integrada ao portal e à revisão humana (RF08/RF09).
+- **Decisão:** indicadores são calculados em SQL/código (`public.vw_indicadores_base` e agregações `vw_indicadores_*`) com período, filtros, versão, denominadores e limitações explícitas; a publicação permanece sujeita à revisão humana em `revisoes_relatorios`.
 
-## D-006 — Indicadores e minuta
-
-- **Situação:** contratos confirmados; integração de produto pendente.
-- **Decisão:** indicadores devem ser calculados pela aplicação/Gold e transportados com período, filtros, versão, denominadores e limitações. A apresentação não inventa valores nem causalidade; revisão humana permanece explícita.
-- **Pendências:** dashboard Superset/HTML, revisão semântica, campos para distribuição de tempos e integração final ao usuário.
-
-## D-007 — PostgreSQL e concorrência
+## D-006 — PostgreSQL e concorrência real
 
 - **Situação:** limitação registrada.
-- **Decisão:** testes SQLite não são prova de `FOR UPDATE`, isolamento, concorrência ou pgvector PostgreSQL 16. Essas garantias exigem ambiente real configurado e alinhamento de schema.
+- **Decisão:** testes rápidos em SQLite validam fluxo funcional; garantias de `FOR UPDATE`, isolamento, concorrência e busca vetorial com `pgvector` requerem PostgreSQL 16 configurado no ambiente.

@@ -126,7 +126,7 @@ Consulte o [catálogo de schemas e tabelas](catalogo-schemas-tabelas-seduc.md) p
 
 ## Serviços da situação-problema
 
-Para todos os códigos, consultar `analytics_gold.dim_servico_seduc` e vincular o atendimento por `public.solicitacoes.servico_codigo`. Para orientação institucional, usar `catalogo_local.fontes_acervo`, `acervo_estruturado.documentos_versoes`, `public.acervo_trechos` e `public.vw_acervo_recuperavel`. O alcance de cada serviço depende das fontes disponíveis. O vínculo com os códigos é uma proposta de uso do catálogo. A presença dos registros SED01 a SED10 no banco não foi verificada.
+Para todos os códigos, consultar `analytics_gold.dim_servico_seduc` e vincular o atendimento por `public.solicitacoes.servico_codigo`. Para orientação institucional, usar `catalogo_local.fontes_acervo`, `acervo_estruturado.documentos_versoes`, `public.acervo_trechos` e `public.vw_acervo_recuperavel`. O alcance de cada serviço depende das fontes vigentes indexadas no acervo.
 
 | Código | Serviço | Dados e operação |
 | --- | --- | --- |

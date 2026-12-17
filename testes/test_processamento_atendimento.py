@@ -385,3 +385,52 @@ def test_historico_de_situacao_mascara_cpf_no_motivo(tmp_path):
                 .order_by(HistoricoEstado.id.desc())
             )
             assert motivo == "CPF [CPF_MASCARADO]"
+
+
+def test_retomar_pedido_legado_em_erro_com_dicionario_preserva_versoes_e_encaminha(tmp_path):
+    from backend.esquemas.dicionario_resposta import DicionarioResposta
+    from backend.servicos.estados import mudar_estado
+
+    client, _ = _criar_cliente(tmp_path)
+    with client:
+        login(client)
+        pedido = abrir_pedido(client)
+        with client.app.state.session_factory.begin() as sessao:
+            sol = sessao.get(Solicitacao, int(pedido))
+            dic_legado = DicionarioResposta(
+                protocolo=sol.protocolo,
+                categoria=sol.categoria,
+                situacao="erro_processamento",
+                versao=1,
+            )
+            sessao.add(
+                DicionarioRespostaTabela(
+                    solicitacao_id=sol.id,
+                    versao=1,
+                    categoria=sol.categoria,
+                    situacao="erro_processamento",
+                    dados_json=dic_legado.model_dump(mode="json"),
+                    publicavel=False,
+                )
+            )
+            mudar_estado(sessao, sol, "em_processamento", motivo="Falha legada")
+            mudar_estado(sessao, sol, "erro_processamento", motivo="Sem execucao registrada")
+
+        detalhe_antes = client.get(f"/api/solicitacoes/{pedido}").json()
+        assert detalhe_antes["status"] == "erro_processamento"
+        assert detalhe_antes["processing"] == {"interrupted": True, "retryable": True}
+
+        retomada = client.post(f"/api/solicitacoes/{pedido}/retomar")
+        assert retomada.status_code == 200
+        corpo = retomada.json()
+        assert corpo["status"] in {"aguardando_revisao", "aguardando_complementacao"}
+        assert corpo["version"] == 2
+        with client.app.state.session_factory() as sessao:
+            versoes = list(
+                sessao.scalars(
+                    select(DicionarioRespostaTabela.versao)
+                    .where(DicionarioRespostaTabela.solicitacao_id == int(pedido))
+                    .order_by(DicionarioRespostaTabela.versao)
+                ).all()
+            )
+            assert versoes == [1, 2]

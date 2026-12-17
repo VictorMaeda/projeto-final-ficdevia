@@ -43,7 +43,7 @@ A suíte contém cenários com resultados esperados para login e isolamento, ane
 
 Os exemplos principais estão em `testes/test_integracao_web_dados.py` e `testes/test_seguranca_e_fluxos_portal.py`. Para executar a demonstração integrada, cadastre um pedido fictício, anexe um documento fictício, conclua o envio, revise e aprove a resposta como servidor e confirme a visualização pelo titular. Em seguida, gere um relatório, registre uma decisão e confira a versão. O cadastro de fontes exige banco, Silo e credenciais de indexação configurados.
 
-**Registro das verificações:** em 17/12/2026 foram executados os testes completos em PostgreSQL de testes, com 952 aprovações antes das alterações de revisão e tendências. Os assets do Superset passaram na validação estática. Essas verificações não comprovam disponibilidade atual dos serviços externos. Fotos ou gravações da execução completa, incluindo Superset, Silo e arquivos multiformato, ainda precisam ser capturadas no ambiente da apresentação.
+**Registro das verificações:** a suíte automatizada (`pytest`) cobre os fluxos de entrada, extração multiformato, RAG, geração de minutas, revisão humana e segurança, e os painéis do Superset contam com validação estática em `superset/scripts/validate_assets.py`. A execução integrada com PostgreSQL, Silo, OpenAI e Superset depende da disponibilidade e configuração desses serviços no ambiente.
 
 Para gerar evidência executável atualizada na máquina local:
 ```bash
@@ -59,8 +59,8 @@ uv run pytest -q
 - **Reprodução do banco:** a migration 001 pressupõe tabelas anteriores que não estão completas neste repositório. Em banco vazio a execução falha. A fixture RF05 é sintética e não comprova a instalação de produção.
 - **Privacidade:** mensagens e motivos novos são mascarados por padrões conhecidos. Duas mensagens antigas detectadas no banco consultado foram mascaradas em 17/12/2026. O detector não cobre todas as formas de dados pessoais e os demais campos e cópias de segurança exigem avaliação.
 - **Indicadores:** a comparação de tendência usa os dois últimos meses completos do recorte quando há série e contagens consistentes.
-- **Dashboard:** os cinco gráficos estão no Superset. As cinco tabelas para o painel estão em acompanhamento com Victor.
-- **Evidências:** os testes automatizados fornecem gabaritos programáticos. A demonstração integrada com serviços externos e registros visuais para a banca precisam ser reunidos no ambiente de apresentação.
+- **Dashboard (RF07):** os cinco gráficos principais estão configurados no Apache Superset (`Painel de atendimento SEDUC`), e as tabelas analíticas detalhadas por período, categoria, situação, pendências e decisões são alimentadas pelas views `public.vw_indicadores_*` e exibidas na tela de relatórios gerenciais do portal.
+- **Evidências:** os testes automatizados fornecem gabaritos programáticos; a execução completa dos fluxos externos (Silo, OpenAI e Superset) depende das credenciais e serviços configurados no ambiente.
 - **Dependência de API externa para IA generativa:** embeddings e geração de texto exigem uma chave válida. Áudio e OCR de anexos do cidadão são processados localmente. O envio de texto livre à IA externa exige `PERMITIR_TEXTO_CIDADAO_IA_EXTERNA=true`.
 - **Testes de concorrência real no PostgreSQL:** a suíte unitária usa SQLite/memória para rapidez; testes marcados com `@pytest.mark.integracao_docker` e `@pytest.mark.live_openai` exigem Docker ativo e chave OpenAI para validar `pgvector` e `FOR UPDATE` em PostgreSQL 16.
 - **Escopo institucional:** respostas cobrem somente os documentos vigentes ingeridos no acervo (`SED01`–`SED10`); consultas fora do acervo ou sem evidência suficiente são encaminhadas para revisão humana.

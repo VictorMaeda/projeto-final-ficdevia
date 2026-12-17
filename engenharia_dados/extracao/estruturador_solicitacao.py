@@ -137,12 +137,37 @@ class ProcessadorSolicitacaoDados:
                 DicionarioRespostaTabela.versao == solicitacao.versao_atual,
             )
         )
-        if ja_existe_versao is not None and SituacaoSolicitacao(solicitacao.situacao) in (
-            SituacaoSolicitacao.RECEBIDA,
-            SituacaoSolicitacao.EM_PROCESSAMENTO,
-            SituacaoSolicitacao.AGUARDANDO_REVISAO,
-        ):
-            return DicionarioResposta.model_validate(ja_existe_versao.dados_json)
+        if ja_existe_versao is not None:
+            dic_existente = DicionarioResposta.model_validate(ja_existe_versao.dados_json)
+            if dic_existente.situacao != SituacaoSolicitacao.ERRO_PROCESSAMENTO:
+                if (
+                    SituacaoSolicitacao(solicitacao.situacao) == SituacaoSolicitacao.ERRO_PROCESSAMENTO
+                    and dic_existente.situacao
+                    in {SituacaoSolicitacao.AGUARDANDO_REVISAO, SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO}
+                ):
+                    mudar_estado(
+                        self.sessao,
+                        solicitacao,
+                        SituacaoSolicitacao.EM_PROCESSAMENTO,
+                        motivo="Retomada do processamento a partir de versão já estruturada",
+                        autor_id=autor_id,
+                    )
+                    mudar_estado(
+                        self.sessao,
+                        solicitacao,
+                        dic_existente.situacao,
+                        motivo="Dicionário estruturado preservado na retomada",
+                        autor_id=autor_id,
+                    )
+                if SituacaoSolicitacao(solicitacao.situacao) in (
+                    SituacaoSolicitacao.RECEBIDA,
+                    SituacaoSolicitacao.EM_PROCESSAMENTO,
+                    SituacaoSolicitacao.AGUARDANDO_REVISAO,
+                ):
+                    return dic_existente
+            else:
+                # Preserva a versão legada com erro e abre uma nova versão limpa.
+                solicitacao.versao_atual += 1
 
         if SituacaoSolicitacao(solicitacao.situacao) in (
             SituacaoSolicitacao.RECEBIDA,
@@ -167,7 +192,20 @@ class ProcessadorSolicitacaoDados:
             )
         )
         if ja_existe_versao is not None:
-            return DicionarioResposta.model_validate(ja_existe_versao.dados_json)
+            dic_existente = DicionarioResposta.model_validate(ja_existe_versao.dados_json)
+            if dic_existente.situacao in {
+                SituacaoSolicitacao.AGUARDANDO_REVISAO,
+                SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO,
+            }:
+                if SituacaoSolicitacao(solicitacao.situacao) == SituacaoSolicitacao.EM_PROCESSAMENTO:
+                    mudar_estado(
+                        self.sessao,
+                        solicitacao,
+                        dic_existente.situacao,
+                        motivo="Dicionário estruturado preservado na retomada",
+                        autor_id=autor_id,
+                    )
+                return dic_existente
 
         batch_id = f"sol-{solicitacao.protocolo}-v{solicitacao.versao_atual}-{uuid4().hex[:6]}"
 

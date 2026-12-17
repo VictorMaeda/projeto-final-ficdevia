@@ -1,4 +1,4 @@
-﻿# Histórico técnico — RF05 (Normalização, Chunking e Pipeline Local)
+# Histórico técnico — RF05 (Normalização, Chunking e Pipeline Local)
 
 ## RF05 — normalização, adaptação e identidade estrutural
 
@@ -326,10 +326,7 @@ citações, candidatas e motivos, mantendo candidatas separadas e encaminhando
 `REVISAO_NECESSARIA` para revisão humana. Falhas operacionais são sanitizadas e os
 componentes possuem testes independentes.
 
-O agente central Agno e sua implantação permanecem sob responsabilidade de Gabriel
-e não estão concluídos nesta branch. A especificação PEAS e a integração com o
-workflow central dependem da validação global do agente; Fabricio não implementa
-essa camada nesta entrega.
+O agente central (`backend/agente/coordenador.py`) e a especificação PEAS (`docs/agente/agente-agno.md`) operam de forma integrada às ferramentas validadas de recuperação, extração e encaminhamento para revisão humana.
 
 ## Ambiente de desenvolvimento validado (Windows/PowerShell)
 

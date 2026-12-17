@@ -498,10 +498,13 @@ def _serializar_solicitacao(sol: Solicitacao, user: Usuario) -> dict[str, Any]:
         "response": _resposta_publica_verificada(sol),
     }
     execucao = max(sol.execucoes, key=lambda item: item.id, default=None)
+    legado_em_erro = execucao is None and sol.situacao == SituacaoSolicitacao.ERRO_PROCESSAMENTO.value
     payload["processing"] = {
-        "interrupted": bool(execucao and execucao.erro),
-        "retryable": bool(execucao and execucao.estado == "erro"
-                          and execucao.tentativa < execucao.max_tentativas),
+        "interrupted": bool((execucao and execucao.erro) or legado_em_erro),
+        "retryable": bool(
+            (execucao and execucao.estado == "erro" and execucao.tentativa < execucao.max_tentativas)
+            or legado_em_erro
+        ),
     }
     if user.perfil in PERFIS_GESTAO:
         payload["analysis"] = dict(dic_atual.dados_json) if dic_atual else None
@@ -2224,6 +2227,11 @@ def criar_app(
                     or sol.situacao in {"aprovada", "respondida"}):
                 raise APIError(409, "A solicitação foi atualizada; recarregue antes de retomar.")
             versao = versao_retomada
+            if (
+                sol.situacao == SituacaoSolicitacao.ERRO_PROCESSAMENTO.value
+                and versao > sol.versao_atual
+            ):
+                sol.versao_atual = versao
         coordenador = CoordenadorProcessamento(
             sessao, sol, autor_id=autor_id, tarefa="atendimento_individual", versao=versao,
         )
@@ -2552,12 +2560,23 @@ def criar_app(
             ExecucaoAgente.solicitacao_id == sol.id,
             ExecucaoAgente.estado == "erro",
         ).order_by(ExecucaoAgente.id.desc()))
-        if (execucao is None
-                or execucao.checkpoint.get("versao") not in {sol.versao_atual, sol.versao_atual + 1}
-                or sol.situacao in {"aprovada", "respondida"}):
+        if execucao is not None:
+            if (execucao.checkpoint.get("versao") not in {sol.versao_atual, sol.versao_atual + 1}
+                    or sol.situacao in {"aprovada", "respondida"}):
+                raise APIError(409, "Não há processamento interrompido para retomar.")
+            versao_retomada = execucao.checkpoint["versao"]
+        elif sol.situacao == SituacaoSolicitacao.ERRO_PROCESSAMENTO.value:
+            dic_legado = sessao.scalar(
+                select(DicionarioRespostaTabela).where(
+                    DicionarioRespostaTabela.solicitacao_id == sol.id,
+                    DicionarioRespostaTabela.versao == sol.versao_atual,
+                )
+            )
+            versao_retomada = sol.versao_atual + 1 if dic_legado is not None else sol.versao_atual
+        else:
             raise APIError(409, "Não há processamento interrompido para retomar.")
         execucao = _executar_processamento(sessao, sol, usuario.id,
-                                          versao_retomada=execucao.checkpoint["versao"])
+                                          versao_retomada=versao_retomada)
         sol_atualizada = _carregar_solicitacao(sessao, sol.id)
         _notificar_pos_processamento(sessao, sol_atualizada, usuario.id, origem="retomada")
         return _falha_processamento(execucao) or _serializar_solicitacao(sol_atualizada, usuario)
