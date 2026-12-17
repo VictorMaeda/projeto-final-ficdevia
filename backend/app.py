@@ -201,6 +201,7 @@ class ReabrirSolicitacaoPayload(BaseModel):
 
 class ChatMensagemPayload(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
+    conversation_id: int | None = Field(default=None, ge=1)
 
 
 class GerarRelatorioPayload(BaseModel):
@@ -2627,20 +2628,126 @@ def criar_app(
 
     # --- Chat (RF06 — persistido em conversas e mensagens_chat) ---
 
-    @app.get("/api/chat/mensagens")
-    def listar_mensagens_chat(
+    def _garantir_solicitante_usuario(sessao: Session, usuario: Usuario) -> int:
+        if usuario.solicitante_id is not None:
+            return usuario.solicitante_id
+        solicitante = Solicitante(
+            nome=usuario.nome,
+            identificador_externo=usuario.id,
+            email=usuario.email,
+            telefone=usuario.telefone,
+            perfil=usuario.perfil,
+        )
+        sessao.add(solicitante)
+        sessao.flush()
+        usuario.solicitante_id = solicitante.id
+        sessao.flush()
+        return solicitante.id
+
+    def _resumo_conversa(conversa: Conversa, msgs: list[MensagemChat]) -> dict[str, Any]:
+        primeira_usuario = next((m.conteudo for m in msgs if m.papel == "usuario" and m.conteudo.strip()), "")
+        titulo = (primeira_usuario[:50].rstrip() + "…") if len(primeira_usuario) > 50 else (primeira_usuario or "Nova conversa")
+        ultima = msgs[-1] if msgs else None
+        preview = (ultima.conteudo[:65].rstrip() + "…") if ultima and len(ultima.conteudo) > 65 else (ultima.conteudo if ultima else "")
+        atualizado = ultima.criado_em if ultima and ultima.criado_em else conversa.criado_em
+        return {
+            "id": conversa.id,
+            "title": titulo,
+            "preview": preview,
+            "message_count": len(msgs),
+            "created_at": _iso(conversa.criado_em),
+            "updated_at": _iso(atualizado),
+        }
+
+    @app.get("/api/chat/conversas")
+    def listar_conversas_chat(
         usuario: Usuario = Depends(exigir_usuario),
         sessao: Session = Depends(obter_sessao),
     ) -> dict[str, Any]:
         if usuario.solicitante_id is None:
-            return {"items": []}
-        conversa = sessao.scalar(
+            return {"items": [], "active_id": None}
+        conversas = list(
+            sessao.scalars(
+                select(Conversa)
+                .options(selectinload(Conversa.mensagens))
+                .where(Conversa.solicitante_id == usuario.solicitante_id, Conversa.encerrado_em.is_(None))
+                .order_by(Conversa.id.desc())
+                .limit(30)
+            ).all()
+        )
+        itens = []
+        for conv in conversas:
+            msgs = sorted(conv.mensagens, key=lambda m: m.id)
+            itens.append(_resumo_conversa(conv, msgs))
+        itens.sort(key=lambda item: (item["updated_at"] or "", item["id"]), reverse=True)
+        return {"items": itens, "active_id": itens[0]["id"] if itens else None}
+
+    @app.post("/api/chat/conversas", status_code=201)
+    def criar_conversa_chat(
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        solicitante_id = _garantir_solicitante_usuario(sessao, usuario)
+        ultima = sessao.scalar(
             select(Conversa)
-            .where(Conversa.solicitante_id == usuario.solicitante_id, Conversa.encerrado_em.is_(None))
+            .options(selectinload(Conversa.mensagens))
+            .where(Conversa.solicitante_id == solicitante_id, Conversa.encerrado_em.is_(None))
             .order_by(Conversa.id.desc())
         )
+        if ultima is not None and len(ultima.mensagens) == 0:
+            return _resumo_conversa(ultima, [])
+        nova = Conversa(solicitante_id=solicitante_id)
+        sessao.add(nova)
+        sessao.flush()
+        return _resumo_conversa(nova, [])
+
+    @app.delete("/api/chat/conversas/{conversa_id}")
+    def encerrar_conversa_chat(
+        conversa_id: int,
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        if usuario.solicitante_id is None:
+            raise APIError(404, "Conversa não encontrada.")
+        conversa = sessao.scalar(
+            select(Conversa).where(
+                Conversa.id == conversa_id,
+                Conversa.solicitante_id == usuario.solicitante_id,
+                Conversa.encerrado_em.is_(None),
+            )
+        )
         if conversa is None:
-            return {"items": []}
+            raise APIError(404, "Conversa não encontrada.")
+        conversa.encerrado_em = datetime.now(UTC)
+        sessao.flush()
+        return {"ok": True, "id": conversa_id}
+
+    @app.get("/api/chat/mensagens")
+    def listar_mensagens_chat(
+        conversa_id: int | None = Query(default=None, ge=1),
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        if usuario.solicitante_id is None:
+            return {"items": [], "conversation_id": None}
+        if conversa_id is not None:
+            conversa = sessao.scalar(
+                select(Conversa).where(
+                    Conversa.id == conversa_id,
+                    Conversa.solicitante_id == usuario.solicitante_id,
+                    Conversa.encerrado_em.is_(None),
+                )
+            )
+            if conversa is None:
+                raise APIError(404, "Conversa não encontrada.")
+        else:
+            conversa = sessao.scalar(
+                select(Conversa)
+                .where(Conversa.solicitante_id == usuario.solicitante_id, Conversa.encerrado_em.is_(None))
+                .order_by(Conversa.id.desc())
+            )
+            if conversa is None:
+                return {"items": [], "conversation_id": None}
         mensagens = list(
             sessao.scalars(
                 select(MensagemChat)
@@ -2650,6 +2757,7 @@ def criar_app(
             ).all()
         )
         return {
+            "conversation_id": conversa.id,
             "items": [
                 {
                     "id": item.id,
@@ -2659,7 +2767,7 @@ def criar_app(
                     "created_at": _iso(item.criado_em),
                 }
                 for item in mensagens
-            ]
+            ],
         }
 
     @app.post("/api/chat/mensagens")
@@ -2672,28 +2780,27 @@ def criar_app(
         if not mensagem:
             raise APIError(422, "Digite uma pergunta.")
 
-        if usuario.solicitante_id is None:
-            solicitante = Solicitante(
-                nome=usuario.nome,
-                identificador_externo=usuario.id,
-                email=usuario.email,
-                telefone=usuario.telefone,
-                perfil=usuario.perfil,
+        solicitante_id = _garantir_solicitante_usuario(sessao, usuario)
+        if payload.conversation_id is not None:
+            conversa = sessao.scalar(
+                select(Conversa).where(
+                    Conversa.id == payload.conversation_id,
+                    Conversa.solicitante_id == solicitante_id,
+                    Conversa.encerrado_em.is_(None),
+                )
             )
-            sessao.add(solicitante)
-            sessao.flush()
-            usuario.solicitante_id = solicitante.id
-            sessao.flush()
-
-        conversa = sessao.scalar(
-            select(Conversa)
-            .where(Conversa.solicitante_id == usuario.solicitante_id, Conversa.encerrado_em.is_(None))
-            .order_by(Conversa.id.desc())
-        )
-        if conversa is None:
-            conversa = Conversa(solicitante_id=usuario.solicitante_id)
-            sessao.add(conversa)
-            sessao.flush()
+            if conversa is None:
+                raise APIError(404, "Conversa não encontrada.")
+        else:
+            conversa = sessao.scalar(
+                select(Conversa)
+                .where(Conversa.solicitante_id == solicitante_id, Conversa.encerrado_em.is_(None))
+                .order_by(Conversa.id.desc())
+            )
+            if conversa is None:
+                conversa = Conversa(solicitante_id=solicitante_id)
+                sessao.add(conversa)
+                sessao.flush()
 
         sessao.add(MensagemChat(conversa_id=conversa.id, papel="usuario", conteudo=mensagem))
 
@@ -2785,8 +2892,8 @@ def criar_app(
         )
         sessao.flush()
         if extra.get("mode") == "indisponivel":
-            return JSONResponse(status_code=503, content={"error": resposta_texto, **extra})
-        return {"text": resposta_texto, "sources": fontes, **extra}
+            return JSONResponse(status_code=503, content={"error": resposta_texto, "conversation_id": conversa.id, **extra})
+        return {"text": resposta_texto, "sources": fontes, "conversation_id": conversa.id, **extra}
 
     # --- Dashboard (RF07) e Relatórios Gerenciais (RF08 + RF09) ---
 

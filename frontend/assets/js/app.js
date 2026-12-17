@@ -44,7 +44,7 @@ const paths = {
 const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { user: null, services: [], servicesLoaded: false, meta: {}, records: [], schools: [], schoolClusters: [], schoolTotal: 0, schoolPage: 1, schoolMapStyle: 'm', schoolFilters: { q: '', municipio: '', etapa: '', tempo_integral: false, eja_certificadora: false, situacao: '', ordenar: 'municipio' }, selectedSchoolId: null, notifications: [], unreadNotifications: 0, notifOpen: false, notifFilter: 'all', category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], chatBusy: false, submission: null, afterLogin: null, authTab: 'login' };
+const state = { user: null, services: [], servicesLoaded: false, meta: {}, records: [], schools: [], schoolClusters: [], schoolTotal: 0, schoolPage: 1, schoolMapStyle: 'm', schoolFilters: { q: '', municipio: '', etapa: '', tempo_integral: false, eja_certificadora: false, situacao: '', ordenar: 'municipio' }, selectedSchoolId: null, notifications: [], unreadNotifications: 0, notifOpen: false, notifFilter: 'all', category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], conversations: [], activeConversationId: null, chatBusy: false, submission: null, afterLogin: null, authTab: 'login' };
 let schoolSearchTimer;
 let schoolsLeafletMap = null;
 let schoolsTileLayer = null;
@@ -287,9 +287,15 @@ backToTop.addEventListener('click', () => {
   window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
 });
 
-function toast(message, error = false) {
+function toast(title, variant = 'success', detail = '') {
   clearTimeout(toastTimer);
-  $('#toast-region').innerHTML = `<div class="toast ${error ? 'error' : ''}">${icon(error ? 'info' : 'check', 19)}<span>${e(message)}</span></div>`;
+  const type = variant === true ? 'error' : variant === false ? 'success' : (['success', 'warning', 'error', 'info'].includes(variant) ? variant : 'success');
+  const iconName = type === 'success' ? 'check' : 'info';
+  const role = type === 'error' || type === 'warning' ? 'alert' : 'status';
+  const body = detail
+    ? `<strong class="toast-title">${e(title)}</strong><span class="toast-detail">${e(detail)}</span>`
+    : `<strong class="toast-title">${e(title)}</strong>`;
+  $('#toast-region').innerHTML = `<div class="toast ${type}" role="${role}"><span>${icon(iconName, 19)}</span><div class="toast-body">${body}</div><button type="button" class="toast-close" data-action="close-toast" aria-label="Fechar aviso">${icon('close', 15)}</button></div>`;
   toastTimer = setTimeout(() => { $('#toast-region').textContent = ''; }, 6000);
 }
 
@@ -487,6 +493,8 @@ function openLogin(tab = 'login') {
 
 function resetSessionState() {
   state.chat = [];
+  state.conversations = [];
+  state.activeConversationId = null;
   state.submission = null;
   state.files = [];
   state.requestDraft = null;
@@ -507,7 +515,7 @@ async function login(email, password) {
   const target = (isCitizen() ? state.afterLogin : null) || (isStaff() ? '#/revisoes' : '#/inicio');
   state.afterLogin = null;
   if (location.hash === target) route(); else location.hash = target;
-  toast(`Bem-vindo, ${state.user.name.split(' ')[0]}!`);
+  toast('Acesso liberado', 'success', `Bem-vindo(a), ${state.user.name.split(' ')[0]}!`);
 }
 
 async function loginDemo(id) {
@@ -518,7 +526,7 @@ async function loginDemo(id) {
   const target = (isCitizen() ? state.afterLogin : null) || (isStaff() ? '#/revisoes' : '#/inicio');
   state.afterLogin = null;
   if (location.hash === target) route(); else location.hash = target;
-  toast(`Bem-vindo, ${state.user.name.split(' ')[0]}!`);
+  toast('Acesso liberado', 'success', `Bem-vindo(a), ${state.user.name.split(' ')[0]}!`);
 }
 
 async function registerCitizen(values) {
@@ -533,7 +541,7 @@ async function registerCitizen(values) {
   const target = state.afterLogin || '#/inicio';
   state.afterLogin = null;
   if (location.hash === target) route(); else location.hash = target;
-  toast(`Conta criada com sucesso. Bem-vindo, ${state.user.name.split(' ')[0]}!`);
+  toast('Conta criada com sucesso', 'success', `Bem-vindo(a), ${state.user.name.split(' ')[0]}!`);
 }
 
 function requireRole(roles) {
@@ -868,11 +876,12 @@ async function submitRequest(form) {
     const record = await api(`/solicitacoes/${state.submission.record.id}`);
     if (record.processing?.interrupted) {
       openSubmittedRequest(form, record);
+      toast('Pedido salvo com pendência', 'warning', `Protocolo ${record.protocol} aguarda retomada do processamento.`);
       return;
     }
     if (!['recebida', 'aguardando_complementacao', 'erro_processamento'].includes(record.status)) {
       openSubmittedRequest(form, record);
-      toast(`Pedido ${record.protocol} registrado.`);
+      toast('Pedido registrado', 'success', `Protocolo ${record.protocol} atualizado.`);
       return;
     }
     const pendingFiles = state.files.filter(f => !record.attachments.some(a => a.name === f.name && a.size === f.size));
@@ -886,12 +895,12 @@ async function submitRequest(form) {
     } catch (error) {
       if (error.status !== 503 || typeof error.payload?.retryable !== 'boolean') throw error;
       openSubmittedRequest(form, record);
-      toast(error.message, true);
+      toast('Envio salvo com ressalva', 'warning', error.message);
       return;
     }
     loadNotifications();
     openSubmittedRequest(form, record);
-    toast(`Pedido registrado. Protocolo ${record.protocol}.`);
+    toast('Solicitação enviada', 'success', `Protocolo ${record.protocol} encaminhado para análise.`);
   } catch (error) {
     showFormError(form, error, '#request-error');
     if (state.submission?.record) $('#request-error').textContent += ` Protocolo salvo: ${state.submission.record.protocol}.`;
@@ -1432,15 +1441,126 @@ async function acervo(token) {
   $('#main').innerHTML = heading('Documentos e fontes oficiais', 'Acervo institucional autorizado e vigente da SEDUC-MT.', `<span class="badge badge-green">${result.items.length} FONTES</span>`) + content;
 }
 
+function chatWelcomeMessage() {
+  const dbDown = !svcOk('database');
+  const aiUp = svcOk('ai') && state.meta.chat_ia_externa;
+  const nome = state.user?.name?.split(' ')[0] || 'Cidadão';
+  return dbDown
+    ? 'O banco de dados está fora do ar no momento. O chat será reativado assim que a conexão voltar.'
+    : aiUp
+      ? `Olá, ${nome}! Como posso ajudar? Você pode perguntar sobre matrícula, buscar escolas ou enviar o número de um protocolo.`
+      : `Olá, ${nome}! A IA está temporariamente indisponível (${svcDetail('ai') || 'verifique a chave da OpenAI'}), mas você ainda pode digitar o número de um protocolo (ex.: SEDUC-2026-...) para consultar a situação.`;
+}
+
+function renderChatConversations() {
+  const list = $('#chat-conv-list');
+  const select = $('#chat-conv-select');
+  const delMobile = $('[data-action="delete-active-chat"]');
+  const convs = state.conversations || [];
+  if (list) {
+    list.innerHTML = convs.length
+      ? convs.map(c => {
+          const active = c.id === state.activeConversationId;
+          return `<div class="chat-conv-item ${active ? 'active' : ''}">
+            <button type="button" class="chat-conv-open" data-open-chat="${e(c.id)}" aria-current="${active ? 'true' : 'false'}">
+              <span class="chat-conv-title">${e(c.title)}</span>
+              <span class="chat-conv-meta">${c.message_count} msg${c.message_count === 1 ? '' : 's'} · ${e(date(c.updated_at || c.created_at))}</span>
+            </button>
+            <button type="button" class="chat-conv-del" data-delete-chat="${e(c.id)}" aria-label="Excluir conversa ${e(c.title)}" title="Excluir conversa">${icon('close', 14)}</button>
+          </div>`;
+        }).join('')
+      : '<p class="text-xs muted" style="margin:0">Suas conversas salvas aparecerão aqui.</p>';
+  }
+  if (select) {
+    select.innerHTML = convs.length
+      ? convs.map(c => `<option value="${e(c.id)}" ${c.id === state.activeConversationId ? 'selected' : ''}>${e(c.title)} (${c.message_count})</option>`).join('')
+      : '<option value="">Nova conversa</option>';
+    select.disabled = !convs.length || !svcOk('database');
+  }
+  if (delMobile) delMobile.disabled = !state.activeConversationId || !svcOk('database');
+}
+
+async function refreshChatConversations() {
+  if (!svcOk('database')) return;
+  try {
+    const res = await api('/chat/conversas');
+    state.conversations = res.items || [];
+    if (!state.activeConversationId && res.active_id) state.activeConversationId = res.active_id;
+    renderChatConversations();
+  } catch {}
+}
+
+async function selectChatConversation(id) {
+  if (!svcOk('database') || state.chatBusy) return;
+  try {
+    const data = await api(`/chat/mensagens?conversa_id=${encodeURIComponent(id)}`);
+    state.activeConversationId = data.conversation_id ?? Number(id);
+    state.chat = data.items?.length ? data.items : [{ role: 'assistant', text: chatWelcomeMessage(), sources: [] }];
+    renderChatConversations();
+    renderChat();
+    toast('Conversa carregada', 'info', 'Histórico selecionado exibido no chat.');
+    $('#chat-input')?.focus();
+  } catch (error) {
+    toast('Erro ao abrir conversa', 'error', error.message);
+  }
+}
+
+async function createNewChat() {
+  if (!svcOk('database') || state.chatBusy) return;
+  try {
+    const created = await api('/chat/conversas', { method: 'POST', body: {} });
+    state.activeConversationId = created.id;
+    state.chat = [{ role: 'assistant', text: chatWelcomeMessage(), sources: [] }];
+    await refreshChatConversations();
+    toast('Novo chat iniciado', 'info', 'Você pode enviar sua dúvida ou protocolo.');
+    renderChat();
+    $('#chat-input')?.focus();
+  } catch (error) {
+    toast('Erro ao criar conversa', 'error', error.message);
+  }
+}
+
+async function deleteChatConversation(id) {
+  if (!svcOk('database') || !id || state.chatBusy) return;
+  try {
+    await api(`/chat/conversas/${encodeURIComponent(id)}`, { method: 'DELETE', body: {} });
+    const res = await api('/chat/conversas');
+    state.conversations = res.items || [];
+    if (String(state.activeConversationId) === String(id)) {
+      state.activeConversationId = res.active_id || null;
+      if (state.activeConversationId) {
+        const hist = await api(`/chat/mensagens?conversa_id=${encodeURIComponent(state.activeConversationId)}`);
+        state.chat = hist.items?.length ? hist.items : [{ role: 'assistant', text: chatWelcomeMessage(), sources: [] }];
+      } else {
+        state.chat = [{ role: 'assistant', text: chatWelcomeMessage(), sources: [] }];
+      }
+    }
+    renderChatConversations();
+    renderChat();
+    toast('Conversa excluída', 'warning', 'O chat foi removido do seu histórico ativo.');
+  } catch (error) {
+    toast('Erro ao excluir conversa', 'error', error.message);
+  }
+}
+
 async function chat(token) {
   if (!requireRole(['cidadao', 'servidor', 'admin'])) return;
   const dbDown = !svcOk('database');
   const aiUp = svcOk('ai') && state.meta.chat_ia_externa;
-  if (!state.chat.length && !dbDown) {
+  if (!dbDown) {
     try {
-      const history = await api('/chat/mensagens', { signal: pageController.signal });
+      const convRes = await api('/chat/conversas', { signal: pageController.signal });
       if (token !== routeVersion) return;
-      if (history.items?.length) state.chat = history.items;
+      state.conversations = convRes.items || [];
+      const stillExists = state.conversations.some(c => c.id === state.activeConversationId);
+      if (!stillExists) state.activeConversationId = convRes.active_id || null;
+      const msgUrl = state.activeConversationId
+        ? `/chat/mensagens?conversa_id=${encodeURIComponent(state.activeConversationId)}`
+        : '/chat/mensagens';
+      const history = await api(msgUrl, { signal: pageController.signal });
+      if (token !== routeVersion) return;
+      if (history.conversation_id) state.activeConversationId = history.conversation_id;
+      state.chat = history.items?.length ? history.items : [];
     } catch (error) {
       if (error.name === 'AbortError') return;
     }
@@ -1449,15 +1569,11 @@ async function chat(token) {
   $('.workspace').classList.add('chat-workspace');
   $('#main').classList.add('chat-page');
   if (!state.chat.length) {
-    const msgInicial = dbDown
-      ? 'O banco de dados está fora do ar no momento. O chat será reativado assim que a conexão voltar.'
-      : aiUp
-        ? `Olá, ${state.user.name.split(' ')[0]}! Como posso ajudar? Você pode perguntar sobre matrícula, buscar escolas ou enviar o número de um protocolo.`
-        : `Olá, ${state.user.name.split(' ')[0]}! A IA está temporariamente indisponível (${svcDetail('ai') || 'verifique a chave da OpenAI'}), mas você ainda pode digitar o número de um protocolo (ex.: SEDUC-2026-...) para consultar a situação.`;
-    state.chat.push({ role: 'assistant', text: msgInicial, sources: [] });
+    state.chat.push({ role: 'assistant', text: chatWelcomeMessage(), sources: [] });
   }
   const suggestions = ['Como solicitar uma matrícula?', 'Como pedir meu histórico escolar?', 'Quero saber sobre a EJA.', 'Quais escolas têm vagas?'];
-  $('#main').innerHTML = heading('Assistente virtual', 'Tire dúvidas sobre serviços educacionais ou consulte um protocolo.', button('Abrir solicitação', '#/nova', 'plus', 'btn-secondary')) + `<div class="chat-layout"><section class="chat-panel"><div class="chat-head"><span class="bot-avatar">${icon('chat', 22)}</span><div><h2>Assistente SEDUC</h2><p>${dbDown ? 'Bloqueado: banco de dados fora do ar' : aiUp ? 'Orientações com IA e fontes oficiais' : 'Orientações básicas e consulta de protocolo'}</p></div><span class="ml-auto badge ${dbDown ? 'badge-red' : aiUp ? 'badge-green' : 'badge-amber'}">${dbDown ? 'OFFLINE' : aiUp ? 'ONLINE' : 'PROTOCOLO'}</span></div><div class="chat-messages" id="chat-messages" tabindex="0" role="log" aria-label="Conversa com o assistente" aria-live="polite"></div><div class="chat-mobile-suggestions" aria-label="Sugestões rápidas">${suggestions.map(s => `<button type="button" class="filter-chip" data-question="${e(s)}"${dbDown ? ' disabled' : ''}>${e(s)}</button>`).join('')}</div><form class="chat-input-form" id="chat-form"><label for="chat-input" class="sr-only">Sua pergunta</label><input id="chat-input" name="message" maxlength="2000" placeholder="${dbDown ? 'Banco de dados fora do ar…' : aiUp ? 'Dúvida ou protocolo…' : 'Pergunte sobre um serviço ou informe seu protocolo…'}" autocomplete="off" required${dbDown ? ' disabled' : ''}><button class="btn" type="submit" aria-label="Enviar pergunta"${dbDown ? ' disabled' : ''}>${icon('send', 17)}</button></form></section><aside class="aside-stack"><section class="panel"><div class="panel-body"><h3>Sugestões</h3>${suggestions.map(s => `<button class="chat-suggestion" data-question="${e(s)}"${dbDown ? ' disabled' : ''}>${e(s)}</button>`).join('')}<div class="chat-help"><p>Precisa de análise de documentos? Abra uma solicitação.</p><a href="#/solicitacoes" class="btn btn-secondary btn-wide">Acompanhar pedidos</a></div></div></section></aside></div>`;
+  $('#main').innerHTML = heading('Assistente virtual', 'Tire dúvidas sobre serviços educacionais ou consulte um protocolo.', button('Abrir solicitação', '#/nova', 'plus', 'btn-secondary')) + `<div class="chat-layout"><section class="chat-panel"><div class="chat-head"><span class="bot-avatar">${icon('chat', 22)}</span><div><h2>Assistente SEDUC</h2><p>${dbDown ? 'Bloqueado: banco de dados fora do ar' : aiUp ? 'Orientações com IA e fontes oficiais' : 'Orientações básicas e consulta de protocolo'}</p></div><span class="ml-auto badge ${dbDown ? 'badge-red' : aiUp ? 'badge-green' : 'badge-amber'}">${dbDown ? 'OFFLINE' : aiUp ? 'ONLINE' : 'PROTOCOLO'}</span></div><div class="chat-conv-bar"><label for="chat-conv-select" class="sr-only">Conversa</label><select id="chat-conv-select"></select><button type="button" class="btn btn-secondary btn-sm" data-action="new-chat"${dbDown ? ' disabled' : ''}>${icon('plus', 14)}Novo</button><button type="button" class="icon-button" data-action="delete-active-chat" aria-label="Excluir conversa atual" title="Excluir conversa atual"${dbDown ? ' disabled' : ''}>${icon('close', 14)}</button></div><div class="chat-messages" id="chat-messages" tabindex="0" role="log" aria-label="Conversa com o assistente" aria-live="polite"></div><div class="chat-mobile-suggestions" aria-label="Sugestões rápidas">${suggestions.map(s => `<button type="button" class="filter-chip" data-question="${e(s)}"${dbDown ? ' disabled' : ''}>${e(s)}</button>`).join('')}</div><form class="chat-input-form" id="chat-form"><label for="chat-input" class="sr-only">Sua pergunta</label><input id="chat-input" name="message" maxlength="2000" placeholder="${dbDown ? 'Banco de dados fora do ar…' : aiUp ? 'Dúvida ou protocolo…' : 'Pergunte sobre um serviço ou informe seu protocolo…'}" autocomplete="off" required${dbDown ? ' disabled' : ''}><button class="btn" type="submit" aria-label="Enviar pergunta"${dbDown ? ' disabled' : ''}>${icon('send', 17)}</button></form></section><aside class="aside-stack"><section class="panel"><div class="panel-body"><div class="chat-conv-head"><h3>Conversas</h3><button type="button" class="btn btn-secondary btn-sm" data-action="new-chat"${dbDown ? ' disabled' : ''}>${icon('plus', 14)}Novo chat</button></div><div id="chat-conv-list" class="chat-conv-list" aria-label="Histórico de conversas"></div></div></section><section class="panel"><div class="panel-body"><h3>Sugestões</h3>${suggestions.map(s => `<button class="chat-suggestion" data-question="${e(s)}"${dbDown ? ' disabled' : ''}>${e(s)}</button>`).join('')}<div class="chat-help"><p>Precisa de análise de documentos? Abra uma solicitação.</p><a href="#/solicitacoes" class="btn btn-secondary btn-wide">Acompanhar pedidos</a></div></div></section></aside></div>`;
+  renderChatConversations();
   renderChat();
 }
 function chatSources(sources = []) {
@@ -1513,7 +1629,15 @@ async function sendChat(message) {
   state.chat.push({ role: 'user', text: message.trim() }); state.chatBusy = true; renderChat();
   if ($('#chat-input')) $('#chat-input').value = '';
   const session = state.user?.id;
-  try { const result = await api('/chat/mensagens', { method: 'POST', body: { message } }); if (session === state.user?.id) state.chat.push({ role: 'assistant', ...result }); }
+  const body = state.activeConversationId ? { message, conversation_id: state.activeConversationId } : { message };
+  try {
+    const result = await api('/chat/mensagens', { method: 'POST', body });
+    if (session === state.user?.id) {
+      if (result.conversation_id) state.activeConversationId = result.conversation_id;
+      state.chat.push({ role: 'assistant', ...result });
+      refreshChatConversations();
+    }
+  }
   catch (error) {
     if (error.status === 503) refreshServiceStatus(false);
     if (session === state.user?.id) state.chat.push({ role: 'assistant', text: error.message, sources: [], escalated: Boolean(error.payload?.escalated) });
@@ -1583,12 +1707,17 @@ document.addEventListener('click', async event => {
     }
     if (target.dataset.toggleUser) {
       target.disabled = true;
+      const activating = target.dataset.nextActive === 'true';
       try {
         await api(`/admin/usuarios/${encodeURIComponent(target.dataset.toggleUser)}`, {
           method: 'PATCH',
-          body: { active: target.dataset.nextActive === 'true' },
+          body: { active: activating },
         });
-        toast('Situação da conta atualizada.');
+        toast(
+          activating ? 'Conta ativada' : 'Conta desativada',
+          activating ? 'success' : 'warning',
+          activating ? 'O usuário voltou a ter acesso ao portal.' : 'O acesso e as sessões do usuário foram encerrados.'
+        );
         route();
       } finally { target.disabled = false; }
       return;
@@ -1600,7 +1729,7 @@ document.addEventListener('click', async event => {
       try {
         const res = await api(`/acervo/${encodeURIComponent(target.dataset.reindexAcervo)}/reindexar`, { method: 'POST', body: {} });
         const total = (res.indexacao?.embeddings_inseridos || 0) + (res.indexacao?.embeddings_ja_persistidos || 0);
-        toast(`Documento vetorizado para a IA (${total} vetores).`);
+        toast('Documento vetorizado', 'success', `${total} vetores disponíveis para a IA.`);
         route();
       } catch (error) {
         if (target.isConnected) { target.disabled = false; target.innerHTML = originalHtml; }
@@ -1613,17 +1742,20 @@ document.addEventListener('click', async event => {
       if (found) {
         renderSchoolsMapMarkers(found);
         $('#schools-map-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        toast('Escola localizada no mapa', 'info', `${found.name} — ${found.city}.`);
       }
       return;
     }
     if (target.dataset.mapLayer) {
       setSchoolsTileLayer(target.dataset.mapLayer);
+      toast('Camada do mapa alterada', 'info', target.dataset.mapLayer === 'y' ? 'Modo satélite ativado.' : 'Modo mapa padrão ativado.');
       return;
     }
     if (target.dataset.filterCity) {
       state.schoolFilters.municipio = target.dataset.filterCity;
       if ($('#school-city')) $('#school-city').value = target.dataset.filterCity;
       await fetchFilteredSchools();
+      toast('Município filtrado', 'info', `Exibindo escolas de ${target.dataset.filterCity}.`);
       return;
     }
     if (target.dataset.schoolToggle) {
@@ -1658,6 +1790,7 @@ document.addEventListener('click', async event => {
         const res = await api(`/notificacoes/${encodeURIComponent(target.dataset.markNotif)}/lida`, { method: 'POST', body: {} });
         state.unreadNotifications = Number(res.unread_count || 0);
         updateNotificationIndicators();
+        toast('Notificação marcada como lida.', 'success');
         route();
       } finally { if (target.isConnected) target.disabled = false; }
       return;
@@ -1667,19 +1800,24 @@ document.addEventListener('click', async event => {
       route();
       return;
     }
-    if (target.dataset.clearAcervoFile !== undefined) { state.acervoFile = null; renderAcervoFile(); return; }
+    if (target.dataset.clearAcervoFile !== undefined) { state.acervoFile = null; renderAcervoFile(); toast('Arquivo removido', 'info', 'Seleção de documento limpa.'); return; }
     if (target.dataset.category) { state.category = target.dataset.category; document.querySelectorAll('[data-category]').forEach(el => { el.classList.toggle('active', el === target); el.setAttribute('aria-pressed', el === target ? 'true' : 'false'); }); filterCatalogue(); }
-    if (target.dataset.removeFile !== undefined) { state.files.splice(Number(target.dataset.removeFile), 1); addFiles([]); }
+    if (target.dataset.removeFile !== undefined) { state.files.splice(Number(target.dataset.removeFile), 1); addFiles([]); toast('Anexo removido', 'info', 'O arquivo foi retirado da lista.'); }
+    if (target.dataset.openChat) { await selectChatConversation(target.dataset.openChat); return; }
+    if (target.dataset.deleteChat) { await deleteChatConversation(target.dataset.deleteChat); return; }
     if (target.dataset.question) await sendChat(target.dataset.question);
-    if (target.dataset.rating) { await api(`/solicitacoes/${target.dataset.id}/avaliacao`, { method: 'POST', body: { rating: Number(target.dataset.rating) } }); document.querySelectorAll('[data-rating]').forEach(el => { el.classList.toggle('selected', el === target); el.setAttribute('aria-pressed', el === target ? 'true' : 'false'); }); toast('Avaliação registrada.'); }
+    if (target.dataset.rating) { await api(`/solicitacoes/${target.dataset.id}/avaliacao`, { method: 'POST', body: { rating: Number(target.dataset.rating) } }); document.querySelectorAll('[data-rating]').forEach(el => { el.classList.toggle('selected', el === target); el.setAttribute('aria-pressed', el === target ? 'true' : 'false'); }); toast('Avaliação registrada', 'success', `Obrigado! Nota ${target.dataset.rating} de 5 salva.`); }
     switch (target.dataset.action) {
       case 'menu': setMenu(!$('#sidebar').classList.contains('open')); if ($('#sidebar').classList.contains('open')) $('#sidebar a')?.focus(); break;
       case 'close-menu': closeMenu(); break;
+      case 'new-chat': await createNewChat(); break;
+      case 'delete-active-chat': await deleteChatConversation(state.activeConversationId); break;
       case 'login': if (!state.user) state.afterLogin = target.dataset.loginTarget || (!location.hash.startsWith('#/inicio') ? location.hash : null); openLogin('login'); break;
       case 'register': if (!state.user && !location.hash.startsWith('#/inicio')) state.afterLogin = location.hash; openLogin('register'); break;
       case 'profile': openLogin('login'); break;
       case 'close-login': $('#login-dialog').close(); break;
-      case 'logout': await api('/auth/logout', { method: 'POST', body: {} }); state.user = null; resetSessionState(); $('#login-dialog').close(); if (location.hash === '#/inicio') route(); else location.hash = '#/inicio'; toast('Sessão encerrada.'); break;
+      case 'close-toast': clearTimeout(toastTimer); $('#toast-region').textContent = ''; break;
+      case 'logout': await api('/auth/logout', { method: 'POST', body: {} }); state.user = null; resetSessionState(); $('#login-dialog').close(); if (location.hash === '#/inicio') route(); else location.hash = '#/inicio'; toast('Sessão encerrada', 'info', 'Você saiu da sua conta com segurança.'); break;
       case 'notifications':
         state.notifOpen = !state.notifOpen;
         renderNotificationPopover();
@@ -1696,10 +1834,17 @@ document.addEventListener('click', async event => {
           updateNotificationIndicators();
           if (state.notifOpen) renderNotificationPopover();
           if (location.hash.startsWith('#/notificacoes')) route();
-          toast('Todas as notificações foram marcadas como lidas.');
+          toast('Notificações lidas', 'success', 'Todas as notificações foram marcadas como lidas.');
         } finally { if (target.isConnected) target.disabled = false; }
         break;
-      case 'recheck-services': target.disabled = true; try { await refreshServiceStatus(true); toast('Status dos serviços atualizado.'); } finally { if (target.isConnected) target.disabled = false; } break;
+      case 'recheck-services':
+        target.disabled = true;
+        try {
+          await refreshServiceStatus(true);
+          const allOk = svcOk('database') && svcOk('storage') && svcOk('ai');
+          toast(allOk ? 'Serviços operacionais' : 'Infraestrutura degradada', allOk ? 'success' : 'warning', allOk ? 'Banco de dados, Silo e IA estão conectados.' : 'Um ou mais serviços estão indisponíveis no momento.');
+        } finally { if (target.isConnected) target.disabled = false; }
+        break;
       case 'refresh': if (!state.services.length) state.servicesLoaded = false; if (state.meta.status) await refreshServiceStatus(true); else boot(); break;
       case 'previous-page': state.page = Math.max(1, state.page - 1); filterRequests(); break;
       case 'next-page': state.page += 1; filterRequests(); break;
@@ -1715,10 +1860,11 @@ document.addEventListener('click', async event => {
         if ($('#school-sort')) $('#school-sort').value = 'municipio';
         document.querySelectorAll('[data-school-toggle]').forEach(el => { el.classList.remove('active'); el.setAttribute('aria-pressed', 'false'); });
         await fetchFilteredSchools();
+        toast('Filtros limpos', 'info', 'Exibindo todas as escolas estaduais de Mato Grosso.');
         break;
-      case 'generate-report': target.disabled = true; try { const report = await api('/relatorios', { method: 'POST', body: {} }); location.hash = `#/relatorio/${report.id}`; toast('Relatório gerado.'); } finally { target.disabled = false; } break;
-      case 'reprocess-report': target.disabled = true; try { await api(`/relatorios/${encodeURIComponent(target.dataset.id)}/reprocessar`, { method: 'POST', body: {} }); toast('Nova versão gerada com indicadores atuais.'); route(); } finally { target.disabled = false; } break;
-      case 'download-report': if (state.currentReport?.status === 'aprovado') download(`${state.currentReport.title}\nVersão ${state.currentReport.version}\n\n${state.currentReport.text}\n`, 'relatorio-aprovado.txt', 'text/plain;charset=utf-8'); break;
+      case 'generate-report': target.disabled = true; try { const report = await api('/relatorios', { method: 'POST', body: {} }); location.hash = `#/relatorio/${report.id}`; toast('Relatório gerado', 'success', 'A minuta gerencial foi criada com os indicadores atuais.'); } finally { target.disabled = false; } break;
+      case 'reprocess-report': target.disabled = true; try { await api(`/relatorios/${encodeURIComponent(target.dataset.id)}/reprocessar`, { method: 'POST', body: {} }); toast('Relatório atualizado', 'info', 'Nova versão gerada com os indicadores atuais.'); route(); } finally { target.disabled = false; } break;
+      case 'download-report': if (state.currentReport?.status === 'aprovado') { download(`${state.currentReport.title}\nVersão ${state.currentReport.version}\n\n${state.currentReport.text}\n`, 'relatorio-aprovado.txt', 'text/plain;charset=utf-8'); toast('Download iniciado', 'info', 'Relatório aprovado salvo no seu dispositivo.'); } break;
       case 'retry-processing': {
         const id = state.current.id;
         const token = routeVersion;
@@ -1726,19 +1872,19 @@ document.addEventListener('click', async event => {
         target.disabled = true;
         try {
           await api(`/solicitacoes/${id}/retomar`, { method: 'POST', body: {} });
-          toast('Processamento retomado.');
+          toast('Processamento retomado', 'info', 'Os dados e documentos estão sendo reprocessados.');
         } finally {
           try {
             if (token === routeVersion) await detail(id, token, reviewing);
           } catch (error) {
-            if (error.name !== 'AbortError' && token === routeVersion) toast(error.message, true);
+            if (error.name !== 'AbortError' && token === routeVersion) toast('Erro ao atualizar pedido', 'error', error.message);
           } finally {
             target.disabled = false;
           }
         }
         break;
       }
-      case 'finalize-request': await api(`/solicitacoes/${state.current.id}/envio`, { method: 'POST', body: {} }); route(); toast('Envio concluído.'); break;
+      case 'finalize-request': await api(`/solicitacoes/${state.current.id}/envio`, { method: 'POST', body: {} }); route(); toast('Envio concluído', 'success', 'Solicitação encaminhada para análise da equipe.'); break;
     }
   } catch (error) {
     if (error.status === 503) refreshServiceStatus(false);
@@ -1755,6 +1901,9 @@ document.addEventListener('change', event => {
   if (event.target.id === 'request-files') { addFiles(event.target.files); event.target.value = ''; }
   if (event.target.id === 'acervo-file') { state.acervoFile = event.target.files?.[0] || null; renderAcervoFile(); event.target.value = ''; }
   if (event.target.matches('#request-service, #request-status')) { state.page = 1; filterRequests(); }
+  if (event.target.id === 'chat-conv-select' && event.target.value) {
+    selectChatConversation(event.target.value);
+  }
   if (event.target.matches('#school-city, #school-stage, #school-status, #school-sort')) {
     state.schoolFilters[event.target.name] = event.target.value;
     fetchFilteredSchools();
@@ -1797,7 +1946,7 @@ document.addEventListener('submit', async event => {
       try {
         const vals = Object.fromEntries(new FormData(form));
         await api('/admin/usuarios', { method: 'POST', body: { name: vals.name, email: vals.email, phone: vals.phone || null, role: vals.role, password: vals.password } });
-        toast('Conta criada com sucesso.');
+        toast('Conta de equipe criada', 'success', 'O novo usuário já pode acessar o portal.');
         route();
       } catch (error) { $('#admin-user-error').textContent = error.message; }
       finally { submit.disabled = false; }
@@ -1827,9 +1976,9 @@ document.addEventListener('submit', async event => {
         state.acervoFile = null;
         if (res.indexacao?.status === 'indexado') {
           const total = (res.indexacao.embeddings_inseridos || 0) + (res.indexacao.embeddings_ja_persistidos || 0);
-          toast(`Documento cadastrado e vetorizado para a IA (${total} vetores).`);
+          toast('Documento cadastrado e vetorizado', 'success', `${total} vetores disponíveis para a IA.`);
         } else {
-          toast(`Documento salvo no acervo, mas vetorização pendente: ${res.indexacao?.motivo || 'verifique a configuração da IA.'}`, true);
+          toast('Documento salvo no acervo', 'warning', `Vetorização pendente: ${res.indexacao?.motivo || 'verifique a configuração da IA.'}`);
         }
         route();
       } catch (error) {
@@ -1855,17 +2004,31 @@ document.addEventListener('submit', async event => {
       const original = await api(`/solicitacoes/${form.dataset.id}`);
       const pending = state.files.filter(f => !original.attachments.some(a => a.name === f.name && a.size === f.size));
       if (pending.length) { const files = new FormData(); pending.forEach(f => files.append('files', f)); await api(`/solicitacoes/${form.dataset.id}/anexos`, { method: 'POST', body: files }); }
-      await api(`/solicitacoes/${form.dataset.id}/complementacoes`, { method: 'POST', body: { text: values.text } }); toast('Complementação enviada.'); route();
+      await api(`/solicitacoes/${form.dataset.id}/complementacoes`, { method: 'POST', body: { text: values.text } }); toast('Complementação enviada', 'success', 'As informações adicionais foram encaminhadas para nova análise.'); route();
     }
     if (form.id === 'review-form') {
       if (!submit?.value) throw new Error('Escolha uma das ações de revisão.');
       await api(`/solicitacoes/${form.dataset.id}/revisoes`, { method: 'POST', body: { ...values, decision: submit.value, version: Number(form.dataset.version) } });
-      toast(submit.value === 'aprovar' ? 'Resposta aprovada e disponibilizada.' : 'Decisão registrada.'); route();
+      const reviewFeedback = {
+        aprovar: ['Resposta aprovada', 'success', 'A resposta oficial já está disponível ao cidadão.'],
+        complementar: ['Complementação solicitada', 'warning', 'O cidadão foi notificado para enviar mais informações.'],
+        corrigir: ['Devolvido para correção', 'warning', 'O atendimento retornou para ajustes antes da aprovação.'],
+        reprovar: ['Atendimento reprovado', 'error', 'A minuta anterior foi bloqueada e aguarda nova revisão.'],
+      }[submit.value] || ['Decisão registrada', 'info', 'A revisão foi salva no histórico.'];
+      toast(reviewFeedback[0], reviewFeedback[1], reviewFeedback[2]);
+      route();
     }
-    if (form.id === 'reopen-form') { await api(`/solicitacoes/${form.dataset.id}/correcoes`, { method: 'POST', body: { reason: values.reason, version: Number(form.dataset.version) } }); toast('Nova revisão aberta.'); route(); }
+    if (form.id === 'reopen-form') { await api(`/solicitacoes/${form.dataset.id}/correcoes`, { method: 'POST', body: { reason: values.reason, version: Number(form.dataset.version) } }); toast('Nova revisão aberta', 'warning', 'A resposta anterior foi ocultada até nova aprovação.'); route(); }
     if (form.id === 'report-review-form') {
       if (!submit?.value) throw new Error('Escolha uma das ações de revisão.');
-      await api(`/relatorios/${form.dataset.id}/revisoes`, { method: 'POST', body: { ...values, decision: submit.value, version: Number(form.dataset.version) } }); toast('Decisão gerencial registrada.'); route();
+      await api(`/relatorios/${form.dataset.id}/revisoes`, { method: 'POST', body: { ...values, decision: submit.value, version: Number(form.dataset.version) } });
+      const reportFeedback = {
+        aprovar: ['Relatório aprovado', 'success', 'Versão gerencial aprovada com sucesso.'],
+        corrigir: ['Correção solicitada', 'warning', 'O relatório foi devolvido para ajustes.'],
+        reprovar: ['Relatório reprovado', 'error', 'A publicação deste relatório foi impedida.'],
+      }[submit.value] || ['Decisão gerencial registrada', 'info', 'A revisão foi salva no histórico.'];
+      toast(reportFeedback[0], reportFeedback[1], reportFeedback[2]);
+      route();
     }
   } catch (error) {
     if (error.status === 503) refreshServiceStatus(false);

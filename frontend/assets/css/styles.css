@@ -16,6 +16,21 @@ main.chat-page{flex:1;min-height:0;width:100%;display:flex;flex-direction:column
 .chat-mobile-suggestions .filter-chip{flex-shrink:0;white-space:nowrap;font-size:.75rem;padding:6px 11px}
 .chat-help{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .chat-help p{font-size:.875rem;color:var(--muted);line-height:1.5;margin-bottom:10px}
+.chat-conv-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.chat-conv-head h3{margin:0!important}
+.chat-conv-list{display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;overscroll-behavior:contain}
+.chat-conv-item{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:9px;background:#fff;transition:border-color .15s,background .15s}
+.chat-conv-item:hover{background:var(--surface-soft)}
+.chat-conv-item.active{background:var(--surface);border-color:var(--primary)}
+.chat-conv-open{flex:1;min-width:0;border:0;background:transparent;padding:8px 10px;text-align:left;display:flex;flex-direction:column;gap:2px}
+.chat-conv-title{font-size:.8125rem;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-conv-item.active .chat-conv-title{color:var(--primary)}
+.chat-conv-meta{font-size:.6875rem;color:var(--muted)}
+.chat-conv-del{flex-shrink:0;width:28px;height:28px;margin-right:4px;border:0;border-radius:6px;background:transparent;color:var(--muted);display:inline-grid;place-items:center}
+.chat-conv-del:hover{background:#fbece9;color:var(--danger)}
+.chat-conv-bar{display:none;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--surface-soft)}
+.chat-conv-bar select{flex:1;min-width:0;min-height:36px;padding:6px 28px 6px 10px;font-size:.8125rem}
+.chat-conv-bar .icon-button{width:36px;height:36px}
 @media(max-height:480px){.workspace.chat-workspace{height:auto;min-height:100dvh}.chat-panel{min-height:240px}}
 
 /* Etapas futuras e conteúdo sem destino não recebem aparência de ação. */
@@ -271,3 +286,42 @@ body.menu-open{overflow:hidden}
 .request-created-at { margin: 10px 0 22px; }
 .map-school-tags { margin: 6px 0 8px; }
 .notification-empty { padding: 24px 18px; }
+
+/* Alertas visuais semânticos (sucesso, aviso, erro e informativo) */
+.toast-region { position: fixed; bottom: 24px; right: 24px; z-index: 100; max-width: 430px; width: calc(100vw - 32px); pointer-events: none; }
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  font-size: .875rem;
+  line-height: 1.45;
+  box-shadow: 0 12px 32px #0f1b4d30;
+  border: 1px solid #2b8a57;
+  border-left: 5px solid #1e7346;
+  background: #eaf7ef;
+  color: #124429;
+  animation: appear .2s ease;
+}
+.toast svg { margin-top: 2px; flex-shrink: 0; }
+.toast-body { flex: 1; min-width: 0; }
+.toast-title { display: block; font-weight: 700; font-size: .875rem; }
+.toast-detail { display: block; font-size: .8125rem; margin-top: 2px; opacity: .92; }
+.toast.success { background: #eaf7ef; border-color: #2b8a57; border-left-color: #1e7346; color: #124429; }
+.toast.warning { background: #fff6df; border-color: #d08c24; border-left-color: #b56f0d; color: #5b3a08; }
+.toast.error { background: #fdecea; border-color: #c9463c; border-left-color: #a62b22; color: #691913; }
+.toast.info { background: #e8f1fd; border-color: #2d5ab8; border-left-color: #1b327b; color: #132863; }
+.toast-close {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: .75;
+  padding: 3px;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+}
+.toast-close:hover { opacity: 1; background: #00000012; }

@@ -675,3 +675,67 @@ def test_upload_rejeita_corpo_acima_do_limite(tmp_path: Path) -> None:
     with _criar_cliente(tmp_path) as client:
         resposta = client.post("/api/acervo", headers={"content-length": "104857601"})
         assert resposta.status_code == 413
+
+
+def test_menu_conversas_chat_isolamento_e_troca(tmp_path: Path) -> None:
+    from unittest.mock import Mock
+    from backend.agente.contratos import ResultadoAgente
+
+    with _criar_cliente(tmp_path) as client:
+        fake_agente = Mock()
+        fake_agente.responder.return_value = ResultadoAgente(
+            texto="Orientação simulada.",
+            fontes=[],
+            modelo="fake-model",
+            versao_prompt="1.0.0",
+        )
+        client.app.state.config.agente_ativo = True
+        client.app.state.agente_factory = lambda _ferramentas: fake_agente
+        assert client.post("/api/auth/demo", json={"id": "demo-cidadao"}).status_code == 200
+        assert client.get("/api/chat/conversas").json() == {"items": [], "active_id": None}
+
+        # 1. Primeira conversa criada automaticamente ao enviar mensagem
+        m1 = client.post("/api/chat/mensagens", json={"message": "Como solicitar matricula?"})
+        assert m1.status_code == 200
+        c1_id = m1.json()["conversation_id"]
+
+        # 2. Cria uma segunda conversa e envia outra pergunta
+        c2 = client.post("/api/chat/conversas")
+        assert c2.status_code == 201
+        c2_id = c2.json()["id"]
+        assert c2_id != c1_id
+        # Chamada repetida em conversa vazia reaproveita a mesma conversa
+        assert client.post("/api/chat/conversas").json()["id"] == c2_id
+
+        m2 = client.post(
+            "/api/chat/mensagens",
+            json={"message": "Quais documentos para EJA?", "conversation_id": c2_id},
+        )
+        assert m2.status_code == 200
+        assert m2.json()["conversation_id"] == c2_id
+
+        lista = client.get("/api/chat/conversas").json()
+        assert len(lista["items"]) == 2
+        titulos = {item["id"]: item["title"] for item in lista["items"]}
+        assert "matricula" in titulos[c1_id]
+        assert "EJA" in titulos[c2_id]
+
+        # 3. Troca entre conversas traz apenas as mensagens daquela conversa
+        hist1 = client.get(f"/api/chat/mensagens?conversa_id={c1_id}").json()
+        assert hist1["conversation_id"] == c1_id
+        assert any("matricula" in item["text"] for item in hist1["items"])
+        assert not any("EJA" in item["text"] for item in hist1["items"])
+
+        # 4. Outro usuario nao acessa nem exclui conversa alheia
+        client.post("/api/auth/logout")
+        assert client.post("/api/auth/demo", json={"id": "demo-servidor"}).status_code == 200
+        assert client.get("/api/chat/conversas").json()["items"] == []
+        assert client.get(f"/api/chat/mensagens?conversa_id={c1_id}").status_code == 404
+        assert client.delete(f"/api/chat/conversas/{c1_id}").status_code == 404
+
+        # 5. Dono exclui conversa e ela sai do menu ativo
+        client.post("/api/auth/logout")
+        assert client.post("/api/auth/demo", json={"id": "demo-cidadao"}).status_code == 200
+        assert client.delete(f"/api/chat/conversas/{c1_id}").status_code == 200
+        lista_final = client.get("/api/chat/conversas").json()
+        assert [item["id"] for item in lista_final["items"]] == [c2_id]

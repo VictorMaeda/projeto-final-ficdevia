@@ -49,6 +49,7 @@
   .top-date { display: none; }
   .chat-layout { grid-template-columns: 1fr; }
   .chat-layout > .aside-stack { display: none; }
+  .chat-conv-bar { display: flex; }
   .chat-mobile-suggestions { display: flex; }
   .chart-grid { gap: 16px; }
   .chart { padding: 12px 16px 18px; }
