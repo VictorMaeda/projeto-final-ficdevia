@@ -83,7 +83,8 @@ def _audio_compativel(extensao: str, conteudo: bytes) -> bool:
     if extensao == ".m4a":
         return len(conteudo) >= 12 and conteudo[4:8] == b"ftyp"
     if extensao == ".webm":
-        return conteudo.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in conteudo[:64]
+        cabecalho = conteudo[:512].lower()
+        return conteudo.startswith(b"\x1a\x45\xdf\xa3") and (b"webm" in cabecalho or b"matroska" in cabecalho)
     return conteudo.startswith(b"ID3") or (
         len(conteudo) >= 4 and conteudo[0] == 0xFF and conteudo[1] & 0xE6 == 0xE2
     )

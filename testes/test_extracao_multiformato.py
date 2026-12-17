@@ -355,3 +355,39 @@ def test_mascarar_pii_preserva_institucional_quando_solicitado() -> None:
 def test_validacao_rejeita_conteudo_incompativel_com_extensao(nome, conteudo):
     with pytest.raises(ValueError):
         validar_entrada_multiformato(nome, conteudo)
+
+
+def test_audio_webm_real_validado_e_decodificado_com_pyav(tmp_path: Path) -> None:
+    from io import BytesIO
+    import av
+    import faster_whisper.audio as fw_audio
+    import faster_whisper.transcribe as fw_transcribe
+    from engenharia_dados.extracao.extratores import _compatibilizar_faster_whisper
+
+    buf = BytesIO()
+    c = av.open(buf, "w", format="webm")
+    s = c.add_stream("libopus", rate=48000)
+    frame = av.AudioFrame(format="s16", layout="mono", samples=960)
+    frame.sample_rate = 48000
+    for pkt in s.encode(frame):
+        c.mux(pkt)
+    for pkt in s.encode(None):
+        c.mux(pkt)
+    c.close()
+    webm_bytes = buf.getvalue()
+
+    meta = validar_entrada_multiformato("Gravacao 16-12-2026 22-30-00.webm", webm_bytes)
+    assert meta.formato_detectado == "audio"
+    assert meta.extensao == ".webm"
+
+    # Tambem aceita WebM/Matroska com DocType alem dos primeiros 64 bytes
+    cabecalho_extendido = b"\x1a\x45\xdf\xa3" + (b"\x00" * 120) + b"matroska"
+    assert validar_entrada_multiformato("rec.webm", cabecalho_extendido).formato_detectado == "audio"
+
+    webm_file = tmp_path / "rec.webm"
+    webm_file.write_bytes(webm_bytes)
+    _compatibilizar_faster_whisper()
+    samples = fw_audio.decode_audio(str(webm_file))
+    assert len(samples) > 0
+    assert str(samples.dtype) == "float32"
+    assert fw_transcribe.decode_audio is fw_audio.decode_audio

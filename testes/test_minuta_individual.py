@@ -187,3 +187,26 @@ def test_campos_extraidos_exigem_evidencia_e_detectam_conflitos():
     fontes.append({"arquivo": "outro.txt", "texto": "Município: Sinop"})
     campos, _, conflitos = extrair_campos(fontes)
     assert "municipio" not in campos and conflitos
+
+
+def test_provedor_openai_corrige_citacao_ausente_automaticamente(monkeypatch):
+    respostas = [
+        {"resultado_proposto": "Orientar", "minuta_resposta": "Procure a escola.", "referencias": ["DOC-1"]},
+        {"resultado_proposto": "Orientar", "minuta_resposta": "Procure a escola [DOC-1].", "referencias": ["DOC-1"]},
+    ]
+    chamadas = []
+
+    def responder(request):
+        chamadas.append(request)
+        idx = min(len(chamadas) - 1, len(respostas) - 1)
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(respostas[idx])}}]})
+
+    def cliente(**kwargs):
+        return OpenAI(http_client=httpx.Client(transport=httpx.MockTransport(responder)), **kwargs)
+
+    monkeypatch.setattr(minuta_individual, "OpenAI", cliente)
+    provedor = minuta_individual.ProvedorOpenAIRedacao(chave="teste-local", modelo="gpt-4o-mini", timeout=10)
+    _, texto, referencias = redigir_minuta(dicionario(), consulta(), provedor=provedor)
+    assert len(chamadas) == 2
+    assert texto == "Procure a escola [1]."
+    assert referencias == ["DOC-1"]

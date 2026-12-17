@@ -2052,6 +2052,38 @@ def criar_app(
             },
         )
 
+    @app.delete("/api/solicitacoes/{solicitacao_id}/anexos/{anexo_id}")
+    def remover_anexo(
+        solicitacao_id: int,
+        anexo_id: int,
+        usuario: Usuario = Depends(exigir_perfis({PerfilUsuario.CIDADAO.value, PerfilUsuario.ADMIN.value})),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        sol = _carregar_solicitacao(sessao, solicitacao_id)
+        _autorizar_solicitacao(usuario, sol, escrita_cidadao=True)
+        anexo = next((a for a in sol.anexos if a.id == anexo_id), None)
+        if anexo is None:
+            raise APIError(404, "Anexo não encontrado.")
+        nome_removido = anexo.nome_original
+        sessao.delete(anexo)
+        sessao.flush()
+        sessao.expire(sol, ["anexos"])
+        sol_atualizada = _carregar_solicitacao(sessao, sol.id)
+        RepositorioAuditoria(sessao).registrar_evento(
+            NovoEventoAuditoria(
+                protocolo=sol_atualizada.protocolo,
+                etapa="remover_anexo",
+                status=StatusEtapa.CONCLUIDA,
+                autor_id=usuario.id,
+                detalhes={
+                    "anexo_id": anexo_id,
+                    "nome_original": nome_removido,
+                    "total_anexos": len(sol_atualizada.anexos),
+                },
+            )
+        )
+        return _serializar_solicitacao(sol_atualizada, usuario)
+
     def _executar_processamento(sessao: Session, sol: Solicitacao, autor_id: str,
                                *, versao_retomada: int | None = None) -> ExecucaoAgente:
         # O bloqueio também serializa a criação da execução idempotente no PostgreSQL.

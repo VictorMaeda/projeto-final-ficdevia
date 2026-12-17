@@ -32,8 +32,72 @@ _RE_PLACEHOLDER_JS = re.compile(r"\[DD/MM/AAAA\]")
 _WHISPER_MODEL_CACHE: Any = None
 
 
+def _decodificar_audio_compat(
+    input_file: Any,
+    sampling_rate: int = 16000,
+    split_stereo: bool = False,
+):
+    """Decodifica audio (.webm/.mp3/.wav/.ogg/.m4a) via PyAV sem argumentos removidos no PyAV >= 17."""
+    import gc
+    import av
+    import numpy as np
+    from faster_whisper.audio import _group_frames, _ignore_invalid_frames, _resample_frames
+
+    resampler = av.audio.resampler.AudioResampler(
+        format="s16",
+        layout="mono" if not split_stereo else "stereo",
+        rate=sampling_rate,
+    )
+    raw_buffer = BytesIO()
+    dtype = None
+
+    abrir_kwargs: dict[str, Any] = {"mode": "r"}
+    try:
+        container = av.open(input_file, **abrir_kwargs)
+    except Exception:
+        if isinstance(input_file, str) and input_file.lower().endswith(".webm"):
+            container = av.open(input_file, mode="r", format="webm")
+        else:
+            raise
+
+    with container:
+        frames = container.decode(audio=0)
+        frames = _ignore_invalid_frames(frames)
+        frames = _group_frames(frames, 500000)
+        frames = _resample_frames(frames, resampler)
+        for frame in frames:
+            array = frame.to_ndarray()
+            dtype = array.dtype
+            raw_buffer.write(array)
+
+    del resampler
+    gc.collect()
+
+    if dtype is None:
+        vazio = np.zeros(0, dtype=np.float32)
+        return (vazio, vazio) if split_stereo else vazio
+
+    audio = np.frombuffer(raw_buffer.getbuffer(), dtype=dtype).astype(np.float32) / 32768.0
+    if split_stereo:
+        return audio[0::2], audio[1::2]
+    return audio
+
+
+def _compatibilizar_faster_whisper() -> None:
+    """Corrige incompatibilidade do faster-whisper 1.2 (metadata_errors='ignore') com PyAV >= 17."""
+    import faster_whisper.audio as fw_audio
+    import faster_whisper.transcribe as fw_transcribe
+
+    if getattr(fw_audio.decode_audio, "_seduc_compat", False):
+        return
+    _decodificar_audio_compat._seduc_compat = True  # type: ignore[attr-defined]
+    fw_audio.decode_audio = _decodificar_audio_compat
+    fw_transcribe.decode_audio = _decodificar_audio_compat
+
+
 def _obter_whisper_local() -> Any:
     global _WHISPER_MODEL_CACHE
+    _compatibilizar_faster_whisper()
     if _WHISPER_MODEL_CACHE is None:
         from faster_whisper import WhisperModel
 

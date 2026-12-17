@@ -739,3 +739,56 @@ def test_menu_conversas_chat_isolamento_e_troca(tmp_path: Path) -> None:
         assert client.delete(f"/api/chat/conversas/{c1_id}").status_code == 200
         lista_final = client.get("/api/chat/conversas").json()
         assert [item["id"] for item in lista_final["items"]] == [c2_id]
+
+
+def test_cidadao_pode_excluir_anexo_enquanto_editavel_e_bloqueia_apos_envio(tmp_path: Path) -> None:
+    with _criar_cliente(tmp_path) as client:
+        assert client.post("/api/auth/demo", json={"id": "demo-cidadao"}).status_code == 200
+        criado = client.post(
+            "/api/solicitacoes",
+            json={
+                "service_id": "SED01",
+                "purpose": "Conferência de documentos",
+                "description": "Solicito matricula escolar no Ensino Medio em Cuiaba.",
+                "fields": {"ano_letivo": "2027", "municipio": "Cuiabá", "etapa": "Ensino Médio", "ingresso": "Novo na rede"},
+            },
+        )
+        assert criado.status_code == 201
+        req_id = criado.json()["id"]
+
+        upload = client.post(
+            f"/api/solicitacoes/{req_id}/anexos",
+            files=[
+                ("files", ("rg.txt", b"Documento RG do estudante", "text/plain")),
+                ("files", ("certidao.txt", b"Certidao enviada por engano", "text/plain")),
+            ],
+        )
+        assert upload.status_code == 201
+        anexos = upload.json()["attachments"]
+        assert len(anexos) == 2
+        id_rg = next(a["id"] for a in anexos if a["name"] == "rg.txt")
+        id_errado = next(a["id"] for a in anexos if a["name"] == "certidao.txt")
+
+        # Servidor nao pode excluir anexo
+        client.post("/api/auth/logout")
+        assert client.post("/api/auth/demo", json={"id": "demo-servidor"}).status_code == 200
+        assert client.delete(f"/api/solicitacoes/{req_id}/anexos/{id_errado}").status_code == 403
+
+        # Dono exclui documento indesejado enquanto a solicitacao ainda e editavel
+        client.post("/api/auth/logout")
+        assert client.post("/api/auth/demo", json={"id": "demo-cidadao"}).status_code == 200
+        assert client.delete(f"/api/solicitacoes/{req_id}/anexos/999999").status_code == 404
+        rem = client.delete(f"/api/solicitacoes/{req_id}/anexos/{id_errado}")
+        assert rem.status_code == 200
+        restantes = rem.json()["attachments"]
+        assert [a["id"] for a in restantes] == [id_rg]
+        assert client.get(f"/api/solicitacoes/{req_id}/anexos/{id_errado}").status_code == 404
+
+        # Apos envio para revisao, exclusao passa a ser bloqueada (409)
+        envio = client.post(f"/api/solicitacoes/{req_id}/envio", json={})
+        assert envio.status_code == 200
+        assert envio.json()["status"] == "aguardando_revisao"
+        bloq = client.delete(f"/api/solicitacoes/{req_id}/anexos/{id_rg}")
+        assert bloq.status_code == 409
+        detalhe = client.get(f"/api/solicitacoes/{req_id}").json()
+        assert [a["id"] for a in detalhe["attachments"]] == [id_rg]

@@ -325,3 +325,60 @@ body.menu-open{overflow:hidden}
   place-items: center;
 }
 .toast-close:hover { opacity: 1; background: #00000012; }
+.file-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.icon-button-danger { color: var(--danger); border-color: #e8cbc6; }
+.icon-button-danger:hover { background: #fbece9; border-color: #d99f96; color: var(--danger); }
+.file-list { display: flex; flex-direction: column; gap: 10px; }
+.file-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.file-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--primary);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.file-meta {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.file-title {
+  font-size: .8125rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.file-title a { color: var(--primary); }
+.file-item .file-size {
+  font-size: .75rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.file-item .icon-button { width: 34px; height: 34px; }
+.file-item .file-audio {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: 38px;
+  margin-top: 0;
+  border-radius: 8px;
+}
