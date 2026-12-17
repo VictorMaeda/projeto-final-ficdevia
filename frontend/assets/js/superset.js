@@ -3,7 +3,6 @@ import { api } from './api.js';
 const paineis = {
   atendimento: 'Atendimento',
   censo: 'Censo Escolar',
-  ideb: 'Ideb',
 };
 
 export function secaoSuperset() {
