@@ -45,7 +45,7 @@ const paths = {
 const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { user: null, intakeChat: [], intakeDraft: null, intakeBusy: false, services: [], servicesLoaded: false, meta: {}, records: [], schools: [], schoolClusters: [], schoolTotal: 0, schoolPage: 1, schoolMapStyle: 'm', schoolFilters: { q: '', municipio: [], etapa: [], tempo_integral: false, eja_certificadora: false, situacao: [], ordenar: 'municipio' }, selectedSchoolId: null, notifications: [], unreadNotifications: 0, notifOpen: false, notifFilter: 'all', category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], conversations: [], activeConversationId: null, chatBusy: false, submission: null, afterLogin: null, authTab: 'login' };
+const state = { user: null, services: [], servicesLoaded: false, meta: {}, records: [], schools: [], schoolClusters: [], schoolTotal: 0, schoolPage: 1, schoolMapStyle: 'm', schoolFilters: { q: '', municipio: [], etapa: [], tempo_integral: false, eja_certificadora: false, situacao: [], ordenar: 'municipio' }, selectedSchoolId: null, notifications: [], unreadNotifications: 0, notifOpen: false, notifFilter: 'all', category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], conversations: [], activeConversationId: null, chatBusy: false, intakeChat: [], intakeDraft: null, intakeBusy: false, submission: null, afterLogin: null, authTab: 'login' };
 let schoolSearchTimer;
 let schoolsLeafletMap = null;
 let schoolsTileLayer = null;
@@ -881,15 +881,14 @@ async function submitIntakeRequest(btn) {
     state.submission = null; state.files = []; state.requestDraft = null; state.intakeChat = []; state.intakeDraft = null;
     loadNotifications();
     location.hash = `#/solicitacao/${record.id}`;
-    toast(`Pedido registrado via chat. Protocolo ${record.protocol}.`);
+    toast('Solicitação enviada por chat', 'success', `Protocolo ${record.protocol} registrado para análise.`);
   } catch (error) {
     if ($('#intake-error')) $('#intake-error').textContent = error.message;
-    toast(error.message, true);
+    toast('Erro ao abrir solicitação', 'error', error.message);
   } finally {
     if (btn?.isConnected) { btn.disabled = false; btn.innerHTML = `${icon('plus', 16)}Confirmar e enviar solicitação`; }
   }
 }
-
 async function newRequest(query, token) {
   if (!requireRole(['cidadao', 'admin'])) return;
   await ensureServices();
@@ -1895,7 +1894,7 @@ async function chat(token) {
     state.chat.push({ role: 'assistant', text: chatWelcomeMessage(), sources: [] });
   }
   const suggestions = ['Como solicitar uma matrícula?', 'Como pedir meu histórico escolar?', 'Quero saber sobre a EJA.', 'Quais escolas têm vagas?'];
-  $('#main').innerHTML = heading('Assistente virtual', 'Tire dúvidas sobre serviços educacionais ou consulte um protocolo.', button('Abrir solicitação', '#/nova', 'plus', 'btn-secondary')) + `<div class="chat-layout"><section class="chat-panel"><div class="chat-head"><span class="bot-avatar">${icon('chat', 22)}</span><div><h2>Assistente SEDUC</h2><p>${dbDown ? 'Bloqueado: banco de dados fora do ar' : aiUp ? 'Orientações com IA e fontes oficiais' : 'Orientações básicas e consulta de protocolo'}</p></div><span class="ml-auto badge ${dbDown ? 'badge-red' : aiUp ? 'badge-green' : 'badge-amber'}">${dbDown ? 'OFFLINE' : aiUp ? 'ONLINE' : 'PROTOCOLO'}</span></div><div class="chat-conv-bar"><label for="chat-conv-select" class="sr-only">Conversa</label><select id="chat-conv-select"></select><button type="button" class="btn btn-secondary btn-sm" data-action="new-chat"${dbDown ? ' disabled' : ''}>${icon('plus', 14)}Novo</button><button type="button" class="icon-button" data-action="delete-active-chat" aria-label="Excluir conversa atual" title="Excluir conversa atual"${dbDown ? ' disabled' : ''}>${icon('close', 14)}</button></div><div class="chat-messages" id="chat-messages" tabindex="0" role="log" aria-label="Conversa com o assistente" aria-live="polite"></div><div class="chat-mobile-suggestions" aria-label="Sugestões rápidas">${suggestions.map(s => `<button type="button" class="filter-chip" data-question="${e(s)}"${dbDown ? ' disabled' : ''}>${e(s)}</button>`).join('')}</div><form class="chat-input-form" id="chat-form"><label for="chat-input" class="sr-only">Sua pergunta</label><input id="chat-input" name="message" maxlength="2000" placeholder="${dbDown ? 'Banco de dados fora do ar…' : aiUp ? 'Dúvida ou protocolo…' : 'Pergunte sobre um serviço ou informe seu protocolo…'}" autocomplete="off" required${dbDown ? ' disabled' : ''}><button class="btn" type="submit" aria-label="Enviar pergunta"${dbDown ? ' disabled' : ''}>${icon('send', 17)}</button></form></section><aside class="aside-stack"><section class="panel"><div class="panel-body"><div class="chat-conv-head"><h3>Conversas</h3><button type="button" class="btn btn-secondary btn-sm" data-action="new-chat"${dbDown ? ' disabled' : ''}>${icon('plus', 14)}Novo chat</button></div><div id="chat-conv-list" class="chat-conv-list" aria-label="Histórico de conversas"></div></div></section><section class="panel"><div class="panel-body"><h3>Sugestões</h3>${suggestions.map(s => `<button class="chat-suggestion" data-question="${e(s)}"${dbDown ? ' disabled' : ''}>${e(s)}</button>`).join('')}<div class="chat-help"><p>Precisa de análise de documentos? Abra uma solicitação.</p><a href="#/solicitacoes" class="btn btn-secondary btn-wide">Acompanhar pedidos</a></div></div></section></aside></div>`;
+  $('#main').innerHTML = heading('Assistente virtual', 'Tire dúvidas sobre serviços educacionais ou consulte um protocolo.', button('Abrir solicitação', '#/nova', 'plus', 'btn-secondary')) + `<div class="chat-layout"><section class="chat-panel"><div class="chat-head"><span class="bot-avatar">${icon('chat', 22)}</span><div><h2>Assistente SEDUC</h2><p>${dbDown ? 'Bloqueado: banco de dados fora do ar' : aiUp ? 'Orientações com IA e fontes oficiais' : 'Orientações básicas e consulta de protocolo'}</p></div><span class="ml-auto badge ${dbDown ? 'badge-red' : aiUp ? 'badge-green' : 'badge-amber'}">${dbDown ? 'OFFLINE' : aiUp ? 'ONLINE' : 'PROTOCOLO'}</span></div><div class="chat-conv-bar"><label for="chat-conv-select" class="sr-only">Conversa</label><select id="chat-conv-select"></select><button type="button" class="btn btn-secondary btn-sm" data-action="new-chat"${dbDown ? ' disabled' : ''}>${icon('plus', 14)}Novo</button><button type="button" class="icon-button" data-action="delete-active-chat" aria-label="Excluir conversa atual" title="Excluir conversa atual"${dbDown ? ' disabled' : ''}>${icon('close', 14)}</button></div><div class="chat-messages" id="chat-messages" tabindex="0" role="log" aria-label="Conversa com o assistente" aria-live="polite"></div><div class="chat-mobile-suggestions" aria-label="Sugestões rápidas">${suggestions.map(s => `<button type="button" class="filter-chip" data-question="${e(s)}"${dbDown ? ' disabled' : ''}>${e(s)}</button>`).join('')}</div><form class="chat-input-form" id="chat-form"><label for="chat-input" class="sr-only">Sua pergunta</label><input id="chat-input" name="message" maxlength="2000" placeholder="${dbDown ? 'Banco de dados fora do ar…' : aiUp ? 'Dúvida ou protocolo…' : 'Pergunte sobre um serviço ou informe seu protocolo…'}" autocomplete="off" required${dbDown ? ' disabled' : ''}><button class="btn" type="submit" aria-label="Enviar pergunta"${dbDown ? ' disabled' : ''}>${icon('send', 17)}</button></form></section><aside class="aside-stack"><section class="panel"><div class="panel-body"><div class="chat-conv-head"><h3>Conversas</h3><button type="button" class="btn btn-secondary btn-sm" data-action="new-chat"${dbDown ? ' disabled' : ''}>${icon('plus', 14)}Novo chat</button></div><div id="chat-conv-list" class="chat-conv-list" aria-label="Histórico de conversas"></div></div></section><section class="panel"><div class="panel-body"><h3>Sugestões</h3>${suggestions.map(s => `<button class="chat-suggestion" data-question="${e(s)}"${dbDown ? ' disabled' : ''}>${e(s)}</button>`).join('')}<div class="chat-help"><p>Quer abrir um pedido com ajuda passo a passo ou acompanhar os já enviados?</p><div class="button-row">${canFollowLink('#/nova') ? '<a href="#/nova?modo=chat" class="btn btn-wide">Abrir atendimento por chat</a>' : ''}<a href="#/solicitacoes" class="btn btn-secondary btn-wide">Acompanhar pedidos</a></div></div></div></section></aside></div>`;
   renderChatConversations();
   renderChat();
 }
@@ -2271,7 +2270,7 @@ document.addEventListener('click', async event => {
         state.intakeDraft = null;
         state.files = [];
         await route();
-        toast('Conversa de triagem reiniciada.');
+        toast('Triagem reiniciada', 'info', 'Você pode iniciar uma nova abertura guiada por chat.');
         break;
       case 'intake-to-form': {
         const d = state.intakeDraft;
@@ -2289,11 +2288,9 @@ document.addEventListener('click', async event => {
           },
           files: [...state.files],
           submission: null,
-          example: '',
-          appliedExample: '',
         };
         location.hash = `#/nova?servico=${encodeURIComponent(d.service_id)}`;
-        toast('Dados transferidos para o formulário manual.');
+        toast('Dados transferidos', 'info', 'Os campos da triagem foram preenchidos no formulário manual.');
         break;
       }
     }
@@ -2416,24 +2413,25 @@ document.addEventListener('submit', async event => {
       return;
     }
     if (form.id === 'chat-form') return await sendChat(form.elements.message.value);
+    if (form.id === 'intake-chat-form') {
+      const msg = form.elements.message.value;
+      form.elements.message.value = '';
+      return await sendIntakeChat(msg);
+    }
     if (form.id === 'report-generate-form') {
-      if (values.inicio && values.fim && values.inicio > values.fim) {
+      const reportValues = Object.fromEntries(new FormData(form));
+      if (reportValues.inicio && reportValues.fim && reportValues.inicio > reportValues.fim) {
         toast('Período inválido', 'warning', 'A data inicial deve ser menor ou igual à data final.');
         return;
       }
       const filters = {};
       for (const k of ['inicio', 'fim', 'categoria', 'situacao']) {
-        if (values[k]) filters[k] = values[k];
+        if (reportValues[k]) filters[k] = reportValues[k];
       }
       const report = await api('/relatorios', { method: 'POST', body: { filters } });
       location.hash = `#/relatorio/${report.id}`;
       toast('Relatório gerado', 'success', 'A minuta gerencial foi criada com o recorte selecionado.');
       return;
-    }
-    if (form.id === 'intake-chat-form') {
-      const msg = form.elements.message.value;
-      form.elements.message.value = '';
-      return await sendIntakeChat(msg);
     }
     if (form.id === 'school-filters') {
       state.schoolFilters.q = form.elements.q?.value || '';
