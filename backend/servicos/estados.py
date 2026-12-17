@@ -193,6 +193,9 @@ def mudar_estado(
     if exige_nova_versao(atual, nova):
         solicitacao.versao_atual += 1
 
+    if motivo:
+        from engenharia_dados.extracao.pii import mascarar_pii
+        motivo = mascarar_pii(motivo).texto_mascarado
     definir_contexto_sessao_pg(sessao, autor_id=autor_id, motivo=motivo)
     solicitacao.situacao = nova.value
 

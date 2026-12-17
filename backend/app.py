@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from datetime import time as dt_time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -17,7 +17,8 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request,
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from openai import OpenAIError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import Engine, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
@@ -102,6 +103,7 @@ from backend.servicos.minuta_individual import (
     precisa_consulta_analitica,
     redigir_minuta,
 )
+from backend.servicos.ideb import consultar_ideb
 from backend.servicos.notificacoes import (
     listar_notificacoes,
     marcar_notificacao_lida,
@@ -466,7 +468,7 @@ def _serializar_solicitacao(sol: Solicitacao, user: Usuario) -> dict[str, Any]:
     historico = [
         {
             "at": _iso(h.criado_em),
-            "label": h.motivo or STATUS.get(h.situacao_nova, h.situacao_nova),
+            "label": mascarar_pii(h.motivo).texto_mascarado if h.motivo else STATUS.get(h.situacao_nova, h.situacao_nova),
             "actor": h.autor_id or "Sistema",
             "situacao_anterior": h.situacao_anterior,
             "situacao_nova": h.situacao_nova,
@@ -1697,14 +1699,25 @@ def criar_app(
         tempo_integral: bool | None = Query(default=None),
         eja_certificadora: bool | None = Query(default=None),
         situacao: list[str] = Query(default=[]),
+        ideb_ano: int | None = Query(default=None, ge=2005, le=9999),
+        ideb_min: float | None = Query(default=None, ge=0, le=10),
+        ideb_max: float | None = Query(default=None, ge=0, le=10),
+        ideb_status: Literal["com_nota", "sem_nota"] | None = Query(default=None),
         ordenar: str = Query(default="municipio"),
         limite: int = Query(default=1000, ge=1, le=2000),
         sessao: Session = Depends(obter_sessao),
     ) -> dict[str, Any]:
+        faixa_ideb = ideb_min is not None or ideb_max is not None
+        if ideb_min is not None and ideb_max is not None and ideb_min > ideb_max:
+            raise APIError(422, "A nota mínima do IDEB deve ser menor ou igual à máxima.")
+        if faixa_ideb and ideb_status == "sem_nota":
+            raise APIError(422, "Remova a faixa de notas para buscar escolas sem nota publicada.")
         if not _tabela_existe(sessao, "analytics_gold", "dim_escola_mt"):
             return {
                 "items": [],
                 "map_clusters": [],
+                "ideb_anos": [],
+                "ideb_ano": None,
                 "municipios": [],
                 "etapas": [],
                 "situacoes": [],
@@ -1738,6 +1751,11 @@ def criar_app(
             if parte.strip()
         }
         etapas_filtro = {item.strip() for item in etapa if item.strip()}
+        anos_ideb, notas_por_escola = consultar_ideb(sessao, ideb_ano, etapas_filtro)
+        if ideb_ano is not None and ideb_ano not in anos_ideb:
+            raise APIError(422, "Edição do IDEB indisponível.")
+        edicao = ideb_ano or (anos_ideb[0] if anos_ideb else None)
+        ordem_ideb: dict[str, float] = {}
         sits_filtro_norm = {
             normalize(parte)
             for item in situacao
@@ -1783,6 +1801,21 @@ def criar_app(
             if sits_filtro_norm and normalize(sit) not in sits_filtro_norm:
                 continue
 
+            notas = notas_por_escola.get(co_entidade, {})
+            # Os dois limites devem valer para a mesma etapa.
+            validas = [
+                nota for nota in notas.values()
+                if nota is not None
+                and (ideb_min is None or nota >= ideb_min)
+                and (ideb_max is None or nota <= ideb_max)
+            ]
+            if (faixa_ideb or ideb_status == "com_nota") and not validas:
+                continue
+            if ideb_status == "sem_nota" and validas:
+                continue
+            if validas and ordenar in {"ideb_asc", "ideb_desc"}:
+                ordem_ideb[co_entidade] = min(validas) if ordenar == "ideb_asc" else -max(validas)
+
             coords_mun = COORDENADAS_MUNICIPIOS_MT.get(co_mun)
             exact_lat = geo_escola[0] if geo_escola else None
             exact_lng = geo_escola[1] if geo_escola else None
@@ -1809,6 +1842,7 @@ def criar_app(
                 "full_time": bool(row["tempo_integral"]),
                 "eja_certifier": bool(row["unidade_certificadora_eja"]),
                 "census_year": row["ano_censo"],
+                "ideb": {"ano": edicao, "notas": notas} if edicao else None,
             }
             itens.append(item)
             coords_cluster = coords_mun or ((lat_val, lng_val) if lat_val is not None and lng_val is not None else None)
@@ -1845,11 +1879,17 @@ def criar_app(
             itens.sort(key=lambda item: (normalize(item["name"]), normalize(item["city"])))
         elif ordenar == "inep":
             itens.sort(key=lambda item: item["id"])
+        elif ordenar in {"ideb_asc", "ideb_desc"}:
+            itens.sort(key=lambda item: (
+                ordem_ideb.get(item["id"], float("inf")), normalize(item["name"]), item["id"]
+            ))
         else:
             itens.sort(key=lambda item: (normalize(item["city"]), normalize(item["name"])))
 
         return {
             "items": itens[:limite],
+            "ideb_anos": anos_ideb,
+            "ideb_ano": edicao,
             "map_clusters": sorted(clusters.values(), key=lambda c: normalize(c["city"])),
             "total": len(itens),
             "municipios": sorted(municipios_set),
@@ -2336,7 +2376,13 @@ def criar_app(
             if provedor is None and cfg.agente_ativo and cfg.permitir_texto_cidadao_ia_externa and chave:
                 provedor = ProvedorOpenAIRedacao(chave=chave, modelo=cfg.agente_modelo, timeout=cfg.agente_timeout)
             inicio = time.monotonic()
-            resultado, minuta, referencias = redigir_minuta(dicionario, consulta, provedor=provedor)
+            falha_redacao = None
+            try:
+                resultado, minuta, referencias = redigir_minuta(dicionario, consulta, provedor=provedor)
+            except (OpenAIError, ValidationError, ValueError) as exc:
+                falha_redacao = type(exc).__name__
+                resultado, minuta, referencias = redigir_minuta(dicionario, consulta)
+                sol.encaminhada = True
             conteudo = dicionario.model_dump(mode="json")
             conteudo["resultado_proposto"] = resultado
             primeiro_nome = (sol.solicitante.nome or "Cidadão").split()[0]
@@ -2354,18 +2400,32 @@ def criar_app(
                 or consulta.estado == "revisao_necessaria"
             ):
                 sol.encaminhada = True
-            usou_ia = provedor is not None and bool(referencias)
+            usou_ia = provedor is not None and bool(referencias) and not falha_redacao
             sessao.add(EventoAuditoria(
                 execucao_id=coordenador.execucao.id, protocolo=sol.protocolo,
                 etapa="minuta_individual", ferramenta="redigir_minuta", status="concluida",
                 modelo=cfg.agente_modelo if usou_ia else None,
                 versao_prompt=VERSAO_PROMPT_INDIVIDUAL, fontes=referencias, autor_id=autor_id,
                 duracao_ms=int((time.monotonic() - inicio) * 1000),
-                detalhes={"origem": "ia" if usou_ia else "deterministica", "versao": versao},
+                detalhes={"origem": "ia" if usou_ia else "deterministica", "versao": versao,
+                          "falha_redacao": falha_redacao},
             ))
             return {"referencias": referencias, "versao": versao}
 
         def encaminhar(_resultados):
+            if sol.situacao == SituacaoSolicitacao.EM_PROCESSAMENTO.value:
+                registro = carregar_dicionario()
+                if registro is not None:
+                    dicionario = DicionarioResposta.model_validate(registro.dados_json)
+                    if dicionario.situacao in {
+                        SituacaoSolicitacao.AGUARDANDO_REVISAO,
+                        SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO,
+                    }:
+                        mudar_estado(sessao, sol, dicionario.situacao,
+                                     motivo="Dados existentes encaminhados para análise",
+                                     autor_id=autor_id)
+                    else:
+                        raise ValueError("Dicionário existente não permite encaminhar à revisão.")
             return {"situacao": sol.situacao, "publicada": False}
 
         execucao = coordenador.executar([
@@ -2374,7 +2434,10 @@ def criar_app(
             FerramentaProcessamento("gerar_minuta", redigir, cfg.agente_modelo, VERSAO_PROMPT_INDIVIDUAL),
             FerramentaProcessamento("encaminhar_revisao", encaminhar),
         ])
-        if execucao.erro and "extrair_validar" not in execucao.checkpoint.get("resultados", {}):
+        if execucao.erro and (
+            sol.situacao == SituacaoSolicitacao.EM_PROCESSAMENTO.value
+            or "extrair_validar" not in execucao.checkpoint.get("resultados", {})
+        ):
             if sol.situacao != SituacaoSolicitacao.ERRO_PROCESSAMENTO.value:
                 if sol.situacao != SituacaoSolicitacao.EM_PROCESSAMENTO.value:
                     mudar_estado(sessao, sol, SituacaoSolicitacao.EM_PROCESSAMENTO,
@@ -2827,10 +2890,11 @@ def criar_app(
         return solicitante.id
 
     def _resumo_conversa(conversa: Conversa, msgs: list[MensagemChat]) -> dict[str, Any]:
-        primeira_usuario = next((m.conteudo for m in msgs if m.papel == "usuario" and m.conteudo.strip()), "")
+        primeira_usuario = next((mascarar_pii(m.conteudo).texto_mascarado for m in msgs if m.papel == "usuario" and m.conteudo.strip()), "")
         titulo = (primeira_usuario[:50].rstrip() + "…") if len(primeira_usuario) > 50 else (primeira_usuario or "Nova conversa")
         ultima = msgs[-1] if msgs else None
-        preview = (ultima.conteudo[:65].rstrip() + "…") if ultima and len(ultima.conteudo) > 65 else (ultima.conteudo if ultima else "")
+        texto_ultima = mascarar_pii(ultima.conteudo).texto_mascarado if ultima else ""
+        preview = (texto_ultima[:65].rstrip() + "…") if len(texto_ultima) > 65 else texto_ultima
         atualizado = ultima.criado_em if ultima and ultima.criado_em else conversa.criado_em
         return {
             "id": conversa.id,
@@ -2944,7 +3008,7 @@ def criar_app(
                 {
                     "id": item.id,
                     "role": "user" if item.papel == "usuario" else "assistant",
-                    "text": item.conteudo,
+                    "text": mascarar_pii(item.conteudo).texto_mascarado,
                     "sources": list(item.fontes or []),
                     "created_at": _iso(item.criado_em),
                 }
@@ -2984,7 +3048,8 @@ def criar_app(
                 sessao.add(conversa)
                 sessao.flush()
 
-        sessao.add(MensagemChat(conversa_id=conversa.id, papel="usuario", conteudo=mensagem))
+        mensagem_segura = mascarar_pii(mensagem).texto_mascarado
+        sessao.add(MensagemChat(conversa_id=conversa.id, papel="usuario", conteudo=mensagem_segura))
 
         resposta_texto = ""
         fontes: list[dict[str, Any]] = []
@@ -3068,6 +3133,7 @@ def criar_app(
                 fontes=[fonte["id"] for fonte in fontes], erro=erro_execucao,
                 detalhes={"conversa_id": conversa.id, "ferramentas": ferramentas_executadas}))
 
+        resposta_texto = mascarar_pii(resposta_texto).texto_mascarado
         sessao.add(
             MensagemChat(
                 conversa_id=conversa.id,
@@ -3080,8 +3146,8 @@ def criar_app(
         )
         sessao.flush()
         if extra.get("mode") == "indisponivel":
-            return JSONResponse(status_code=503, content={"error": resposta_texto, "conversation_id": conversa.id, **extra})
-        return {"text": resposta_texto, "sources": fontes, "conversation_id": conversa.id, **extra}
+            return JSONResponse(status_code=503, content={"error": resposta_texto, "user_text": mensagem_segura, "conversation_id": conversa.id, **extra})
+        return {"text": resposta_texto, "user_text": mensagem_segura, "sources": fontes, "conversation_id": conversa.id, **extra}
 
     # --- Dashboard (RF07) e Relatórios Gerenciais (RF08 + RF09) ---
 
@@ -3324,6 +3390,7 @@ def criar_app(
         )
         if atual is None:
             raise APIError(404, "Relatório não encontrado.")
+
         if atual.revisao is None or atual.revisao.decisao not in {"reprovada", "correcao"}:
             raise APIError(409, "Apenas relatórios reprovados ou em correção podem ser reprocessados.")
 

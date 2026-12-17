@@ -487,3 +487,26 @@ def test_endpoint_relatorios_persiste_modelo_quando_provedor_rf08_injetado(tmp_p
             assert rel_db is not None
             assert rel_db.modelo == "gpt-4o-mini"
             assert rel_db.versao_prompt == VERSAO_PROMPT_RF08
+
+
+def test_tendencia_compara_dois_meses_completos_do_recorte():
+    from datetime import UTC, datetime
+    from backend.servicos.relatorios_rf08 import gerar_minuta_portal_rf08
+
+    dados = _snapshot_portal_exemplo(total=4)
+    dados["volume"] = [
+        {"label": "2026-01-10", "count": 1},
+        {"label": "2026-02-10", "count": 3},
+    ]
+    resultado = gerar_minuta_portal_rf08(
+        dados,
+        periodo_inicio=datetime(2026, 1, 1, 4, tzinfo=UTC),
+        periodo_fim=datetime(2026, 3, 1, 3, 59, tzinfo=UTC),
+        filtros={}, modelo="teste",
+    )
+    comparacao = resultado.minuta.snapshot.indicadores["comparacao_mensal"]
+    assert comparacao["total_anterior"] == 1
+    assert comparacao["total_atual"] == 3
+    assert "aumentou" in resultado.minuta.texto
+    assert "01/2026" in resultado.minuta.texto
+    assert "02/2026" in resultado.minuta.texto

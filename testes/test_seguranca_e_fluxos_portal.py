@@ -303,7 +303,7 @@ def test_fluxos_reprovar_corrigir_reprocessar_chat_persistido_e_rotas_publicas(t
         assert reaberto.json()["version"] == 3
         assert reaberto.json()["status"] == "aguardando_revisao"
 
-        # Relatorio: gerar -> reprovar -> reprocessar -> v2 com fontes e metadados
+        # Relatorio: gerar e reprocessar diretamente com fontes e metadados
         rel = client.post("/api/relatorios", json={"filters": {}}).json()
         assert len(rel["sources"]) >= 3
         assert rel["period_start"] is not None
@@ -869,3 +869,24 @@ def test_escolas_aceita_multiplos_filtros_cumulativos(tmp_path):
         dados = resp_cumul.json()
         assert dados["total"] == 1
         assert dados["items"][0]["name"] == "EE Sinop Norte"
+
+
+def test_chat_mascara_dados_pessoais_ao_gravar_e_ao_ler_conversas_antigas(tmp_path):
+    from sqlalchemy import select
+    from backend.banco.modelos import MensagemChat
+
+    client = _criar_cliente(tmp_path)
+    with client:
+        assert client.post("/api/auth/demo", json={"id": "demo-cidadao"}).status_code == 200
+        resposta = client.post("/api/chat/mensagens", json={"message": "Meu CPF é 123.456.789-01"})
+        assert resposta.status_code in (200, 503)
+        conversa_id = resposta.json()["conversation_id"]
+        with client.app.state.session_factory.begin() as sessao:
+            mensagens = sessao.scalars(select(MensagemChat).where(MensagemChat.conversa_id == conversa_id)).all()
+            assert all("123.456.789-01" not in item.conteudo for item in mensagens)
+            mensagens[0].conteudo = "CPF antigo 123.456.789-01"
+        historico = client.get("/api/chat/mensagens", params={"conversa_id": conversa_id}).json()
+        conversas = client.get("/api/chat/conversas").json()
+        assert "123.456.789-01" not in str(historico)
+        assert "123.456.789-01" not in str(conversas)
+        assert "[CPF_MASCARADO]" in str(historico)

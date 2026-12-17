@@ -136,7 +136,7 @@ def gerar_minuta_gerencial(
         raise TypeError("limitacoes deve ser tupla")
     instrucao = (
         "Redija uma minuta gerencial objetiva usando exclusivamente o snapshot JSON abaixo. "
-        "Nao invente numeros, tendencias ou causalidade; preserve limitacoes e indique revisao "
+        "Nao invente numeros, tendencias ou causalidade; preserve as limitacoes "
         "quando o estado estiver ausente. Snapshot: "
         + _json_snapshot(snapshot, limitacoes)
     )
@@ -168,7 +168,8 @@ def gerar_minuta_gerencial_estruturada(
         raise TypeError("limitacoes deve ser tupla")
     instrucao = (
         "Gere uma minuta e informe indicadores_referenciados usando exclusivamente o snapshot JSON. "
-        "Nao invente numeros, tendencias ou causalidade. Snapshot: "
+        "Use a comparacao mensal quando estiver disponível para relatar a variação observada, "
+        "sem afirmar causalidade. Nao invente numeros ou tendencias. Snapshot: "
         + _json_snapshot(snapshot, limitacoes)
     )
     resposta = provedor.gerar_minuta(instrucao)

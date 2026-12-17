@@ -1,4 +1,6 @@
-# Registro de decisões RF05, RF08 e RF11
+# Registro histórico de decisões RF05, RF08 e RF11
+
+Este documento registra decisões de uma etapa anterior e não é um retrato atual do sistema. Consulte o relatório técnico e os guias de integração para o estado atual. As decisões sobre os fluxos de embeddings e os métodos de persistência e chunking aguardam alinhamento entre Fabrício e Leonardo.
 
 Cada item distingue fato verificado, decisão comunicada e pendência. Uma comunicação da equipe não constitui migration, contrato ou integração aprovada automaticamente.
 

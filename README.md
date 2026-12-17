@@ -62,9 +62,11 @@ docker exec seduc-silo sh -c 'mc alias set local http://localhost:9000 "$MINIO_R
 
 ---
 
-## 4. Aplicar as migrations do banco (`001` a `007`)
+## 4. Aplicar as migrations do banco (`001` a `008`)
 
-Execute as migrations em ordem numérica usando o próprio container `seduc-postgres` (não exige `psql` instalado localmente):
+A migration 001 pressupõe tabelas operacionais e do acervo já existentes. Em um banco totalmente vazio, ela falha em `public.solicitantes`. Os scripts deste repositório ainda não fornecem o esquema inicial completo. Para reproduzir o ambiente, é necessário obter o esquema-base compatível da equipe antes de aplicar as migrations. As fixtures de `deploy/postgres/init-testes.sql` são sintéticas e não substituem esse esquema.
+
+Com o esquema-base compatível instalado, execute as migrations em ordem numérica usando o container `seduc-postgres`:
 
 **Windows (PowerShell):**
 ```powershell
@@ -75,7 +77,8 @@ $migrations = @(
   "004_rf05_proveniencia_trechos.sql",
   "005_rf05_embeddings_hash.sql",
   "006_perfis_autenticacao_portal.sql",
-  "007_consultas_analiticas_restritas.sql"
+  "007_consultas_analiticas_restritas.sql",
+  "008_notificacoes_usuario.sql"
 )
 foreach ($m in $migrations) {
   Get-Content "engenharia_dados/banco/migrations/$m" -Raw | docker exec -i seduc-postgres psql -U seduc_admin -d seduc_dados -v ON_ERROR_STOP=1
@@ -91,7 +94,8 @@ for m in \
   004_rf05_proveniencia_trechos.sql \
   005_rf05_embeddings_hash.sql \
   006_perfis_autenticacao_portal.sql \
-  007_consultas_analiticas_restritas.sql; do
+  007_consultas_analiticas_restritas.sql \
+  008_notificacoes_usuario.sql; do
   docker exec -i seduc-postgres psql -U seduc_admin -d seduc_dados -v ON_ERROR_STOP=1 < "engenharia_dados/banco/migrations/$m"
 done
 ```

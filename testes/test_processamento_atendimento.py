@@ -312,3 +312,76 @@ def test_audio_gravado_fica_local_e_busca_usa_somente_categoria(tmp_path, monkey
             extracao = sessao.scalar(select(ExtracaoDocumento))
             assert extracao.metodo == "transcricao"
             assert extracao.texto_extraido == trecho
+
+
+def test_minuta_invalida_encaminha_para_revisao_com_fontes(tmp_path):
+    client, _ = _criar_cliente(tmp_path)
+    recuperador = Mock()
+    recuperador.buscar.return_value = ConsultaDocumental(
+        estado="evidencia",
+        evidencias=[Evidencia(id="DOC-1", title="Manual", content="Consulte a escola.")],
+    )
+    provedor = Mock()
+    provedor.gerar.side_effect = ValueError("Resposta inválida do modelo")
+    client.app.state.recuperador_documental = recuperador
+    client.app.state.provedor_minuta_individual = provedor
+    with client:
+        login(client)
+        pedido = abrir_pedido(client)
+        client.post(
+            f"/api/solicitacoes/{pedido}/anexos",
+            files=[("files", ("dados.json", b'{"municipio":"Cuiaba"}', "application/json"))],
+        )
+        resposta = client.post(f"/api/solicitacoes/{pedido}/envio")
+        assert resposta.status_code == 200
+        assert resposta.json()["status"] in {"aguardando_revisao", "aguardando_complementacao"}
+        with client.app.state.session_factory() as sessao:
+            evento = sessao.scalar(select(EventoAuditoria).where(EventoAuditoria.etapa == "minuta_individual"))
+            assert evento.detalhes["falha_redacao"] == "ValueError"
+            assert evento.detalhes["origem"] == "deterministica"
+
+
+def test_falha_estruturacao_ia_preserva_pedido_para_analise(tmp_path, monkeypatch):
+    from httpx import Request
+    from openai import APIConnectionError
+
+    client, _ = _criar_cliente(tmp_path)
+    client.app.state.config.agente_ativo = True
+    client.app.state.config.permitir_texto_cidadao_ia_externa = True
+    adaptador = Mock()
+    adaptador.disponivel = True
+    adaptador.extrair_campos_solicitacao.side_effect = APIConnectionError(
+        request=Request("POST", "https://example.invalid")
+    )
+    monkeypatch.setattr(
+        "engenharia_dados.extracao.estruturador_solicitacao.AdaptadorOpenAI",
+        lambda config: adaptador,
+    )
+    with client:
+        login(client)
+        pedido = abrir_pedido(client)
+        resposta = client.post(f"/api/solicitacoes/{pedido}/envio")
+        assert resposta.status_code == 200
+        assert resposta.json()["status"] in {"aguardando_revisao", "aguardando_complementacao"}
+        with client.app.state.session_factory() as sessao:
+            dicionario = sessao.scalar(select(DicionarioRespostaTabela))
+            assert any("Estruturação por IA indisponível" in obs for obs in dicionario.dados_json["observacoes_internas"])
+
+
+def test_historico_de_situacao_mascara_cpf_no_motivo(tmp_path):
+    from backend.banco.modelos import HistoricoEstado
+    from backend.servicos.estados import mudar_estado
+
+    client, _ = _criar_cliente(tmp_path)
+    with client:
+        login(client)
+        pedido = abrir_pedido(client)
+        with client.app.state.session_factory.begin() as sessao:
+            sol = sessao.get(Solicitacao, int(pedido))
+            mudar_estado(sessao, sol, "em_processamento", motivo="CPF 123.456.789-01")
+            motivo = sessao.scalar(
+                select(HistoricoEstado.motivo)
+                .where(HistoricoEstado.solicitacao_id == int(pedido))
+                .order_by(HistoricoEstado.id.desc())
+            )
+            assert motivo == "CPF [CPF_MASCARADO]"

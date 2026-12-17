@@ -9,6 +9,12 @@
   .hero-copy { max-width: 600px; }
 }
 
+@media (max-width: 1399px) {
+  .school-filter-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ideb-intro { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .school-filter-row .field.search-field { grid-column: 1 / -1; }
+}
+
 /* Notebooks menores e tablets em paisagem (<= 1200px) */
 @media (max-width: 1200px) {
   .sidebar { width: 222px; padding-left: 14px; padding-right: 14px; }
@@ -20,8 +26,6 @@
   .two-columns { grid-template-columns: minmax(0, 1fr) 270px; gap: 18px; }
   .acervo-layout { grid-template-columns: minmax(0, 1fr) 320px; }
   .acervo-layout .acervo-grid { grid-template-columns: 1fr; }
-  .school-filter-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .school-filter-row .field.search-field { grid-column: 1 / -1; }
   .service-card, .stat-card { padding: 16px; }
   .stat-top { font-size: .75rem; }
   .service-grid { gap: 12px; }
@@ -44,7 +48,6 @@
   .acervo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .school-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .school-filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .school-filter-row .field.search-field { grid-column: 1 / -1; }
   .schools-map-frame { height: 460px; }
   .top-date { display: none; }
   .chat-layout { grid-template-columns: 1fr; }
@@ -215,6 +218,9 @@
 
   .school-filter-card { padding: 14px; }
   .school-filter-row { grid-template-columns: 1fr; gap: 10px; }
+  .school-filter-row.ideb-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ideb-filters select, .ideb-filters input { padding-inline: 8px; }
+  .ideb-filters select { padding-right: 24px; }
   .school-filter-toggles { flex-direction: column; align-items: stretch; gap: 10px; }
   .school-filter-toggles .button-row { width: 100%; }
   .school-filter-toggles .button-row .btn { flex: 1; }

@@ -3,6 +3,8 @@ import time
 from typing import Any
 from uuid import uuid4
 
+from openai import OpenAIError
+from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -332,13 +334,19 @@ class ProcessadorSolicitacaoDados:
         if usar_openai_estruturacao and textos_para_estruturar:
             adaptador = AdaptadorOpenAI(self.config)
             if adaptador.disponivel:
-                resp = adaptador.extrair_campos_solicitacao(
-                    "\n\n".join(textos_para_estruturar),
-                    categoria_sugerida=solicitacao.categoria,
-                )
-                campos_estruturados = dict(resp.conteudo)
-                modelo_usado = resp.modelo
-                versao_prompt = resp.versao_prompt
+                try:
+                    resp = adaptador.extrair_campos_solicitacao(
+                        "\n\n".join(textos_para_estruturar),
+                        categoria_sugerida=solicitacao.categoria,
+                    )
+                    campos_estruturados = dict(resp.conteudo)
+                    modelo_usado = resp.modelo
+                    versao_prompt = resp.versao_prompt
+                except (OpenAIError, ValidationError) as exc:
+                    observacoes_internas.append(
+                        f"Estruturação por IA indisponível ({type(exc).__name__}). "
+                        "Dados processados sem IA e sujeitos à revisão humana."
+                    )
 
         campos_estruturados, verificacoes_campos, conflitos = extrair_campos(
             evidencias_campos, campos_estruturados,

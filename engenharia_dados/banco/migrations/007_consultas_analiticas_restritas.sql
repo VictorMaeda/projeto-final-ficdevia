@@ -21,4 +21,7 @@ BEGIN
         END IF;
     END LOOP;
 END $$;
+INSERT INTO public.schema_migrations (versao)
+VALUES ('007_consultas_analiticas_restritas')
+ON CONFLICT (versao) DO NOTHING;
 COMMIT;

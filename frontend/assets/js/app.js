@@ -45,8 +45,9 @@ const paths = {
 const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { user: null, services: [], servicesLoaded: false, meta: {}, records: [], schools: [], schoolClusters: [], schoolTotal: 0, schoolPage: 1, schoolMapStyle: 'm', schoolFilters: { q: '', municipio: [], etapa: [], tempo_integral: false, eja_certificadora: false, situacao: [], ordenar: 'municipio' }, selectedSchoolId: null, notifications: [], unreadNotifications: 0, notifOpen: false, notifFilter: 'all', category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], conversations: [], activeConversationId: null, chatBusy: false, intakeChat: [], intakeDraft: null, intakeBusy: false, submission: null, afterLogin: null, authTab: 'login' };
+const state = { user: null, intakeChat: [], intakeDraft: null, intakeBusy: false, services: [], servicesLoaded: false, meta: {}, records: [], schools: [], schoolClusters: [], schoolTotal: 0, schoolPage: 1, schoolMapStyle: 'm', schoolFilters: schoolFiltersFromParams(), selectedSchoolId: null, notifications: [], unreadNotifications: 0, notifOpen: false, notifFilter: 'all', category: 'Todos', page: 1, files: [], acervoFile: null, chat: [], conversations: [], activeConversationId: null, chatBusy: false, submission: null, afterLogin: null, authTab: 'login' };
 let schoolSearchTimer;
+let schoolFilterRequest;
 let schoolsLeafletMap = null;
 let schoolsTileLayer = null;
 let schoolsMarkersLayer = null;
@@ -895,8 +896,10 @@ async function newRequest(query, token) {
   if (token !== routeVersion) return;
   const draft = state.requestDraft?.owner === state.user.id ? state.requestDraft : null;
   const modoChat = query.get('modo') === 'chat';
-  if (!modoChat) state.files = [];
-  state.submission = null;
+  if (!modoChat) {
+    state.files = [];
+    state.submission = null;
+  }
   const dbDown = !svcOk('database');
   const storageDown = !svcOk('storage');
   const aiUp = svcOk('ai');
@@ -1339,6 +1342,27 @@ function schoolMapsUrl(school) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
+const idebLabels = {
+  anos_iniciais: 'Anos iniciais',
+  anos_finais: 'Anos finais',
+  ensino_medio: 'Ensino médio',
+};
+const idebFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+
+function schoolIdeb(ideb) {
+  if (!ideb) return '';
+  const entries = Object.entries(idebLabels).filter(([key]) => key in ideb.notas);
+  const hasScore = entries.some(([key]) => ideb.notas[key] != null);
+  const scores = hasScore ? entries.map(([key, label]) => {
+    const score = ideb.notas[key];
+    return `<div><dt>${label}</dt><dd>${score == null ? '<span class="ideb-missing">Sem nota</span>' : idebFormat.format(score)}</dd></div>`;
+  }).join('') : '';
+  return `<section class="school-ideb" aria-label="IDEB ${e(ideb.ano)}">
+    <strong>IDEB ${e(ideb.ano)}</strong>
+    ${scores ? `<dl>${scores}</dl>` : '<span class="ideb-missing">Sem nota publicada</span>'}
+  </section>`;
+}
+
 function schoolPopupHtml(school, showFilterCity = false) {
   const href = schoolMapsUrl(school);
   const approxNote = school.geo_precision !== 'exact'
@@ -1347,6 +1371,7 @@ function schoolPopupHtml(school, showFilterCity = false) {
   return `<div class="map-popup">
     <h3>${e(school.name)}</h3>
     <p class="map-popup-sub">${e(school.city)} · Código Inep ${e(school.id)}</p>
+    ${schoolIdeb(school.ideb)}
     ${school.address ? `<p class="map-popup-meta">${e(school.address)}</p>` : ''}
     ${school.phone ? `<p class="map-popup-meta">Tel.: ${e(school.phone)}</p>` : ''}
     ${approxNote}
@@ -1463,7 +1488,11 @@ function renderSchoolsMapMarkers(focusedSchool = null) {
       });
       const marker = window.L.marker([plotLat, plotLng], { icon: pinIcon, zIndexOffset: isFocused ? 1000 : isExact ? 200 : 0 })
         .bindTooltip(`${e(school.name)}${isExact ? '' : ' (aprox.)'}`, { direction: 'top', offset: [0, -pinSize / 2] })
-        .bindPopup(schoolPopupHtml(school, !f.municipio && clusters.length > 1), { maxWidth: 320 });
+        .bindPopup(schoolPopupHtml(school, !hasCities && clusters.length > 1), {
+          maxWidth: Math.min(320, map.getSize().x - 54),
+          maxHeight: map.getSize().y - 140,
+          autoPanPaddingTopLeft: [6, map.getSize().x < 440 ? 80 : 52],
+        });
       marker.addTo(schoolsMarkersLayer);
       if (isExact || exactCount === 0) bounds.push([plotLat, plotLng]);
       if (isFocused) focusedMarker = { marker, lat: plotLat, lng: plotLng, isExact };
@@ -1477,8 +1506,10 @@ function renderSchoolsMapMarkers(focusedSchool = null) {
     if (mapSum) mapSum.textContent = `${exactCount + approxCount} escola${exactCount + approxCount === 1 ? '' : 's'} no mapa`;
 
     if (focusedMarker) {
+      map.once('moveend', () => {
+        if (map.hasLayer(focusedMarker.marker)) focusedMarker.marker.openPopup();
+      });
       map.flyTo([focusedMarker.lat, focusedMarker.lng], focusedMarker.isExact ? 16 : 13, { duration: 0.6 });
-      setTimeout(() => focusedMarker.marker.openPopup(), 320);
     } else if (bounds.length === 1) {
       map.setView(bounds[0], 15);
     } else if (bounds.length > 1) {
@@ -1527,6 +1558,49 @@ function multiFilterControl(id, name, allLabel, options, selected = [], disabled
   </details>`;
 }
 
+function idebControls(years, f) {
+  if (!years.length) return '<p class="field-hint">Dados do IDEB indisponíveis no momento.</p>';
+  const limit = (key, label, placeholder) => `<div class="field">
+    <label for="school-${key}">${label}</label>
+    <input id="school-${key}" name="${key}" type="text" inputmode="decimal" data-ideb-limit
+      aria-describedby="ideb-error" placeholder="${placeholder}" value="${e(f[key].replace('.', ','))}">
+  </div>`;
+  return `<div class="school-filter-row ideb-filters" role="group" aria-label="Filtros do IDEB">
+    <div class="ideb-intro"><strong>${icon('chart', 17)} IDEB</strong><span>Notas por etapa de ensino</span></div>
+    <div class="field"><label for="school-ideb-year">Edição</label>
+      <select id="school-ideb-year" name="ideb_ano">${years.map((year, i) => option(i ? year : '', year, f.ideb_ano)).join('')}</select></div>
+    <div class="field"><label for="school-ideb-status">Disponibilidade</label>
+      <select id="school-ideb-status" name="ideb_status">${option('', 'Todas', f.ideb_status)}${option('com_nota', 'Com nota', f.ideb_status)}${option('sem_nota', 'Sem nota', f.ideb_status)}</select></div>
+    ${limit('ideb_min', 'Nota mínima', '0,0')}
+    ${limit('ideb_max', 'Nota máxima', '10,0')}
+  </div><div id="ideb-error" class="form-error" role="alert"></div>`;
+}
+
+function syncIdebControls() {
+  const form = $('#school-filters');
+  if (!form?.elements.ideb_ano) return;
+  const f = state.schoolFilters;
+  for (const key of ['ideb_ano', 'ideb_status', 'ideb_min', 'ideb_max']) {
+    const control = form.elements[key];
+    if (control.matches('[data-ideb-limit]')) {
+      control.disabled = f.ideb_status === 'sem_nota';
+      control.value = f[key].replace('.', ',');
+    } else control.value = f[key];
+  }
+  validateIdebRange();
+}
+
+function validateIdebRange() {
+  const error = $('#ideb-error');
+  if (!error) return true;
+  const { ideb_min: min, ideb_max: max } = state.schoolFilters;
+  const invalid = [min, max].some(value => value && (!/^\d{1,2}(?:\.\d{0,2})?$/.test(value) || Number(value) > 10));
+  error.textContent = invalid ? 'Informe notas de 0 a 10, com até duas casas decimais.'
+    : min && max && Number(min) > Number(max) ? 'A nota mínima deve ser menor ou igual à máxima.' : '';
+  for (const el of document.querySelectorAll('[data-ideb-limit]')) el.setAttribute('aria-invalid', String(Boolean(error.textContent)));
+  return !error.textContent;
+}
+
 function syncSchoolFilterControls() {
   const f = state.schoolFilters;
   document.querySelectorAll('[data-multi-filter]').forEach(details => {
@@ -1550,6 +1624,10 @@ function renderActiveSchoolFilterChips() {
   for (const m of f.municipio) pills.push({ type: 'municipio', value: m, label: `Município: ${m}` });
   for (const st of f.etapa) pills.push({ type: 'etapa', value: st, label: `Etapa: ${st}` });
   for (const sit of f.situacao) pills.push({ type: 'situacao', value: sit, label: `Situação: ${sit}` });
+  if (f.ideb_ano) pills.push({ type: 'ideb_ano', label: `IDEB: ${f.ideb_ano}` });
+  if (f.ideb_status) pills.push({ type: 'ideb_status', label: f.ideb_status === 'com_nota' ? 'Com nota do IDEB' : 'Sem nota do IDEB' });
+  if (f.ideb_min) pills.push({ type: 'ideb_min', label: `IDEB ≥ ${idebFormat.format(f.ideb_min)}` });
+  if (f.ideb_max) pills.push({ type: 'ideb_max', label: `IDEB ≤ ${idebFormat.format(f.ideb_max)}` });
   if (f.tempo_integral) pills.push({ type: 'tempo_integral', value: '', label: 'Tempo Integral' });
   if (f.eja_certificadora) pills.push({ type: 'eja_certificadora', value: '', label: 'Certificadora EJA' });
   box.innerHTML = pills.map(p => `<button type="button" class="active-filter-pill" data-remove-school-filter="${e(p.type)}" data-filter-value="${e(p.value)}" aria-label="Remover filtro ${e(p.label)}"><span>${e(p.label)}</span><span aria-hidden="true">×</span></button>`).join('');
@@ -1564,6 +1642,9 @@ function buildSchoolQueryParams() {
   if (f.tempo_integral) qs.set('tempo_integral', 'true');
   if (f.eja_certificadora) qs.set('eja_certificadora', 'true');
   for (const sit of f.situacao) qs.append('situacao', sit);
+  for (const key of ['ideb_ano', 'ideb_status', 'ideb_min', 'ideb_max']) {
+    if (f[key]) qs.set(key, f[key]);
+  }
   if (f.ordenar && f.ordenar !== 'municipio') qs.set('ordenar', f.ordenar);
   qs.set('limite', '1000');
   return qs;
@@ -1571,29 +1652,39 @@ function buildSchoolQueryParams() {
 
 function hasActiveSchoolFilters() {
   const f = state.schoolFilters;
-  return Boolean(f.q.trim() || f.municipio.length || f.etapa.length || f.tempo_integral || f.eja_certificadora || f.situacao.length || (f.ordenar && f.ordenar !== 'municipio'));
+  return Boolean(f.q.trim() || f.municipio.length || f.etapa.length || f.tempo_integral ||
+    f.eja_certificadora || f.situacao.length || f.ideb_ano || f.ideb_status || f.ideb_min ||
+    f.ideb_max || f.ordenar !== 'municipio');
 }
 
 async function fetchFilteredSchools() {
-  if (!svcOk('database')) return;
+  clearTimeout(schoolSearchTimer);
+  schoolFilterRequest?.abort();
+  if (!svcOk('database') || !$('#school-results')) return;
+  const clearBtn = $('[data-action="clear-school-filters"]');
+  if (clearBtn) clearBtn.disabled = !hasActiveSchoolFilters();
+  if (!validateIdebRange()) return;
+  const request = new AbortController();
+  schoolFilterRequest = request;
   try {
     renderActiveSchoolFilterChips();
-    const result = await api(`/escolas?${buildSchoolQueryParams()}`);
-    if (!$('#school-results')) return;
+    const result = await api(`/escolas?${buildSchoolQueryParams()}`, { signal: request.signal });
+    if (request.signal.aborted || !$('#school-results')) return;
     state.schoolPage = 1;
     schoolResults(result.items, result.total, result.counts, result.map_clusters);
-    const clearBtn = $('[data-action="clear-school-filters"]');
-    if (clearBtn) clearBtn.disabled = !hasActiveSchoolFilters();
   } catch (error) {
-    toast(error.message, true);
+    if (error.name !== 'AbortError') toast(error.message, true);
   }
 }
 
-async function schools(token, params) {
-  destroySchoolsMap();
+function schoolFiltersFromParams(params = new URLSearchParams()) {
   const multiParam = name => params.getAll(name).flatMap(v => v.split(',')).map(v => v.trim()).filter(Boolean);
-  state.schoolFilters = {
+  return {
     q: params.get('q') || '',
+    ideb_ano: params.get('ideb_ano') || '',
+    ideb_status: params.get('ideb_status') || '',
+    ideb_min: (params.get('ideb_min') || '').replace(',', '.'),
+    ideb_max: (params.get('ideb_max') || '').replace(',', '.'),
     municipio: multiParam('municipio'),
     etapa: params.getAll('etapa').map(v => v.trim()).filter(Boolean),
     tempo_integral: params.get('tempo_integral') === 'true',
@@ -1601,6 +1692,11 @@ async function schools(token, params) {
     situacao: multiParam('situacao'),
     ordenar: params.get('ordenar') || 'municipio',
   };
+}
+
+async function schools(token, params) {
+  destroySchoolsMap();
+  state.schoolFilters = schoolFiltersFromParams(params);
   state.schoolPage = 1;
   state.selectedSchoolId = null;
   const result = svcOk('database')
@@ -1609,15 +1705,18 @@ async function schools(token, params) {
   if (token !== routeVersion) return;
   const f = state.schoolFilters;
   const dbDown = !svcOk('database');
-  $('#main').innerHTML = heading('Localização de escolas', 'Combine múltiplos municípios, etapas, situações, tempo integral ou EJA e acompanhe as unidades de Mato Grosso no mapa.', `<span class="badge badge-green" id="schools-total-badge">${result.total} ESCOLAS</span>`)
+  const years = result.ideb_anos || [];
+  if (f.ideb_ano === String(years[0])) f.ideb_ano = '';
+  $('#main').innerHTML = heading('Localização de escolas', 'Encontre escolas estaduais no mapa e consulte as notas do IDEB por etapa de ensino.', `<span class="badge badge-green" id="schools-total-badge">${result.total} ESCOLAS</span>`)
     + `<form id="school-filters" class="school-filter-card">
       <div class="school-filter-row">
         <div class="field search-field"><label for="school-search">Buscar por nome, bairro, município ou código Inep</label><div class="search-inline">${icon('search', 17)}<input id="school-search" name="q" value="${e(f.q)}" placeholder="Ex.: Liceu Cuiabano, CPA, Sinop ou 5100…" type="search"${dbDown ? ' disabled' : ''}></div></div>
         <div class="field"><label for="school-city">Municípios (${(result.municipios || []).length})</label>${multiFilterControl('school-city', 'municipio', 'Todos os municípios', result.municipios, f.municipio, dbDown)}</div>
         <div class="field"><label for="school-stage">Etapas ou modalidades</label>${multiFilterControl('school-stage', 'etapa', 'Todas as etapas', result.etapas, f.etapa, dbDown)}</div>
         <div class="field"><label for="school-status">Situações</label>${multiFilterControl('school-status', 'situacao', 'Todas as situações', result.situacoes, f.situacao, dbDown)}</div>
-        <div class="field"><label for="school-sort">Ordenar por</label><select name="ordenar" id="school-sort"${dbDown ? ' disabled' : ''}>${option('municipio', 'Município e nome', f.ordenar)}${option('nome', 'Nome (A–Z)', f.ordenar)}${option('inep', 'Código INEP', f.ordenar)}</select></div>
+        <div class="field"><label for="school-sort">Ordenar por</label><select name="ordenar" id="school-sort"${dbDown ? ' disabled' : ''}>${option('municipio', 'Município e nome', f.ordenar)}${option('nome', 'Nome (A–Z)', f.ordenar)}${option('inep', 'Código INEP', f.ordenar)}${years.length ? option('ideb_desc', 'Maior IDEB', f.ordenar) + option('ideb_asc', 'Menor IDEB', f.ordenar) : ''}</select></div>
       </div>
+      ${idebControls(years, f)}
       <div class="active-filter-chips" id="school-active-chips"></div>
       <div class="school-filter-toggles">
         <div class="filter-chips" role="group" aria-label="Filtros rápidos">
@@ -1648,6 +1747,7 @@ async function schools(token, params) {
     + `<div class="schools-summary-bar"><p id="school-count" class="text-sm muted"></p></div>`
     + `<div id="school-results" class="school-grid"></div><div id="schools-pager"></div>`;
   schoolResults(result.items, result.total, result.counts, result.map_clusters);
+  syncIdebControls();
   renderActiveSchoolFilterChips();
 }
 
@@ -1661,7 +1761,7 @@ function renderSchoolCardsPage() {
   $('#school-results').innerHTML = slice.length ? slice.map(s => {
     const mapsHref = schoolMapsUrl(s);
     const addressLine = s.address ? `<p class="text-xs muted school-address">${e(s.address)}${s.phone ? ` · Tel.: ${e(s.phone)}` : ''}</p>` : '';
-    return `<article class="school-card ${state.selectedSchoolId === s.id ? 'is-selected' : ''}" data-school-id="${e(s.id)}"><div class="school-card-header"><span class="m-0 service-icon">${icon('school', 24)}</span><div><h3>${e(s.name)}</h3><span class="text-xs muted">${e(s.city)} · Código Inep ${e(s.id)}</span></div></div><p class="text-sm muted">${e(s.network)} · ${e(s.status)}${s.census_year ? ` · Censo ${e(s.census_year)}` : ''}</p>${addressLine}<div class="school-tags">${(s.stages || []).map(stage => `<span class="badge badge-green">${e(stage)}</span>`).join('')}${s.full_time ? '<span class="badge badge-blue">Tempo integral</span>' : ''}${s.eja_certifier ? '<span class="badge badge-purple">Certificadora da EJA</span>' : ''}</div><div class="detail-buttons"><button type="button" class="btn btn-sm" data-map-school="${e(s.id)}">${icon('pin', 14)}Ver no mapa</button><a class="btn btn-secondary btn-sm" href="${e(mapsHref)}" target="_blank" rel="noopener noreferrer">Abrir no Google Maps</a>${button('Pedir orientação', '#/nova?servico=SED07', 'chat', 'btn-secondary btn-sm')}</div></article>`;
+    return `<article class="school-card ${state.selectedSchoolId === s.id ? 'is-selected' : ''}" data-school-id="${e(s.id)}"><div class="school-card-header"><span class="m-0 service-icon">${icon('school', 24)}</span><div><h3>${e(s.name)}</h3><span class="text-xs muted">${e(s.city)} · Código Inep ${e(s.id)}</span></div></div><p class="text-sm muted">${e(s.network)} · ${e(s.status)}${s.census_year ? ` · Censo ${e(s.census_year)}` : ''}</p>${addressLine}<div class="school-tags">${(s.stages || []).map(stage => `<span class="badge badge-green">${e(stage)}</span>`).join('')}${s.full_time ? '<span class="badge badge-blue">Tempo integral</span>' : ''}${s.eja_certifier ? '<span class="badge badge-purple">Certificadora da EJA</span>' : ''}</div>${schoolIdeb(s.ideb)}<div class="detail-buttons"><button type="button" class="btn btn-sm" data-map-school="${e(s.id)}">${icon('pin', 14)}Ver no mapa</button><a class="btn btn-secondary btn-sm" href="${e(mapsHref)}" target="_blank" rel="noopener noreferrer">Abrir no Google Maps</a>${button('Pedir orientação', '#/nova?servico=SED07', 'chat', 'btn-secondary btn-sm')}</div></article>`;
   }).join('') : empty(!svcOk('database') ? 'Banco de dados fora do ar' : 'Nenhuma escola encontrada', !svcOk('database') ? 'A lista de escolas voltará quando a conexão com o banco de dados for restabelecida.' : 'Remova um filtro ou busque por outro município ou outra etapa de ensino.');
 
   const pager = $('#schools-pager');
@@ -1745,8 +1845,8 @@ async function acervo(token) {
         <div class="field"><label for="acervo-tipo">Tipo</label><select id="acervo-tipo" name="tipo" required${uploadBlocked ? ' disabled' : ''}>${tipos.map(t => option(t)).join('')}</select></div>
         <div class="field"><label for="acervo-orgao">Órgão emissor</label><input id="acervo-orgao" name="orgao" value="SEDUC-MT" maxlength="200" required${uploadBlocked ? ' disabled' : ''}></div>
         <div class="field acervo-field-wide"><label>Serviços relacionados <span class="optional">opcional</span></label><div class="acervo-services-grid">${servicosDisponiveis.map(s => `<label class="acervo-service-check"><input type="checkbox" name="servicos" value="${e(s.id)}"${uploadBlocked ? ' disabled' : ''}><span>${e(s.label)}</span></label>`).join('')}</div></div>
-        <div class="field"><label for="acervo-finalidade">Finalidade ou resumo <span class="optional">opcional</span></label><textarea id="acervo-finalidade" name="finalidade" maxlength="500" placeholder="Descreva brevemente o assunto do documento."${uploadBlocked ? ' disabled' : ''}></textarea></div>
-        <div class="field"><label for="acervo-url">URL oficial de origem <span class="optional">opcional</span></label><input id="acervo-url" name="url_origem" type="url" maxlength="500" placeholder="https://www3.seduc.mt.gov.br/..."${uploadBlocked ? ' disabled' : ''}></div>
+        <div class="field acervo-field-wide"><label for="acervo-url">URL oficial de origem <span class="optional">opcional</span></label><input id="acervo-url" name="url_origem" type="url" maxlength="500" placeholder="https://www3.seduc.mt.gov.br/..."${uploadBlocked ? ' disabled' : ''}></div>
+        <div class="field acervo-field-wide"><label for="acervo-finalidade">Finalidade ou resumo <span class="optional">opcional</span></label><textarea id="acervo-finalidade" name="finalidade" maxlength="500" placeholder="Descreva brevemente o assunto do documento."${uploadBlocked ? ' disabled' : ''}></textarea></div>
         <div class="field acervo-field-wide"><label>Arquivo do documento</label><label class="dropzone${uploadBlocked ? ' is-disabled' : ''}" id="acervo-dropzone" for="acervo-file">${icon('upload', 22)}<p><strong>${uploadBlocked ? 'Envio de arquivos indisponível no momento' : 'Escolha o arquivo'}</strong>${uploadBlocked ? '' : ' ou arraste aqui'}</p><small>PDF, DOCX, TXT, MD, HTML, JSON, XLSX ou CSV · Até ${maxMb} MB</small><input id="acervo-file" name="file" type="file" accept="${(state.meta.upload?.extensions || ['.pdf', '.docx', '.txt', '.md', '.html', '.htm', '.json', '.xlsx', '.csv']).join(',')}"${uploadBlocked ? ' disabled' : ''}></label><div id="acervo-selected-file"></div></div>
       </div>
       <div class="form-error" id="acervo-error" role="alert"></div>
@@ -1955,19 +2055,22 @@ function renderChat() {
 }
 async function sendChat(message) {
   if (state.chatBusy || !message.trim()) return;
-  state.chat.push({ role: 'user', text: message.trim() }); state.chatBusy = true; renderChat();
+  const sentMessage = { role: 'user', text: 'Mensagem enviada' };
+  state.chat.push(sentMessage); state.chatBusy = true; renderChat();
   if ($('#chat-input')) $('#chat-input').value = '';
   const session = state.user?.id;
   const body = state.activeConversationId ? { message, conversation_id: state.activeConversationId } : { message };
   try {
     const result = await api('/chat/mensagens', { method: 'POST', body });
     if (session === state.user?.id) {
+      sentMessage.text = result.user_text || 'Mensagem enviada';
       if (result.conversation_id) state.activeConversationId = result.conversation_id;
       state.chat.push({ role: 'assistant', ...result });
       refreshChatConversations();
     }
   }
   catch (error) {
+    sentMessage.text = error.payload?.user_text || 'Mensagem enviada';
     if (error.status === 503) refreshServiceStatus(false);
     if (session === state.user?.id) state.chat.push({ role: 'assistant', text: error.message, sources: [], escalated: Boolean(error.payload?.escalated) });
   }
@@ -1984,6 +2087,8 @@ async function route() {
   saveRequestDraft();
   releaseAudioPreviews();
   destroySchoolsMap();
+  clearTimeout(schoolSearchTimer);
+  schoolFilterRequest?.abort();
   clearTimeout(pollTimer); pageController?.abort(); pageController = new AbortController();
   const token = ++routeVersion;
   $('.workspace').classList.remove('chat-workspace');
@@ -2108,6 +2213,9 @@ document.addEventListener('click', async event => {
       const val = target.dataset.filterValue || '';
       if (Array.isArray(state.schoolFilters[kind])) {
         state.schoolFilters[kind] = state.schoolFilters[kind].filter(item => item !== val);
+      } else if (kind.startsWith('ideb_')) {
+        state.schoolFilters[kind] = '';
+        syncIdebControls();
       } else if (kind === 'q') {
         state.schoolFilters.q = '';
         if ($('#school-search')) $('#school-search').value = '';
@@ -2231,7 +2339,8 @@ document.addEventListener('click', async event => {
       case 'next-school-page': state.schoolPage += 1; renderSchoolCardsPage(); $('#school-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
       case 'reset-school-map': renderSchoolsMapMarkers(null); break;
       case 'clear-school-filters':
-        state.schoolFilters = { q: '', municipio: [], etapa: [], tempo_integral: false, eja_certificadora: false, situacao: [], ordenar: 'municipio' };
+        state.schoolFilters = schoolFiltersFromParams();
+        syncIdebControls();
         if ($('#school-search')) $('#school-search').value = '';
         if ($('#school-sort')) $('#school-sort').value = 'municipio';
         document.querySelectorAll('[data-school-toggle]').forEach(el => { el.classList.remove('active'); el.setAttribute('aria-pressed', 'false'); });
@@ -2239,7 +2348,7 @@ document.addEventListener('click', async event => {
         await fetchFilteredSchools();
         toast('Filtros limpos', 'info', 'Exibindo todas as escolas estaduais de Mato Grosso.');
         break;
-      case 'generate-report': target.disabled = true; try { const report = await api('/relatorios', { method: 'POST', body: {} }); location.hash = `#/relatorio/${report.id}`; toast('Relatório gerado', 'success', 'A minuta gerencial foi criada com os indicadores atuais.'); } finally { target.disabled = false; } break;
+      case 'generate-report': target.disabled = true; try { const report = await api('/relatorios', { method: 'POST', body: {} }); location.hash = `#/relatorio/${report.id}`; toast('Relatório gerado', 'success', 'O relatório foi criado com os indicadores atuais.'); } finally { target.disabled = false; } break;
       case 'reprocess-report': target.disabled = true; try { await api(`/relatorios/${encodeURIComponent(target.dataset.id)}/reprocessar`, { method: 'POST', body: {} }); toast('Relatório atualizado', 'info', 'Nova versão gerada com os indicadores atuais.'); route(); } finally { target.disabled = false; } break;
       case 'download-report': if (state.currentReport?.status === 'aprovado') { download(`${state.currentReport.title}\nVersão ${state.currentReport.version}\n\n${state.currentReport.text}\n`, 'relatorio-aprovado.txt', 'text/plain;charset=utf-8'); toast('Download iniciado', 'info', 'Relatório aprovado salvo no seu dispositivo.'); } break;
       case 'retry-processing': {
@@ -2268,6 +2377,7 @@ document.addEventListener('click', async event => {
       case 'reset-intake-chat':
         state.intakeChat = [];
         state.intakeDraft = null;
+        state.submission = null;
         state.files = [];
         await route();
         toast('Triagem reiniciada', 'info', 'Você pode iniciar uma nova abertura guiada por chat.');
@@ -2319,6 +2429,13 @@ document.addEventListener('change', event => {
     syncSchoolFilterControls();
     fetchFilteredSchools();
   }
+  if (event.target.matches('#school-ideb-year, #school-ideb-status')) {
+    const f = state.schoolFilters;
+    f[event.target.name] = event.target.value;
+    if (f.ideb_status === 'sem_nota') f.ideb_min = f.ideb_max = '';
+    syncIdebControls();
+    fetchFilteredSchools();
+  }
   if (event.target.id === 'school-sort') {
     state.schoolFilters.ordenar = event.target.value;
     fetchFilteredSchools();
@@ -2327,8 +2444,10 @@ document.addEventListener('change', event => {
 document.addEventListener('input', event => {
   if (event.target.id === 'service-search') filterCatalogue();
   if (event.target.id === 'request-search') { state.page = 1; filterRequests(); }
-  if (event.target.id === 'school-search') {
-    state.schoolFilters.q = event.target.value;
+  if (event.target.matches('#school-search, [data-ideb-limit]')) {
+    const field = event.target;
+    state.schoolFilters[field.name] = field.id === 'school-search' ? field.value : field.value.trim().replace(',', '.');
+    schoolFilterRequest?.abort();
     clearTimeout(schoolSearchTimer);
     schoolSearchTimer = setTimeout(() => fetchFilteredSchools(), 250);
   }
@@ -2430,7 +2549,7 @@ document.addEventListener('submit', async event => {
       }
       const report = await api('/relatorios', { method: 'POST', body: { filters } });
       location.hash = `#/relatorio/${report.id}`;
-      toast('Relatório gerado', 'success', 'A minuta gerencial foi criada com o recorte selecionado.');
+      toast('Relatório gerado', 'success', 'O relatório foi criado com o recorte selecionado.');
       return;
     }
     if (form.id === 'school-filters') {
@@ -2474,6 +2593,7 @@ document.addEventListener('submit', async event => {
       route();
     }
     if (form.id === 'reopen-form') { await api(`/solicitacoes/${form.dataset.id}/correcoes`, { method: 'POST', body: { reason: values.reason, version: Number(form.dataset.version) } }); toast('Nova revisão aberta', 'warning', 'A resposta anterior foi ocultada até nova aprovação.'); route(); }
+
     if (form.id === 'report-review-form') {
       if (!submit?.value) throw new Error('Escolha uma das ações de revisão.');
       await api(`/relatorios/${form.dataset.id}/revisoes`, { method: 'POST', body: { ...values, decision: submit.value, version: Number(form.dataset.version) } });
