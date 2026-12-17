@@ -1,0 +1,150 @@
+table_name: Ideb da rede estadual de Mato Grosso
+main_dttm_col: null
+description: null
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: seduc_dados
+schema: analytics_gold
+sql: "SELECT ano::text AS edicao,\n       CASE etapa\n           WHEN 'anos_iniciais'\
+  \ THEN 'Anos iniciais'\n           WHEN 'anos_finais' THEN 'Anos finais'\n     \
+  \      WHEN 'ensino_medio' THEN 'Ensino médio'\n           ELSE etapa\n       END\
+  \ AS etapa,\n       COALESCE(NULLIF(BTRIM(no_municipio), ''), 'Município não informado')\
+  \ AS municipio,\n       CONCAT(COALESCE(NULLIF(BTRIM(no_escola), ''), 'Escola sem\
+  \ nome'), ' · ', co_entidade) AS escola,\n       ideb_observado AS ideb,\n     \
+  \  meta_ideb AS meta,\n       CASE\n           WHEN ideb_observado IS NULL THEN\
+  \ 'Sem nota publicada'\n           WHEN meta_ideb IS NULL THEN 'Sem meta publicada'\n\
+  \           WHEN ideb_observado >= meta_ideb THEN 'Meta atingida'\n           ELSE\
+  \ 'Abaixo da meta'\n       END AS situacao,\n       (ideb_observado IS NOT NULL)::int\
+  \ AS com_nota,\n       (ideb_observado IS NULL)::int AS sem_nota\nFROM analytics_gold.fato_ideb_escola_mt\n\
+  WHERE rede = 'Estadual'"
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: 0c913a59-cf12-426c-9ab4-a6821e9f0877
+metrics:
+- metric_name: count
+  verbose_name: COUNT(*)
+  metric_type: count
+  expression: COUNT(*)
+  description: null
+  d3format: null
+  currency: null
+  extra: null
+  warning_text: null
+columns:
+- column_name: meta
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: DECIMAL
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: ideb
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: DECIMAL
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: com_nota
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: INTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: sem_nota
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: INTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: situacao
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: etapa
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: edicao
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: escola
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: municipio
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 3ee539e2-4305-40a7-ba83-b2835c94edd0

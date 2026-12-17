@@ -26,6 +26,7 @@ from engenharia_dados.recuperacao.ponte_consulta_textual import PonteConsultaTex
 from engenharia_dados.recuperacao.provedor_embeddings import ProvedorOpenAIEmbeddings
 
 from .contratos import ConsultaDocumental, Evidencia, RecuperadorDocumental
+from .fontes_banco import revisar_texto_fonte
 
 _MAX_EVIDENCIAS = 8
 _TABELA_PROVENIENCIA_RF05 = "documentos_chunks_spans_trechos"
@@ -34,6 +35,8 @@ _SCHEMA_ACERVO = "acervo_estruturado"
 
 def _formatar_titulo(evidencia: EvidenciaRecuperada) -> str:
     titulo = evidencia.titulo_fonte.strip() if evidencia.titulo_fonte else "Documento oficial"
+    if evidencia.codigo_documento:
+        titulo = revisar_texto_fonte(evidencia.codigo_documento, "titulo", titulo)
     if evidencia.secao and evidencia.secao.strip():
         titulo = f"{titulo} — {evidencia.secao.strip()}"
     return titulo[:300]
@@ -166,6 +169,7 @@ class AdaptadorRecuperacaoRF05:
                 JOIN acervo_estruturado.documentos_versoes v ON v.id = t.versao_documento_id
                 WHERE e.modelo_codigo = :modelo AND e.dimensoes = :dimensoes
                   AND f.status_vigencia = 'vigente' AND v.pii_detectado = false
+                  AND f.autorizado IS TRUE AND v.vigente IS TRUE AND v.nao_confiavel IS FALSE
                   AND f.codigo_documento <> ALL(CAST(:fontes_bloqueadas AS text[]))
                   AND (:servico = '' OR CAST(f.servicos_relacionados AS jsonb) ? :servico)
                 ORDER BY e.embedding OPERATOR(public.<=>) CAST(:vetor AS public.vector), t.id
@@ -180,7 +184,7 @@ class AdaptadorRecuperacaoRF05:
         evidencias = [
             Evidencia(
                 id=f"{r[2]}:trecho:{r[0]}"[:200],
-                title=(r[3] or "Documento oficial")[:300],
+                title=revisar_texto_fonte(str(r[2]), "titulo", r[3] or "Documento oficial")[:300],
                 content=(r[1] or "")[:1500],
                 url=f"/api/acervo/{quote(str(r[2]), safe='')}/documento",
             )

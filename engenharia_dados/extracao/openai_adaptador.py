@@ -3,6 +3,7 @@ import base64
 from dataclasses import dataclass
 from io import BytesIO
 import json
+from pathlib import Path
 import time
 from typing import Any
 
@@ -48,7 +49,8 @@ class AdaptadorOpenAI:
     def transcrever_audio(self, conteudo: bytes, nome_arquivo: str) -> RespostaOpenAI:
         cliente = self._criar_cliente()
         buffer = BytesIO(conteudo)
-        buffer.name = nome_arquivo
+        extensao = Path(nome_arquivo).suffix.lower() or ".wav"
+        buffer.name = f"audio{extensao}"
         inicio = time.monotonic()
         transcricao = cliente.audio.transcriptions.create(
             model=self.config.openai_audio_model,
@@ -130,9 +132,9 @@ class AdaptadorOpenAI:
                 },
                 {
                     "role": "user",
-                    "content": (
-                        f"Categoria sugerida: {categoria_sugerida}\n"
-                        f"Texto mascarado:\n{texto_seguro}"
+                    "content": json.dumps(
+                        {"categoria_sugerida": categoria_sugerida, "texto_nao_confiavel": texto_seguro},
+                        ensure_ascii=False,
                     ),
                 },
             ],

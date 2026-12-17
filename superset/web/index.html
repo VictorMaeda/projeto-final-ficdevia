@@ -4,7 +4,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gráficos SEDUC</title>
 <link rel="stylesheet" href="/seduc/static/painel.css">
+<nav id="paineis" aria-label="Painéis públicos" hidden>
+  <a href="/seduc/publico/atendimento">Atendimento</a>
+  <a href="/seduc/publico/censo">Censo Escolar</a>
+  <a href="/seduc/publico/ideb">Ideb</a>
+</nav>
+<p id="status" role="status">Carregando painel…</p>
 <main id="dashboard"></main>
-<script src="/seduc/static/sdk.js"></script>
-<script type="module" src="/seduc/static/painel.js"></script>
+<script nonce="{{ csp_nonce() }}" src="/seduc/static/sdk.js"></script>
+<script nonce="{{ csp_nonce() }}" type="module" src="/seduc/static/painel.js"></script>
 </html>

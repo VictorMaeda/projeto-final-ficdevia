@@ -1,6 +1,6 @@
 WITH faixas(ordem, rotulo) AS (
-    VALUES (1, '1 · Até 24 h'), (2, '2 · De 24 a 48 h'), (3, '3 · De 48 a 72 h'),
-           (4, '4 · De 72 h a 7 dias'), (5, '5 · Mais de 7 dias')
+    VALUES (1, 'Até 24 h'), (2, 'De 24 a 48 h'), (3, 'De 48 a 72 h'),
+           (4, 'De 72 h a 7 dias'), (5, 'Mais de 7 dias')
 ), pedidos AS (
     SELECT
         CASE v.situacao
@@ -15,13 +15,17 @@ WITH faixas(ordem, rotulo) AS (
             WHEN 'respondida' THEN 'Respondida'
             ELSE COALESCE(NULLIF(v.situacao, ''), 'Sem situação')
         END AS situacao_atual,
-        COALESCE(NULLIF(v.servico_codigo, ''), 'Sem serviço vinculado') AS servico,
+        CASE
+            WHEN NULLIF(BTRIM(v.servico_codigo), '') IS NULL THEN 'Sem serviço vinculado'
+            ELSE COALESCE(NULLIF(BTRIM(d.nome), ''), 'Serviço sem nome no catálogo')
+        END AS servico,
         (v.criado_em AT TIME ZONE 'America/Cuiaba')::date AS dia_recebimento,
         EXTRACT(EPOCH FROM COALESCE(
             CASE WHEN v.primeira_entrega_em >= v.criado_em THEN v.primeira_entrega_em END,
             historico.respondida_em
         ) - v.criado_em) / 3600 AS horas_ate_entrega
     FROM public.vw_indicadores_base v
+    LEFT JOIN analytics_gold.dim_servico_seduc d ON d.codigo = v.servico_codigo
     LEFT JOIN LATERAL (
         SELECT MIN(h.criado_em) AS respondida_em
         FROM public.historico_estados h

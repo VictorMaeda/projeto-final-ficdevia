@@ -54,22 +54,23 @@ def _criar_cliente(tmp_path: Path, *, ativar_demo: bool = True, max_mb: int = 5)
 
 
 def test_configuracao_bloqueia_ajustes_inseguros_em_producao() -> None:
+    banco = "postgresql+psycopg://portal:senha-de-teste@db.example.invalid/seduc"
     with pytest.raises(ValueError, match="COOKIE_SEGURO"):
         Configuracao(
-            ambiente="producao",
+            ambiente="producao", url_banco=banco, _env_file=None,
             ativar_contas_demo=False,
             cookie_seguro=False,
             admin_senha="SenhaForteProducao!2026",
         )
     with pytest.raises(ValueError, match="ADMIN_SENHA"):
         Configuracao(
-            ambiente="producao",
+            ambiente="producao", url_banco=banco, _env_file=None,
             ativar_contas_demo=False,
             cookie_seguro=True,
             admin_senha="demo1234",
         )
     valida = Configuracao(
-        ambiente="producao",
+        ambiente="producao", url_banco=banco, _env_file=None,
         ativar_contas_demo=False,
         cookie_seguro=True,
         admin_senha="SenhaForteProducao!2026",
@@ -77,14 +78,17 @@ def test_configuracao_bloqueia_ajustes_inseguros_em_producao() -> None:
     assert valida.eh_producao is True
     assert valida.ativar_contas_demo is False
 
-    # Flag explicita permite habilitar acesso de demonstracao mesmo em producao quando desejado
-    com_flag = Configuracao(
-        ambiente="producao",
-        ativar_contas_demo=True,
-        cookie_seguro=True,
-        admin_senha="SenhaForteProducao!2026",
-    )
-    assert com_flag.ativar_contas_demo is True
+    for ambiente in ("producao", "prod", " Production "):
+        with pytest.raises(ValueError, match="ATIVAR_CONTAS_DEMO"):
+            Configuracao(
+                ambiente=ambiente, ativar_contas_demo=True, cookie_seguro=True,
+                admin_senha="SenhaForteProducao!2026", _env_file=None,
+            )
+        with pytest.raises(ValueError, match="DATABASE_URL"):
+            Configuracao(
+                ambiente=ambiente, ativar_contas_demo=False, cookie_seguro=True,
+                admin_senha="SenhaForteProducao!2026", _env_file=None,
+            )
 
 
 def test_meta_nao_expoe_senhas_e_login_demo_respeita_flag(tmp_path: Path) -> None:
@@ -648,3 +652,220 @@ def test_filtros_avancados_de_escolas(tmp_path: Path) -> None:
 
         ordenado = client.get("/api/escolas?ordenar=nome").json()
         assert [i["id"] for i in ordenado["items"]] == ["51000002", "51036479", "51000003"]
+
+
+def test_login_limita_requisicoes_e_valida_origem(tmp_path: Path) -> None:
+    with _criar_cliente(tmp_path) as client:
+        body = {"email": "exemplo@teste.invalid", "password": "senha-incorreta"}
+        resposta = client.post("/api/auth/login", json=body, headers={"origin": "http://outro.invalid"})
+        assert resposta.status_code == 403
+        resposta = client.post(
+            "/api/auth/login", json=body, headers={"referer": "http://testserver.evil.invalid/"},
+        )
+        assert resposta.status_code == 403
+        for _ in range(10):
+            resposta = client.post("/api/auth/login", json=body, headers={"origin": "http://testserver"})
+            assert resposta.status_code == 401
+        resposta = client.post("/api/auth/login", json=body, headers={"origin": "http://testserver"})
+        assert resposta.status_code == 429
+        assert int(resposta.headers["Retry-After"]) > 0
+
+
+def test_upload_rejeita_corpo_acima_do_limite(tmp_path: Path) -> None:
+    with _criar_cliente(tmp_path) as client:
+        resposta = client.post("/api/acervo", headers={"content-length": "104857601"})
+        assert resposta.status_code == 413
+
+
+def test_menu_conversas_chat_isolamento_e_troca(tmp_path: Path) -> None:
+    from unittest.mock import Mock
+    from backend.agente.contratos import ResultadoAgente
+
+    with _criar_cliente(tmp_path) as client:
+        fake_agente = Mock()
+        fake_agente.responder.return_value = ResultadoAgente(
+            texto="Orientação simulada.",
+            fontes=[],
+            modelo="fake-model",
+            versao_prompt="1.0.0",
+        )
+        client.app.state.config.agente_ativo = True
+        client.app.state.agente_factory = lambda _ferramentas: fake_agente
+        assert client.post("/api/auth/demo", json={"id": "demo-cidadao"}).status_code == 200
+        assert client.get("/api/chat/conversas").json() == {"items": [], "active_id": None}
+
+        # 1. Primeira conversa criada automaticamente ao enviar mensagem
+        m1 = client.post("/api/chat/mensagens", json={"message": "Como solicitar matricula?"})
+        assert m1.status_code == 200
+        c1_id = m1.json()["conversation_id"]
+
+        # 2. Cria uma segunda conversa e envia outra pergunta
+        c2 = client.post("/api/chat/conversas")
+        assert c2.status_code == 201
+        c2_id = c2.json()["id"]
+        assert c2_id != c1_id
+        # Chamada repetida em conversa vazia reaproveita a mesma conversa
+        assert client.post("/api/chat/conversas").json()["id"] == c2_id
+
+        m2 = client.post(
+            "/api/chat/mensagens",
+            json={"message": "Quais documentos para EJA?", "conversation_id": c2_id},
+        )
+        assert m2.status_code == 200
+        assert m2.json()["conversation_id"] == c2_id
+
+        lista = client.get("/api/chat/conversas").json()
+        assert len(lista["items"]) == 2
+        titulos = {item["id"]: item["title"] for item in lista["items"]}
+        assert "matricula" in titulos[c1_id]
+        assert "EJA" in titulos[c2_id]
+
+        # 3. Troca entre conversas traz apenas as mensagens daquela conversa
+        hist1 = client.get(f"/api/chat/mensagens?conversa_id={c1_id}").json()
+        assert hist1["conversation_id"] == c1_id
+        assert any("matricula" in item["text"] for item in hist1["items"])
+        assert not any("EJA" in item["text"] for item in hist1["items"])
+
+        # 4. Outro usuario nao acessa nem exclui conversa alheia
+        client.post("/api/auth/logout")
+        assert client.post("/api/auth/demo", json={"id": "demo-servidor"}).status_code == 200
+        assert client.get("/api/chat/conversas").json()["items"] == []
+        assert client.get(f"/api/chat/mensagens?conversa_id={c1_id}").status_code == 404
+        assert client.delete(f"/api/chat/conversas/{c1_id}").status_code == 404
+
+        # 5. Dono exclui conversa e ela sai do menu ativo
+        client.post("/api/auth/logout")
+        assert client.post("/api/auth/demo", json={"id": "demo-cidadao"}).status_code == 200
+        assert client.delete(f"/api/chat/conversas/{c1_id}").status_code == 200
+        lista_final = client.get("/api/chat/conversas").json()
+        assert [item["id"] for item in lista_final["items"]] == [c2_id]
+
+
+def test_cidadao_pode_excluir_anexo_enquanto_editavel_e_bloqueia_apos_envio(tmp_path: Path) -> None:
+    with _criar_cliente(tmp_path) as client:
+        assert client.post("/api/auth/demo", json={"id": "demo-cidadao"}).status_code == 200
+        criado = client.post(
+            "/api/solicitacoes",
+            json={
+                "service_id": "SED01",
+                "purpose": "Conferência de documentos",
+                "description": "Solicito matricula escolar no Ensino Medio em Cuiaba.",
+                "fields": {"ano_letivo": "2027", "municipio": "Cuiabá", "etapa": "Ensino Médio", "ingresso": "Novo na rede"},
+            },
+        )
+        assert criado.status_code == 201
+        req_id = criado.json()["id"]
+
+        upload = client.post(
+            f"/api/solicitacoes/{req_id}/anexos",
+            files=[
+                ("files", ("rg.txt", b"Documento RG do estudante", "text/plain")),
+                ("files", ("certidao.txt", b"Certidao enviada por engano", "text/plain")),
+            ],
+        )
+        assert upload.status_code == 201
+        anexos = upload.json()["attachments"]
+        assert len(anexos) == 2
+        id_rg = next(a["id"] for a in anexos if a["name"] == "rg.txt")
+        id_errado = next(a["id"] for a in anexos if a["name"] == "certidao.txt")
+
+        # Servidor nao pode excluir anexo
+        client.post("/api/auth/logout")
+        assert client.post("/api/auth/demo", json={"id": "demo-servidor"}).status_code == 200
+        assert client.delete(f"/api/solicitacoes/{req_id}/anexos/{id_errado}").status_code == 403
+
+        # Dono exclui documento indesejado enquanto a solicitacao ainda e editavel
+        client.post("/api/auth/logout")
+        assert client.post("/api/auth/demo", json={"id": "demo-cidadao"}).status_code == 200
+        assert client.delete(f"/api/solicitacoes/{req_id}/anexos/999999").status_code == 404
+        rem = client.delete(f"/api/solicitacoes/{req_id}/anexos/{id_errado}")
+        assert rem.status_code == 200
+        restantes = rem.json()["attachments"]
+        assert [a["id"] for a in restantes] == [id_rg]
+        assert client.get(f"/api/solicitacoes/{req_id}/anexos/{id_errado}").status_code == 404
+
+        # Apos envio para revisao, exclusao passa a ser bloqueada (409)
+        envio = client.post(f"/api/solicitacoes/{req_id}/envio", json={})
+        assert envio.status_code == 200
+        assert envio.json()["status"] == "aguardando_revisao"
+        bloq = client.delete(f"/api/solicitacoes/{req_id}/anexos/{id_rg}")
+        assert bloq.status_code == 409
+        detalhe = client.get(f"/api/solicitacoes/{req_id}").json()
+        assert [a["id"] for a in detalhe["attachments"]] == [id_rg]
+
+
+def test_rota_web_desconhecida_redireciona_para_inicio_e_api_mantem_404(tmp_path):
+    client = _criar_cliente(tmp_path)
+    with client:
+        resp_web = client.get("/solicitacoes", follow_redirects=False)
+        assert resp_web.status_code == 302
+        assert resp_web.headers["location"] == "/"
+
+        resp_api = client.get("/api/inexistente")
+        assert resp_api.status_code == 404
+
+
+def test_escolas_aceita_multiplos_filtros_cumulativos(tmp_path):
+    from engenharia_dados.banco.modelos_dados import DimEscolaMt
+
+    client = _criar_cliente(tmp_path)
+    engine = client.app.state.engine
+    engine.update_execution_options(schema_translate_map={"analytics_gold": None})
+    DimEscolaMt.__table__.create(engine, checkfirst=True)
+    with client.app.state.session_factory.begin() as sessao:
+        sessao.add_all(
+            [
+                DimEscolaMt(
+                    co_entidade="51000001",
+                    no_entidade="EE Cuiabá Centro",
+                    co_municipio="5103403",
+                    no_municipio="Cuiabá",
+                    dependencia_adm=2,
+                    situacao_funcionamento="1",
+                    etapas_ofertadas=["Ensino Médio"],
+                    tempo_integral=False,
+                    unidade_certificadora_eja=False,
+                    ano_censo=2025,
+                    is_current=True,
+                ),
+                DimEscolaMt(
+                    co_entidade="51000002",
+                    no_entidade="EE Sinop Norte",
+                    co_municipio="5107909",
+                    no_municipio="Sinop",
+                    dependencia_adm=2,
+                    situacao_funcionamento="1",
+                    etapas_ofertadas=["EJA"],
+                    tempo_integral=False,
+                    unidade_certificadora_eja=True,
+                    ano_censo=2025,
+                    is_current=True,
+                ),
+                DimEscolaMt(
+                    co_entidade="51000003",
+                    no_entidade="EE Rondonópolis Sul",
+                    co_municipio="5107602",
+                    no_municipio="Rondonópolis",
+                    dependencia_adm=2,
+                    situacao_funcionamento="2",
+                    etapas_ofertadas=["Ensino Fundamental"],
+                    tempo_integral=False,
+                    unidade_certificadora_eja=False,
+                    ano_censo=2025,
+                    is_current=True,
+                ),
+            ]
+        )
+
+    with client:
+        resp_muns = client.get("/api/escolas?municipio=Cuiab%C3%A1&municipio=Sinop")
+        assert resp_muns.status_code == 200
+        assert resp_muns.json()["total"] == 2
+
+        resp_cumul = client.get(
+            "/api/escolas?municipio=Cuiab%C3%A1&municipio=Sinop&etapa=EJA&situacao=Em%20Atividade"
+        )
+        assert resp_cumul.status_code == 200
+        dados = resp_cumul.json()
+        assert dados["total"] == 1
+        assert dados["items"][0]["name"] == "EE Sinop Norte"

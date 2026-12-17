@@ -1,11 +1,17 @@
 silo.{$CORE_DOMAIN:seduc.local} {
+	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy silo:9001
 }
 
 portal.{$CORE_DOMAIN:seduc.local} {
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 104857600
+	}
 	reverse_proxy seduc-portal:8000
 }
 
 superset.{$CORE_DOMAIN:seduc.local} {
+	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy seduc-superset-superset-1:8088
 }

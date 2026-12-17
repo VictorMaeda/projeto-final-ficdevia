@@ -5,6 +5,19 @@ from dataclasses import dataclass
 _RE_CPF = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
 _RE_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _RE_TELEFONE = re.compile(r"(?<!\d)(?:\+?55\s?)?(?:\(?\d{2}\)?\s?)(?:9?\d{4}-?\d{4})(?!\d)")
+_RE_TELEFONE_LOCAL = re.compile(
+    r"(?<![\d-])(?:9\d{4}|[2-5]\d{3})[- ]\d{4}(?![\d-])"
+    r"|(?i:\b(?:telefone|celular|whats(?:app)?)\s*[:=]?\s*)(?:9\d{8}|[2-5]\d{7})(?!\d)"
+)
+_RE_NOME_ROTULADO = re.compile(
+    r"\b(?i:meu nome é|nome completo|nome do aluno|nome da aluna|nome do estudante|"
+    r"nome do responsável|nome|solicitante)\s*[:=]?\s*"
+    r"[A-ZÀ-Ý][a-zà-ÿ]+(?:[ \t]+(?:(?i:d[aeo]s?|e)[ \t]+)?[A-ZÀ-Ý][a-zà-ÿ]+){1,6}"
+)
+_RE_ENDERECO = re.compile(
+    r"\b(?i:rua|avenida|alameda|travessa|rodovia|estrada|av\.)[ \t]+"
+    r"[^,;.!?\r\n]{1,80}?(?:,?[ \t]+(?:(?i:n[º°o.]?)[ \t]*)?)\d{1,6}\b"
+)
 _RE_RG_ROTULADO = re.compile(r"(?i)\b(RG|R\.G\.|CI)\s*[:\-]?\s*\d[\d.\-]{4,14}\b")
 _SUFIXOS_EMAIL_INSTITUCIONAL = (".gov.br", ".mt.gov.br", ".edu.mt.gov.br", ".jus.br", ".mp.br")
 
@@ -56,9 +69,18 @@ def mascarar_pii(texto: str, *, preservar_institucional: bool = False) -> Result
             tipos.append("EMAIL")
             resultado = _RE_EMAIL.sub("[EMAIL_MASCARADO]", resultado)
 
-    if not preservar_institucional and _RE_TELEFONE.search(resultado):
-        tipos.append("TELEFONE")
-        resultado = _RE_TELEFONE.sub("[TELEFONE_MASCARADO]", resultado)
+    if not preservar_institucional:
+        for tipo, padroes in (
+            ("TELEFONE", (_RE_TELEFONE, _RE_TELEFONE_LOCAL)),
+            ("NOME", (_RE_NOME_ROTULADO,)),
+            ("ENDERECO", (_RE_ENDERECO,)),
+        ):
+            detectado = False
+            for padrao in padroes:
+                resultado, quantidade = padrao.subn(f"[{tipo}_MASCARADO]", resultado)
+                detectado |= quantidade > 0
+            if detectado:
+                tipos.append(tipo)
 
     return ResultadoPII(
         texto_mascarado=resultado,

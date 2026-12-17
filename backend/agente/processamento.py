@@ -4,6 +4,7 @@ O fluxo escolhe as operações permitidas por tarefa. Estados e aprovação cont
 sob controle do backend. Nenhuma ferramenta deste coordenador publica respostas.
 """
 
+import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -14,6 +15,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.banco.modelos import EventoAuditoria, ExecucaoAgente, Solicitacao
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -126,6 +130,11 @@ class CoordenadorProcessamento:
                 registro.finalizado_em = datetime.now(UTC)
             # Não persistir mensagens de provedores que possam incluir prompts/credenciais.
             registro.erro = type(exc).__name__
+            etapa = ferramenta.nome if ferramenta else None
+            logger.warning(
+                "Processamento interrompido execucao=%s tentativa=%s etapa=%s erro=%s duracao_ms=%s",
+                registro.id, registro.tentativa, etapa, registro.erro, int((time.monotonic() - inicio) * 1000),
+            )
             self.sessao.add(
                 EventoAuditoria(
                     execucao_id=registro.id,
@@ -139,7 +148,7 @@ class CoordenadorProcessamento:
                     modelo=ferramenta.modelo if ferramenta else None,
                     versao_prompt=ferramenta.versao_prompt if ferramenta else None,
                     duracao_ms=int((time.monotonic() - inicio) * 1000),
-                    detalhes={"etapa_interrompida": ferramenta.nome if ferramenta else None},
+                    detalhes={"etapa_interrompida": etapa},
                 )
             )
         registro.checkpoint = {

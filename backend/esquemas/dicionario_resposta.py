@@ -47,11 +47,11 @@ class DicionarioResposta(BaseModel):
         texto_publico = (self.resposta_publica or self.minuta_resposta or "").strip()
         if self.situacao in (SituacaoSolicitacao.APROVADA, SituacaoSolicitacao.RESPONDIDA):
             if self.revisao is None:
-                raise ValueError("Precisa ter revisao humana para aprovar ou responder.")
+                raise ValueError("A aprovação ou a publicação da resposta exige revisão humana.")
             if self.revisao.decisao != DecisaoRevisao.APROVADA:
-                raise ValueError("A decisao da revisao precisa ser aprovada.")
+                raise ValueError("A revisão precisa registrar uma decisão de aprovação.")
             if self.revisao.versao_revisada != self.versao:
-                raise ValueError("A versao alterada precisa passar por nova revisao.")
+                raise ValueError("A versão alterada precisa passar por nova revisão.")
             if not texto_publico:
                 raise ValueError("Falta preencher o texto da minuta_resposta / resposta_publica.")
             self.resposta_publica = texto_publico

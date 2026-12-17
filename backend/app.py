@@ -2,7 +2,6 @@
 
 import hashlib
 import logging
-import mimetypes
 import re
 import time
 from collections.abc import Iterator
@@ -16,7 +15,7 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, func, select, text
@@ -30,8 +29,9 @@ from backend.agente.abertura_atendimento import (
 from backend.agente.adaptador_rf05 import AdaptadorRecuperacaoRF05
 from backend.agente.contratos import ConsultaDocumental, ResultadoAgente
 from backend.agente.coordenador import VERSAO_PROMPT, AgenteIndisponivel, CoordenadorAgno
+from backend.agente.orientacao_chat import eh_consulta_protocolo_sem_numero, orientar_protocolo
 from backend.agente.ferramentas import criar_ferramentas
-from backend.agente.fontes_banco import RecuperadorPostgresSilo, servicos_do_banco
+from backend.agente.fontes_banco import RecuperadorPostgresSilo, revisar_texto_fonte, servicos_do_banco
 from backend.agente.processamento import CoordenadorProcessamento, FerramentaProcessamento
 from backend.banco.conexao import criar_engine_banco, criar_fabrica_sessao, criar_tabelas
 from backend.banco.metadados import tabela_existe
@@ -66,6 +66,13 @@ from backend.esquemas.dicionario_resposta import (
     RespostaPublica,
 )
 from backend.esquemas.solicitacao import PerfilUsuario, SituacaoSolicitacao
+from backend.servicos.protecao_requisicoes import (
+    LimitadorRequisicoes,
+    LimitarCorpoUpload,
+    limite_post,
+    origem_permitida,
+)
+from backend.servicos.superset import emitir_token
 from backend.servicos.autenticacao import (
     CONTAS_DEMO_DEV,
     PERFIS_CRIADOS_POR_ADMIN,
@@ -124,6 +131,12 @@ from engenharia_dados.storage.silo_cliente import ClienteSilo, ProtocoloStorage
 logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = ROOT / "frontend"
+def _descricao_pendencia_publica(descricao: str) -> str:
+    if descricao.startswith("Falha ao ler anexo "):
+        return "Não foi possível processar um anexo. Confira o formato e reenvie o arquivo."
+    return descricao
+
+
 MAX_ATTACHMENTS = 10
 COOKIE_NAME = "seduc_session"
 PERFIS_GESTAO = {PerfilUsuario.SERVIDOR.value, PerfilUsuario.ADMIN.value}
@@ -203,6 +216,7 @@ class ReabrirSolicitacaoPayload(BaseModel):
 
 class ChatMensagemPayload(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
+    conversation_id: int | None = Field(default=None, ge=1)
 
 
 class GerarRelatorioPayload(BaseModel):
@@ -340,14 +354,14 @@ def _listar_fontes_acervo(
         itens.append(
             {
                 "id": codigo,
-                "title": row["titulo"],
+                "title": revisar_texto_fonte(codigo, "titulo", row["titulo"]),
                 "orgao": row["orgao"],
                 "kind": row["tipo"],
                 "format": row["formato"],
                 "version": row["versao_atual"],
                 "status": row["status_vigencia"],
                 "services": list(servicos_rel),
-                "note": row["finalidade"] or row["observacoes"] or "",
+                "note": revisar_texto_fonte(codigo, "finalidade", row["finalidade"] or row["observacoes"] or ""),
                 "url": url,
                 "url_origem": row["url_origem"],
                 "versao_documento_id": row["versao_documento_id"],
@@ -434,7 +448,7 @@ def _resposta_publica_verificada(sol: Solicitacao) -> dict[str, Any] | None:
 
 def _serializar_solicitacao(sol: Solicitacao, user: Usuario) -> dict[str, Any]:
     dic_atual = next((d for d in sol.dicionarios if d.versao == sol.versao_atual), None)
-    pendencias_abertas = [p.descricao for p in sol.pendencias if p.resolvida_em is None]
+    pendencias_abertas = [_descricao_pendencia_publica(p.descricao) for p in sol.pendencias if p.resolvida_em is None]
     anexos = [
         {
             "id": a.id,
@@ -442,7 +456,7 @@ def _serializar_solicitacao(sol: Solicitacao, user: Usuario) -> dict[str, Any]:
             "size": a.tamanho_bytes,
             "format": a.formato,
             "status": a.status_leitura,
-            "error": a.erro_leitura,
+            "error": "Não foi possível processar este arquivo." if a.erro_leitura else None,
             "uploaded_at": _iso(a.criado_em),
             "url": f"/api/solicitacoes/{sol.id}/anexos/{a.id}",
             "extractions_count": len(a.extracoes),
@@ -1087,13 +1101,18 @@ def criar_app(
             except Exception:
                 pass
 
+    ids_demo = {uid for uid, *_ in CONTAS_DEMO_DEV}
+
+    def usuario_permitido(usuario: Usuario) -> bool:
+        return cfg.ativar_contas_demo or usuario.id not in ids_demo
+
     def exigir_usuario(
         request: Request,
         sessao: Session = Depends(obter_sessao),
     ) -> Usuario:
         token = request.cookies.get(COOKIE_NAME)
         usuario = obter_usuario_da_sessao(sessao, token)
-        if usuario is None:
+        if usuario is None or not usuario_permitido(usuario):
             raise APIError(401, "Entre com sua conta para continuar.")
         return usuario
 
@@ -1121,11 +1140,26 @@ def criar_app(
 
     @app.exception_handler(RequestValidationError)
     async def tratar_validacao_pydantic(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        mensagens = {
+            "missing": "Preencha este campo.",
+            "string_type": "Informe um texto.",
+            "list_type": "Informe uma lista de valores.",
+            "int_parsing": "Informe um número inteiro.",
+            "int_type": "Informe um número inteiro.",
+            "float_parsing": "Informe um número válido.",
+            "bool_parsing": "Informe um valor verdadeiro ou falso.",
+            "literal_error": "Escolha uma das opções disponíveis.",
+            "string_too_short": "Informe pelo menos {min_length} caracteres.",
+            "string_too_long": "Informe no máximo {max_length} caracteres.",
+            "greater_than_equal": "Informe um valor maior ou igual a {ge}.",
+            "less_than_equal": "Informe um valor menor ou igual a {le}.",
+        }
         campos: dict[str, str] = {}
         for err in exc.errors():
             loc = [str(parte) for parte in err.get("loc", ()) if parte not in {"body", "query", "path"}]
             chave = ".".join(loc) or "geral"
-            campos[chave] = str(err.get("msg", "Valor inválido."))
+            mensagem = mensagens.get(err["type"], "Informe um valor válido.")
+            campos[chave] = mensagem.format(**err.get("ctx", {}))
         return JSONResponse(
             status_code=422,
             content={"error": "Verifique os campos informados.", "fields": campos},
@@ -1144,25 +1178,41 @@ def criar_app(
             },
         )
 
+    app.add_middleware(LimitarCorpoUpload)
+    limitador = LimitadorRequisicoes()
+
     @app.middleware("http")
     async def middleware_seguranca(request: Request, call_next):
         inicio_requisicao = time.perf_counter()
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            if request.headers.get("sec-fetch-site") == "cross-site":
+            if not origem_permitida(
+                request.headers, cfg.portal_origin or str(request.base_url), producao=cfg.eh_producao,
+            ):
                 return JSONResponse(
                     status_code=403,
                     content={"error": "Origem da requisição não permitida.", "fields": {}},
                 )
+        if request.method == "POST":
+            regra = limite_post(request.url.path)
+            if regra is not None:
+                espera = limitador.verificar(request.client.host if request.client else "", regra)
+                if espera:
+                    return JSONResponse(
+                        status_code=429,
+                        content={"error": "Limite de requisições atingido. Tente novamente em instantes.", "fields": {}},
+                        headers={"Retry-After": str(espera), "Cache-Control": "no-store"},
+                    )
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@superset-ui/embedded-sdk@0.4.0/bundle/index.js; "
+            "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: https://mt0.google.com https://mt1.google.com https://mt2.google.com https://mt3.google.com https://maps.gstatic.com https://*.googleapis.com https://*.tile.openstreetmap.org; "
-            "font-src 'self' data:; connect-src 'self'; "
-            "frame-src https://maps.google.com https://www.google.com; "
-            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+            "font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; "
+            f"frame-src https://maps.google.com https://www.google.com {cfg.origem_superset}; "
+            "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
         )
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
@@ -1205,6 +1255,7 @@ def criar_app(
                 "extensions": sorted(EXTENSOES_SUPORTADAS),
             },
             "demo_accounts_enabled": demo_ativo,
+            "chat_ia_externa": cfg.permitir_texto_cidadao_ia_externa,
             "demo_accounts": contas_demo,
             "services": servicos,
             "assistant": {
@@ -1255,7 +1306,8 @@ def criar_app(
         sessao: Session = Depends(obter_sessao),
     ) -> dict[str, Any]:
         usuario = buscar_usuario_por_email(sessao, payload.email)
-        if usuario is None or not usuario.ativo or not verificar_senha(payload.password, usuario.senha_hash):
+        if (usuario is None or not usuario.ativo or not usuario_permitido(usuario)
+                or not verificar_senha(payload.password, usuario.senha_hash)):
             raise APIError(401, "E-mail ou senha incorretos.")
         token = criar_sessao_usuario(sessao, usuario, horas=cfg.sessao_horas)
         _aplicar_cookie(response, token)
@@ -1269,8 +1321,7 @@ def criar_app(
     ) -> dict[str, Any]:
         if not cfg.ativar_contas_demo:
             raise APIError(403, "Acesso de demonstração desabilitado neste ambiente.")
-        ids_validos = {uid for uid, *_ in CONTAS_DEMO_DEV}
-        if payload.id not in ids_validos:
+        if payload.id not in ids_demo:
             raise APIError(404, "Conta de demonstração não encontrada.")
         usuario = sessao.get(Usuario, payload.id)
         if usuario is None or not usuario.ativo:
@@ -1628,25 +1679,24 @@ def criar_app(
                 _invalidar_cache_saude()
                 raise APIError(
                     503,
-                    "O armazenamento de arquivos (Silo) está indisponível no momento para abrir este documento.",
+                    "Não foi possível abrir o documento porque o armazenamento de arquivos (Silo) está indisponível.",
                 ) from exc
             nome = Path(chave).name or f"{codigo}.{str(row['formato'] or 'bin').lower()}"
-            mime = mimetypes.guess_type(nome)[0] or "application/octet-stream"
             return Response(
                 content=conteudo,
-                media_type=mime,
-                headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(nome, safe='')}"},
+                media_type="application/octet-stream",
+                headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(nome, safe='')}"},
             )
         raise APIError(404, "Documento sem original disponível no Silo.")
 
     @app.get("/api/escolas")
     def listar_escolas(
         q: str = Query(default=""),
-        municipio: str = Query(default=""),
-        etapa: str = Query(default=""),
+        municipio: list[str] = Query(default=[]),
+        etapa: list[str] = Query(default=[]),
         tempo_integral: bool | None = Query(default=None),
         eja_certificadora: bool | None = Query(default=None),
-        situacao: str = Query(default=""),
+        situacao: list[str] = Query(default=[]),
         ordenar: str = Query(default="municipio"),
         limite: int = Query(default=1000, ge=1, le=2000),
         sessao: Session = Depends(obter_sessao),
@@ -1681,8 +1731,19 @@ def criar_app(
 
         mapa_situacao_inep = {"1": "Em Atividade", "2": "Paralisada", "3": "Extinta"}
         tokens_busca = [tok for tok in normalize(q).split() if tok]
-        mun_filtro_norm = normalize(municipio) if municipio else ""
-        sit_filtro_norm = normalize(situacao) if situacao else ""
+        muns_filtro_norm = {
+            normalize(parte)
+            for item in municipio
+            for parte in item.split(",")
+            if parte.strip()
+        }
+        etapas_filtro = {item.strip() for item in etapa if item.strip()}
+        sits_filtro_norm = {
+            normalize(parte)
+            for item in situacao
+            for parte in item.split(",")
+            if parte.strip()
+        }
         municipios_set: set[str] = set()
         etapas_set: set[str] = set()
         situacoes_set: set[str] = set()
@@ -1711,15 +1772,15 @@ def criar_app(
                 )
                 if not all(tok in texto_escola for tok in tokens_busca):
                     continue
-            if mun_filtro_norm and normalize(mun) != mun_filtro_norm:
+            if muns_filtro_norm and normalize(mun) not in muns_filtro_norm:
                 continue
-            if etapa and etapa not in etapas_row:
+            if etapas_filtro and not (etapas_filtro & {str(x) for x in etapas_row}):
                 continue
             if tempo_integral is not None and bool(row["tempo_integral"]) is not tempo_integral:
                 continue
             if eja_certificadora is not None and bool(row["unidade_certificadora_eja"]) is not eja_certificadora:
                 continue
-            if sit_filtro_norm and normalize(sit) != sit_filtro_norm:
+            if sits_filtro_norm and normalize(sit) not in sits_filtro_norm:
                 continue
 
             coords_mun = COORDENADAS_MUNICIPIOS_MT.get(co_mun)
@@ -2068,7 +2129,7 @@ def criar_app(
             _invalidar_cache_saude()
             raise APIError(
                 503,
-                "O armazenamento de arquivos (Silo) está fora do ar no momento para baixar este anexo.",
+                "Não foi possível baixar o anexo porque o armazenamento de arquivos (Silo) está indisponível.",
             ) from exc
         return Response(
             content=conteudo,
@@ -2077,6 +2138,38 @@ def criar_app(
                 "Content-Disposition": f"attachment; filename*=UTF-8''{quote(anexo.nome_original, safe='')}"
             },
         )
+
+    @app.delete("/api/solicitacoes/{solicitacao_id}/anexos/{anexo_id}")
+    def remover_anexo(
+        solicitacao_id: int,
+        anexo_id: int,
+        usuario: Usuario = Depends(exigir_perfis({PerfilUsuario.CIDADAO.value, PerfilUsuario.ADMIN.value})),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        sol = _carregar_solicitacao(sessao, solicitacao_id)
+        _autorizar_solicitacao(usuario, sol, escrita_cidadao=True)
+        anexo = next((a for a in sol.anexos if a.id == anexo_id), None)
+        if anexo is None:
+            raise APIError(404, "Anexo não encontrado.")
+        nome_removido = anexo.nome_original
+        sessao.delete(anexo)
+        sessao.flush()
+        sessao.expire(sol, ["anexos"])
+        sol_atualizada = _carregar_solicitacao(sessao, sol.id)
+        RepositorioAuditoria(sessao).registrar_evento(
+            NovoEventoAuditoria(
+                protocolo=sol_atualizada.protocolo,
+                etapa="remover_anexo",
+                status=StatusEtapa.CONCLUIDA,
+                autor_id=usuario.id,
+                detalhes={
+                    "anexo_id": anexo_id,
+                    "nome_original": nome_removido,
+                    "total_anexos": len(sol_atualizada.anexos),
+                },
+            )
+        )
+        return _serializar_solicitacao(sol_atualizada, usuario)
 
     def _executar_processamento(sessao: Session, sol: Solicitacao, autor_id: str,
                                *, versao_retomada: int | None = None) -> ExecucaoAgente:
@@ -2125,7 +2218,7 @@ def criar_app(
                              motivo="Conferência documental sem anexos enviados", autor_id=autor_id)
                 return {"sem_anexos": True}
             dicionario = ProcessadorSolicitacaoDados(sessao, storage_ativo, config=cfg_dados).processar_solicitacao(
-                sol, usar_openai_estruturacao=cfg.agente_ativo,
+                sol, usar_openai_estruturacao=cfg.agente_ativo and cfg.permitir_texto_cidadao_ia_externa,
                 autor_id=autor_id,
                 minuta_padrao="A equipe deverá conferir os dados e as evidências antes de responder.",
                 resultado_proposto="Encaminhar orientação para revisão humana",
@@ -2135,9 +2228,21 @@ def criar_app(
         def recuperar(resultados):
             if not resultados["extrair_validar"].get("dicionario"):
                 return ConsultaDocumental(estado="ausente").model_dump()
+            registro = carregar_dicionario()
+            dados = registro.dados_json.get("dados_extraidos", {}) if registro else {}
+            transcricoes = " ".join(
+                trecho["trecho"]
+                for anexo in dados.get("anexos", [])
+                if anexo.get("formato") == "audio"
+                for trecho in anexo.get("trechos_origem", [])
+                if trecho.get("trecho")
+            )
             consulta = mascarar_pii(
-                f"{sol.categoria} {sol.finalidade or ''} {(sol.texto_solicitacao or '')[:1000]}"
-            ).texto_mascarado
+                f"{sol.categoria} {sol.finalidade or ''} {(sol.texto_solicitacao or '')[:1000]} "
+                f"{transcricoes[:900]}"
+            ).texto_mascarado.strip()
+            if not cfg.permitir_texto_cidadao_ia_externa:
+                consulta = sol.categoria
             inicio = time.monotonic()
             try:
                 resposta = ConsultaDocumental.model_validate(
@@ -2228,7 +2333,7 @@ def criar_app(
             consulta = ConsultaDocumental.model_validate(resultados["recuperar_fontes"])
             chave = cfg_dados.openai_api_key.get_secret_value().strip() if cfg_dados.openai_api_key else ""
             provedor = app.state.provedor_minuta_individual
-            if provedor is None and cfg.agente_ativo and chave:
+            if provedor is None and cfg.agente_ativo and cfg.permitir_texto_cidadao_ia_externa and chave:
                 provedor = ProvedorOpenAIRedacao(chave=chave, modelo=cfg.agente_modelo, timeout=cfg.agente_timeout)
             inicio = time.monotonic()
             resultado, minuta, referencias = redigir_minuta(dicionario, consulta, provedor=provedor)
@@ -2360,7 +2465,7 @@ def criar_app(
                 sol,
                 tipo="erro_processamento",
                 titulo=f"Processamento interrompido · {sol.protocolo}",
-                mensagem=f"Houve uma interrupção no processamento do protocolo {sol.protocolo}. Você pode tentar retomar nos detalhes do pedido.",
+                mensagem=f"O processamento do protocolo {sol.protocolo} foi interrompido. Você pode retomá-lo nos detalhes do pedido.",
             )
             notificar_equipe(
                 sessao,
@@ -2705,20 +2810,126 @@ def criar_app(
 
     # --- Chat (RF06 — persistido em conversas e mensagens_chat) ---
 
-    @app.get("/api/chat/mensagens")
-    def listar_mensagens_chat(
+    def _garantir_solicitante_usuario(sessao: Session, usuario: Usuario) -> int:
+        if usuario.solicitante_id is not None:
+            return usuario.solicitante_id
+        solicitante = Solicitante(
+            nome=usuario.nome,
+            identificador_externo=usuario.id,
+            email=usuario.email,
+            telefone=usuario.telefone,
+            perfil=usuario.perfil,
+        )
+        sessao.add(solicitante)
+        sessao.flush()
+        usuario.solicitante_id = solicitante.id
+        sessao.flush()
+        return solicitante.id
+
+    def _resumo_conversa(conversa: Conversa, msgs: list[MensagemChat]) -> dict[str, Any]:
+        primeira_usuario = next((m.conteudo for m in msgs if m.papel == "usuario" and m.conteudo.strip()), "")
+        titulo = (primeira_usuario[:50].rstrip() + "…") if len(primeira_usuario) > 50 else (primeira_usuario or "Nova conversa")
+        ultima = msgs[-1] if msgs else None
+        preview = (ultima.conteudo[:65].rstrip() + "…") if ultima and len(ultima.conteudo) > 65 else (ultima.conteudo if ultima else "")
+        atualizado = ultima.criado_em if ultima and ultima.criado_em else conversa.criado_em
+        return {
+            "id": conversa.id,
+            "title": titulo,
+            "preview": preview,
+            "message_count": len(msgs),
+            "created_at": _iso(conversa.criado_em),
+            "updated_at": _iso(atualizado),
+        }
+
+    @app.get("/api/chat/conversas")
+    def listar_conversas_chat(
         usuario: Usuario = Depends(exigir_usuario),
         sessao: Session = Depends(obter_sessao),
     ) -> dict[str, Any]:
         if usuario.solicitante_id is None:
-            return {"items": []}
-        conversa = sessao.scalar(
+            return {"items": [], "active_id": None}
+        conversas = list(
+            sessao.scalars(
+                select(Conversa)
+                .options(selectinload(Conversa.mensagens))
+                .where(Conversa.solicitante_id == usuario.solicitante_id, Conversa.encerrado_em.is_(None))
+                .order_by(Conversa.id.desc())
+                .limit(30)
+            ).all()
+        )
+        itens = []
+        for conv in conversas:
+            msgs = sorted(conv.mensagens, key=lambda m: m.id)
+            itens.append(_resumo_conversa(conv, msgs))
+        itens.sort(key=lambda item: (item["updated_at"] or "", item["id"]), reverse=True)
+        return {"items": itens, "active_id": itens[0]["id"] if itens else None}
+
+    @app.post("/api/chat/conversas", status_code=201)
+    def criar_conversa_chat(
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        solicitante_id = _garantir_solicitante_usuario(sessao, usuario)
+        ultima = sessao.scalar(
             select(Conversa)
-            .where(Conversa.solicitante_id == usuario.solicitante_id, Conversa.encerrado_em.is_(None))
+            .options(selectinload(Conversa.mensagens))
+            .where(Conversa.solicitante_id == solicitante_id, Conversa.encerrado_em.is_(None))
             .order_by(Conversa.id.desc())
         )
+        if ultima is not None and len(ultima.mensagens) == 0:
+            return _resumo_conversa(ultima, [])
+        nova = Conversa(solicitante_id=solicitante_id)
+        sessao.add(nova)
+        sessao.flush()
+        return _resumo_conversa(nova, [])
+
+    @app.delete("/api/chat/conversas/{conversa_id}")
+    def encerrar_conversa_chat(
+        conversa_id: int,
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        if usuario.solicitante_id is None:
+            raise APIError(404, "Conversa não encontrada.")
+        conversa = sessao.scalar(
+            select(Conversa).where(
+                Conversa.id == conversa_id,
+                Conversa.solicitante_id == usuario.solicitante_id,
+                Conversa.encerrado_em.is_(None),
+            )
+        )
         if conversa is None:
-            return {"items": []}
+            raise APIError(404, "Conversa não encontrada.")
+        conversa.encerrado_em = datetime.now(UTC)
+        sessao.flush()
+        return {"ok": True, "id": conversa_id}
+
+    @app.get("/api/chat/mensagens")
+    def listar_mensagens_chat(
+        conversa_id: int | None = Query(default=None, ge=1),
+        usuario: Usuario = Depends(exigir_usuario),
+        sessao: Session = Depends(obter_sessao),
+    ) -> dict[str, Any]:
+        if usuario.solicitante_id is None:
+            return {"items": [], "conversation_id": None}
+        if conversa_id is not None:
+            conversa = sessao.scalar(
+                select(Conversa).where(
+                    Conversa.id == conversa_id,
+                    Conversa.solicitante_id == usuario.solicitante_id,
+                    Conversa.encerrado_em.is_(None),
+                )
+            )
+            if conversa is None:
+                raise APIError(404, "Conversa não encontrada.")
+        else:
+            conversa = sessao.scalar(
+                select(Conversa)
+                .where(Conversa.solicitante_id == usuario.solicitante_id, Conversa.encerrado_em.is_(None))
+                .order_by(Conversa.id.desc())
+            )
+            if conversa is None:
+                return {"items": [], "conversation_id": None}
         mensagens = list(
             sessao.scalars(
                 select(MensagemChat)
@@ -2728,6 +2939,7 @@ def criar_app(
             ).all()
         )
         return {
+            "conversation_id": conversa.id,
             "items": [
                 {
                     "id": item.id,
@@ -2737,7 +2949,7 @@ def criar_app(
                     "created_at": _iso(item.criado_em),
                 }
                 for item in mensagens
-            ]
+            ],
         }
 
     @app.post("/api/chat/mensagens")
@@ -2750,28 +2962,27 @@ def criar_app(
         if not mensagem:
             raise APIError(422, "Digite uma pergunta.")
 
-        if usuario.solicitante_id is None:
-            solicitante = Solicitante(
-                nome=usuario.nome,
-                identificador_externo=usuario.id,
-                email=usuario.email,
-                telefone=usuario.telefone,
-                perfil=usuario.perfil,
+        solicitante_id = _garantir_solicitante_usuario(sessao, usuario)
+        if payload.conversation_id is not None:
+            conversa = sessao.scalar(
+                select(Conversa).where(
+                    Conversa.id == payload.conversation_id,
+                    Conversa.solicitante_id == solicitante_id,
+                    Conversa.encerrado_em.is_(None),
+                )
             )
-            sessao.add(solicitante)
-            sessao.flush()
-            usuario.solicitante_id = solicitante.id
-            sessao.flush()
-
-        conversa = sessao.scalar(
-            select(Conversa)
-            .where(Conversa.solicitante_id == usuario.solicitante_id, Conversa.encerrado_em.is_(None))
-            .order_by(Conversa.id.desc())
-        )
-        if conversa is None:
-            conversa = Conversa(solicitante_id=usuario.solicitante_id)
-            sessao.add(conversa)
-            sessao.flush()
+            if conversa is None:
+                raise APIError(404, "Conversa não encontrada.")
+        else:
+            conversa = sessao.scalar(
+                select(Conversa)
+                .where(Conversa.solicitante_id == solicitante_id, Conversa.encerrado_em.is_(None))
+                .order_by(Conversa.id.desc())
+            )
+            if conversa is None:
+                conversa = Conversa(solicitante_id=solicitante_id)
+                sessao.add(conversa)
+                sessao.flush()
 
         sessao.add(MensagemChat(conversa_id=conversa.id, papel="usuario", conteudo=mensagem))
 
@@ -2805,7 +3016,10 @@ def criar_app(
                         ).all()
                     )
                     if pendencias_abertas:
-                        resposta_texto += " Pendências abertas: " + "; ".join(pendencias_abertas) + "."
+                        resposta_texto += " Pendências abertas: " + "; ".join(map(_descricao_pendencia_publica, pendencias_abertas)) + "."
+                    resposta_texto += " Acesse o atendimento pelo botão abaixo para enviar a complementação."
+                else:
+                    resposta_texto += " Ainda não há resposta final aprovada; acompanhe o andamento nos detalhes do pedido."
                 extra["request_id"] = str(sol.id)
         else:
             ferramentas = criar_ferramentas(sessao, usuario, calcular_indicadores=_calcular_indicadores,
@@ -2816,18 +3030,23 @@ def criar_app(
             inicio = time.monotonic()
             modelo = cfg.agente_modelo
             try:
-                if not cfg.agente_ativo:
-                    raise AgenteIndisponivel("Orientações por IA estão temporariamente indisponíveis. Você pode consultar um protocolo ou abrir uma solicitação.")
-                if app.state.agente_factory:
-                    coordenador = app.state.agente_factory(ferramentas)
+                if app.state.agente_factory is None and eh_consulta_protocolo_sem_numero(mensagem):
+                    resultado = orientar_protocolo(ferramentas, VERSAO_PROMPT)
                 else:
-                    chave = cfg_dados.openai_api_key.get_secret_value() if cfg_dados.openai_api_key else ""
-                    coordenador = CoordenadorAgno(ferramentas, modelo=modelo, chave=chave,
-                        limite_ferramentas=cfg.agente_limite_ferramentas, timeout=cfg.agente_timeout)
-                resultado = ResultadoAgente.model_validate(coordenador.responder(mascarar_pii(mensagem).texto_mascarado, [
-                    {"papel": item.papel, "conteudo": mascarar_pii(item.conteudo[:2000]).texto_mascarado,
-                     "assunto": "vagas" if any(f.get("id") == "WEB_SED07_01" for f in item.fontes or []) else ""}
-                    for item in historico]))
+                    if not cfg.agente_ativo:
+                        raise AgenteIndisponivel("Orientações por IA estão temporariamente indisponíveis. Você pode consultar um protocolo ou abrir uma solicitação.")
+                    if app.state.agente_factory:
+                        coordenador = app.state.agente_factory(ferramentas)
+                    else:
+                        chave = cfg_dados.openai_api_key.get_secret_value() if cfg_dados.openai_api_key else ""
+                        if not cfg.permitir_texto_cidadao_ia_externa:
+                            chave = ""
+                        coordenador = CoordenadorAgno(ferramentas, modelo=modelo, chave=chave,
+                            limite_ferramentas=cfg.agente_limite_ferramentas, timeout=cfg.agente_timeout)
+                    resultado = ResultadoAgente.model_validate(coordenador.responder(mascarar_pii(mensagem).texto_mascarado, [
+                        {"papel": item.papel, "conteudo": mascarar_pii(item.conteudo[:2000]).texto_mascarado,
+                         "assunto": "vagas" if any(f.get("id") == "WEB_SED07_01" for f in item.fontes or []) else ""}
+                        for item in historico]))
                 resposta_texto, fontes = resultado.texto, resultado.fontes
                 extra = {"mode": "agno" if resultado.modelo else "orientacao",
                          "escalated": resultado.revisao_necessaria}
@@ -2839,7 +3058,7 @@ def criar_app(
                 status_execucao, erro_execucao = "falha", "agente_indisponivel"
                 ferramentas_executadas = []
                 extra = {"mode": "indisponivel", "escalated": True, "service": "ai"}
-                if cfg.agente_ativo:
+                if cfg.agente_ativo and (cfg.permitir_texto_cidadao_ia_externa or app.state.agente_factory):
                     app.state.ai_runtime_error = resposta_texto
                     _invalidar_cache_saude()
             sessao.add(EventoAuditoria(protocolo=f"chat:{conversa.id}", etapa="agente_chat",
@@ -2861,8 +3080,8 @@ def criar_app(
         )
         sessao.flush()
         if extra.get("mode") == "indisponivel":
-            return JSONResponse(status_code=503, content={"error": resposta_texto, **extra})
-        return {"text": resposta_texto, "sources": fontes, **extra}
+            return JSONResponse(status_code=503, content={"error": resposta_texto, "conversation_id": conversa.id, **extra})
+        return {"text": resposta_texto, "sources": fontes, "conversation_id": conversa.id, **extra}
 
     # --- Dashboard (RF07) e Relatórios Gerenciais (RF08 + RF09) ---
 
@@ -2878,6 +3097,13 @@ def criar_app(
         return _calcular_indicadores(
             sessao, inicio=inicio, fim=fim, categoria=categoria, situacao=situacao
         )
+
+    @app.get("/api/indicadores/superset/{painel}")
+    def incorporar_painel(
+        painel: str,
+        _usuario: Usuario = Depends(exigir_perfis(PERFIS_GESTAO)),
+    ) -> dict[str, str]:
+        return emitir_token(cfg, painel)
 
     @app.get("/api/relatorios")
     def listar_relatorios(
@@ -3071,11 +3297,13 @@ def criar_app(
                 detalhes={"versao": alvo.versao},
             )
         )
+        acao = {"aprovar": "aprovou", "corrigir": "devolveu para correção", "reprovar": "reprovou"}
+        titulo = {"aprovar": "Relatório aprovado", "corrigir": "Relatório em correção", "reprovar": "Relatório reprovado"}
         notificar_equipe(
             sessao,
             tipo="relatorio_revisado",
-            titulo=f"Relatório {payload.decision} · {identificador}",
-            mensagem=f"{usuario.nome} registrou a decisão '{payload.decision}' na versão {alvo.versao} do relatório {identificador}.",
+            titulo=f"{titulo[payload.decision]} · {identificador}",
+            mensagem=f"{usuario.nome} {acao[payload.decision]} a versão {alvo.versao} do relatório {identificador}.",
             link=f"#/relatorio/{identificador}",
             protocolo=identificador,
             excluir_usuario_id=usuario.id,
@@ -3205,6 +3433,12 @@ def criar_app(
     @app.get("/index.html")
     def pagina_inicial() -> FileResponse:
         return FileResponse(FRONTEND_DIR / "index.html")
+
+    @app.get("/{caminho:path}", include_in_schema=False)
+    def redirecionar_rota_desconhecida(caminho: str) -> RedirectResponse:
+        if caminho == "api" or caminho.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Recurso não encontrado.")
+        return RedirectResponse(url="/", status_code=302)
 
     return app
 

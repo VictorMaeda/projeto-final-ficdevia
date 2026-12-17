@@ -49,7 +49,7 @@ pytest -q
 ## 3. Relatório Técnico — Limitações, Custos e Riscos
 
 ### Limitações conhecidas
-- **Dependência de API externa para IA generativa:** embeddings (`text-embedding-3-small`), chat/agente (`gpt-4o-mini`) e transcrição/OCR fallback (`whisper-1` / visão) exigem `OPENAI_API_KEY` válida; sem a chave, o portal mantém fluxos determinísticos e fallback textual sem bloquear o sistema.
+- **Dependência de API externa para IA generativa:** embeddings e geração de texto exigem uma chave válida. Áudio e OCR de anexos do cidadão são processados localmente. O envio de texto livre à IA externa exige `PERMITIR_TEXTO_CIDADAO_IA_EXTERNA=true`.
 - **Testes de concorrência real no PostgreSQL:** a suíte unitária usa SQLite/memória para rapidez; testes marcados com `@pytest.mark.integracao_docker` e `@pytest.mark.live_openai` exigem Docker ativo e chave OpenAI para validar `pgvector` e `FOR UPDATE` em PostgreSQL 16.
 - **Escopo institucional:** respostas cobrem somente os documentos vigentes ingeridos no acervo (`SED01`–`SED10`); consultas fora do acervo ou sem evidência suficiente são encaminhadas para revisão humana.
 

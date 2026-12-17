@@ -10,6 +10,7 @@ from engenharia_dados.banco.repositorios_dados import (
     RepositorioGold,
     RepositorioPipelineAuditoria,
 )
+from engenharia_dados.extracao.extratores import localizar_tabelas_pdf
 
 # Mapeamento oficial entre sigla/nome da DRE e e-mail institucional COGER (NOVO-lista-DREs-emails.pdf)
 EMAILS_DRE_OFICIAIS: dict[str, str] = {
@@ -76,7 +77,7 @@ def extrair_dres_de_portaria(diretorio_acervo: Path) -> list[dict[str, Any]]:
 
     with pymupdf.open(caminho_doc15) as doc:
         pagina_anexo = doc[46]  # pagina 47 (1-indexed)
-        tabelas = pagina_anexo.find_tables()
+        tabelas = localizar_tabelas_pdf(pagina_anexo)
         for tabela in tabelas.tables:
             for linha in tabela.extract():
                 if not linha or len(linha) < 3:

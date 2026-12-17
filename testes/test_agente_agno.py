@@ -294,6 +294,14 @@ def test_servicos_refletem_apenas_registros_do_banco(tmp_path):
         with client.app.state.session_factory.begin() as session:
             session.get(DimServicoSeduc, 'SED01').descricao = 'Conteúdo atualizado diretamente na base.'
         assert client.get('/api/servicos').json()['items'][0]['description'] == 'Conteúdo atualizado diretamente na base.'
+        with client.app.state.session_factory.begin() as session:
+            registro = session.get(DimServicoSeduc, 'SED01')
+            registro.nome = 'Matricula escolar'
+            registro.publico_alvo = 'Estudantes e responsaveis legais'
+        item = client.get('/api/servicos').json()['items'][0]
+        assert item['title'] == 'Matrícula escolar'
+        assert item['audience'] == 'Estudantes e responsáveis legais'
+        assert item['description'] == 'Conteúdo atualizado diretamente na base.'
 
 
 def test_recuperacao_nao_tem_implementacao_local_como_fallback(tmp_path):
@@ -473,3 +481,134 @@ def test_orientacao_nao_intercepta_outros_assuntos(mensagem):
     from backend.agente.orientacao_chat import orientar_chat
 
     assert orientar_chat(mensagem, [], VERSAO_PROMPT, ferramentas_exemplo()) is None
+
+
+def test_chat_esclarece_protocolo_sem_numero_e_solicita_complementacao(tmp_path):
+    from backend.banco.modelos import Pendencia
+
+    client, _ = _criar_cliente(tmp_path)
+    with client:
+        assert client.post('/api/auth/login', json={'email': 'cidadao@demo.local', 'password': 'demo1234'}).status_code == 200
+        # 1. Nenhuma solicitacao ainda
+        r0 = client.post('/api/chat/mensagens', json={'message': 'quero saber oq houve com esssa solicitacao'})
+        assert r0.status_code == 200
+        assert 'assistente virtual' in r0.json()['text'].lower()
+        assert 'não encontrei solicitações' in r0.json()['text'].lower()
+
+        # 2. Uma solicitacao aguardando complementacao -> lista pendencia e link
+        with client.app.state.session_factory.begin() as session:
+            owner = session.scalar(select(Usuario).where(Usuario.email == 'cidadao@demo.local'))
+            sol1 = Solicitacao(
+                protocolo='SEDUC-2026-000101-AAAA',
+                solicitante_id=owner.solicitante_id,
+                categoria='SED01',
+                situacao='aguardando_complementacao',
+                texto_solicitacao='Texto privado do cidadao.',
+            )
+            session.add(sol1)
+            session.flush()
+            session.add(Pendencia(solicitacao_id=sol1.id, descricao='Confirme o turno desejado.'))
+
+        r1 = client.post('/api/chat/mensagens', json={'message': 'o que houve com essa solicitação?'})
+        assert r1.status_code == 200
+        body1 = r1.json()
+        assert 'SEDUC-2026-000101-AAAA' in body1['text']
+        assert 'Confirme o turno desejado.' in body1['text']
+        assert 'Texto privado' not in body1['text']
+        assert any(s['url'].startswith('#/solicitacao/') for s in body1['sources'])
+
+        # 3. Duas solicitacoes -> pergunta de qual protocolo se trata
+        with client.app.state.session_factory.begin() as session:
+            owner = session.scalar(select(Usuario).where(Usuario.email == 'cidadao@demo.local'))
+            sol2 = Solicitacao(
+                protocolo='SEDUC-2026-000102-BBBB',
+                solicitante_id=owner.solicitante_id,
+                categoria='SED04',
+                situacao='respondida',
+            )
+            session.add(sol2)
+
+        r2 = client.post('/api/chat/mensagens', json={'message': 'quero saber oq houve com esssa solicitacao'})
+        assert r2.status_code == 200
+        body2 = r2.json()
+        assert 'de qual delas' in body2['text'].lower()
+        assert 'SEDUC-2026-000101-AAAA' in body2['text']
+        assert 'SEDUC-2026-000102-BBBB' in body2['text']
+        assert len(body2['sources']) == 2
+
+        # 4. Outro cidadao nao ve protocolos do primeiro
+        with client.app.state.session_factory.begin() as session:
+            criar_usuario(session, nome='Outro Cidadao', email='outro2@teste.local', senha='senha1234', perfil='cidadao')
+        client.post('/api/auth/logout')
+        assert client.post('/api/auth/login', json={'email': 'outro2@teste.local', 'password': 'senha1234'}).status_code == 200
+        r3 = client.post('/api/chat/mensagens', json={'message': 'quero saber oq houve com esssa solicitacao'})
+        assert r3.status_code == 200
+        assert 'SEDUC-2026-000101-AAAA' not in r3.json()['text']
+
+
+def test_sinonimos_e_erros_digitacao_no_catalogo_chat_e_rag(tmp_path, monkeypatch):
+    from backend.agente.orientacao_chat import orientar_chat, servico_do_chat
+    from backend.dominio.seduc.servicos import CATALOGO_SERVICOS_SEDUC, expandir_consulta_seduc
+
+    client, _ = _criar_cliente(tmp_path)
+    engine = client.app.state.engine
+    engine.update_execution_options(schema_translate_map={'analytics_gold': None})
+    DimServicoSeduc.__table__.create(engine, checkfirst=True)
+    with client:
+        with client.app.state.session_factory.begin() as session:
+            for item in CATALOGO_SERVICOS_SEDUC:
+                session.add(DimServicoSeduc(**item))
+
+        with client.app.state.session_factory() as session:
+            assert catalogo_do_banco(session, 'diploma')[0].id == 'SERVICO-SED05'
+            assert catalogo_do_banco(session, 'atestado de conclusao')[0].id == 'SERVICO-SED05'
+            assert catalogo_do_banco(session, 'certificado de conslusao')[0].id == 'SERVICO-SED05'
+            assert catalogo_do_banco(session, 'atestado de escolaridade')[0].id == 'SERVICO-SED06'
+            assert catalogo_do_banco(session, 'boletim')[0].id == 'SERVICO-SED04'
+            assert catalogo_do_banco(session, 'supletivo')[0].id == 'SERVICO-SED08'
+            assert catalogo_do_banco(session, 'aee')[0].id == 'SERVICO-SED09'
+
+        # Expansao para RAG corrige typos e adiciona nome oficial do servico
+        expandida = expandir_consulta_seduc('quero meu diploma de conslusao')
+        assert 'conclusao' in expandida
+        assert 'Certificado de conclusão' in expandida
+
+        # Contexto e continuacao de chat reconhecem sinonimos
+        assert servico_do_chat('preciso do meu diploma', []) == 'SED05'
+        assert servico_do_chat('certificado de conslusao', []) == 'SED05'
+        hist = [{'papel': 'usuario', 'conteudo': 'Quero meu diploma'}]
+        assert orientar_chat('Quais os documentos?', hist, VERSAO_PROMPT, ferramentas_exemplo()) is None
+        assert servico_do_chat('Quais os documentos?', hist) == 'SED05'
+
+        # Coordenador envia consulta expandida com sinonimo/typo ao recuperador
+        chamadas_busca = []
+
+        class Recuperador:
+            def buscar(self, pergunta, servico=None):
+                chamadas_busca.append((pergunta, servico))
+                return ConsultaDocumental(
+                    estado='evidencia',
+                    evidencias=[Evidencia(id='DOC-DIP', title='Certificado', content='Norma de emissão.')],
+                )
+
+        ferramentas = ferramentas_exemplo()
+        ferramentas.recuperador = Recuperador()
+
+        class AgenteTeste:
+            def __init__(self, *, tools, **kwargs):
+                self.recuperar = next(t for t in tools if t.__name__ == 'recuperar_documentos')
+
+            def run(self, entrada):
+                self.recuperar('como tirar meu diploma?')
+                self.recuperar('certificado de conslusao')
+                return SimpleNamespace(
+                    content={'texto': 'Consulte a norma de certificado.', 'referencias': ['DOC-DIP'], 'necessita_revisao': False}
+                )
+
+        monkeypatch.setattr('backend.agente.coordenador.Agent', AgenteTeste)
+        agente = CoordenadorAgno(ferramentas, modelo='teste', chave='', model=object())
+        resp = agente.responder('como tirar meu diploma?', [])
+        assert chamadas_busca[0][1] == 'SED05'
+        assert 'Certificado de conclusão' in chamadas_busca[0][0]
+        assert 'conclusao' in chamadas_busca[1][0]
+        assert resp.fontes[0]['id'] == 'DOC-DIP'

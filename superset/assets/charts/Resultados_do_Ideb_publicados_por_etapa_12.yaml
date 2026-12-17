@@ -1,0 +1,51 @@
+slice_name: Resultados do Ideb publicados por etapa
+description: Contagem de resultados por escola, edição e etapa. Uma escola pode aparecer
+  em várias etapas.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  time_range: No filter
+  x_axis: edicao
+  groupby:
+  - etapa
+  metrics:
+  - expressionType: SIMPLE
+    column:
+      column_name: com_nota
+      type: BIGINT
+    aggregate: SUM
+    label: Com nota publicada
+    hasCustomLabel: true
+    optionName: metric_com_nota
+    sqlExpression: null
+  row_limit: 100
+  orientation: vertical
+  show_value: true
+  show_legend: true
+  color_scheme: seduc_mt
+  x_axis_sort: name
+  x_axis_sort_asc: true
+  truncateYAxis: false
+  y_axis_format: ',d'
+  adhoc_filters: []
+  datasource: 3__table
+query_context: '{"datasource": {"id": 3, "type": "table"}, "form_data": {"viz_type":
+  "echarts_timeseries_bar", "time_range": "No filter", "x_axis": "edicao", "groupby":
+  ["etapa"], "metrics": [{"expressionType": "SIMPLE", "column": {"column_name": "com_nota",
+  "type": "BIGINT"}, "aggregate": "SUM", "label": "Com nota publicada", "hasCustomLabel":
+  true, "optionName": "metric_com_nota", "sqlExpression": null}], "row_limit": 100,
+  "orientation": "vertical", "show_value": true, "show_legend": true, "color_scheme":
+  "seduc_mt", "x_axis_sort": "name", "x_axis_sort_asc": true, "truncateYAxis": false,
+  "y_axis_format": ",d", "adhoc_filters": [], "datasource": "3__table"}, "force":
+  false, "result_format": "json", "result_type": "full", "queries": [{"columns": ["edicao",
+  "etapa"], "metrics": [{"expressionType": "SIMPLE", "column": {"column_name": "com_nota",
+  "type": "BIGINT"}, "aggregate": "SUM", "label": "Com nota publicada", "hasCustomLabel":
+  true, "optionName": "metric_com_nota", "sqlExpression": null}], "filters": [], "orderby":
+  [["edicao", true]], "extras": {"having": "", "where": ""}, "row_limit": 100, "order_desc":
+  false, "time_range": "No filter", "post_processing": []}]}'
+cache_timeout: null
+uuid: 30897367-dc6e-43ff-a4e2-109cb2ec8883
+version: 1.0.0
+dataset_uuid: 0c913a59-cf12-426c-9ab4-a6821e9f0877

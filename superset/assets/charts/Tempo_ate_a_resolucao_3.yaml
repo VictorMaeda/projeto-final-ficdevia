@@ -22,12 +22,14 @@ params:
   groupby: []
   row_limit: 50
   time_range: No filter
+  granularity_sqla: dia_recebimento
   orientation: vertical
   show_value: true
   show_legend: false
-  color_scheme: supersetColors
+  color_scheme: seduc_mt
   x_axis_sort: name
   x_axis_sort_asc: true
+  zoomable: false
   xAxisLabelRotation: 0
   y_axis_format: ',d'
   truncateYAxis: false
@@ -37,24 +39,26 @@ params:
     operator: IS NOT NULL
     comparator: null
     clause: WHERE
-    filterOptionName: somente_entregas_validas
+    filterOptionName: com_faixa_tempo
 query_context: '{"datasource": {"id": 1, "type": "table"}, "force": false, "result_format":
   "json", "result_type": "full", "form_data": {"datasource": "1__table", "viz_type":
   "echarts_timeseries_bar", "x_axis": "faixa_tempo", "metrics": [{"expressionType":
   "SIMPLE", "column": {"column_name": "quantidade", "type": "BIGINT"}, "aggregate":
   "SUM", "label": "Solicita\u00e7\u00f5es", "hasCustomLabel": true, "optionName":
   "metric_solicitacoes", "sqlExpression": null}], "groupby": [], "row_limit": 50,
-  "time_range": "No filter", "orientation": "vertical", "show_value": true, "show_legend":
-  false, "color_scheme": "supersetColors", "x_axis_sort": "name", "x_axis_sort_asc":
-  true, "xAxisLabelRotation": 0, "y_axis_format": ",d", "truncateYAxis": false, "adhoc_filters":
-  [{"expressionType": "SIMPLE", "subject": "faixa_tempo", "operator": "IS NOT NULL",
-  "comparator": null, "clause": "WHERE", "filterOptionName": "somente_entregas_validas"}]},
-  "queries": [{"columns": ["faixa_tempo"], "metrics": [{"expressionType": "SIMPLE",
-  "column": {"column_name": "quantidade", "type": "BIGINT"}, "aggregate": "SUM", "label":
-  "Solicita\u00e7\u00f5es", "hasCustomLabel": true, "optionName": "metric_solicitacoes",
-  "sqlExpression": null}], "filters": [{"col": "faixa_tempo", "op": "IS NOT NULL"}],
-  "orderby": [["faixa_tempo", true]], "extras": {"having": "", "where": ""}, "row_limit":
-  50, "order_desc": false, "time_range": "No filter", "post_processing": []}]}'
+  "time_range": "No filter", "granularity_sqla": "dia_recebimento", "orientation":
+  "vertical", "show_value": true, "show_legend": false, "color_scheme": "seduc_mt",
+  "x_axis_sort": "name", "x_axis_sort_asc": true, "zoomable": false, "xAxisLabelRotation":
+  0, "y_axis_format": ",d", "truncateYAxis": false, "adhoc_filters": [{"expressionType":
+  "SIMPLE", "subject": "faixa_tempo", "operator": "IS NOT NULL", "comparator": null,
+  "clause": "WHERE", "filterOptionName": "com_faixa_tempo"}]}, "queries": [{"columns":
+  ["faixa_tempo"], "metrics": [{"expressionType": "SIMPLE", "column": {"column_name":
+  "quantidade", "type": "BIGINT"}, "aggregate": "SUM", "label": "Solicita\u00e7\u00f5es",
+  "hasCustomLabel": true, "optionName": "metric_solicitacoes", "sqlExpression": null}],
+  "filters": [{"col": "faixa_tempo", "op": "IS NOT NULL"}], "orderby": [["faixa_tempo",
+  true]], "extras": {"having": "", "where": ""}, "row_limit": 50, "order_desc": false,
+  "time_range": "No filter", "granularity": "dia_recebimento", "post_processing":
+  []}]}'
 cache_timeout: null
 uuid: 9453d04d-5f99-4b0f-a7be-c999271e5608
 version: 1.0.0

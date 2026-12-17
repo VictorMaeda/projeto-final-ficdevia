@@ -8,7 +8,7 @@ on:
       - deploy/gcp/deploy-superset.sh
       - .github/workflows/superset-ci-cd.yml
   push:
-    branches: [victor-maeda, dev]
+    branches: [victor-maeda, dev, main]
     paths:
       - superset/**
       - deploy/docker-compose.superset.yml
@@ -43,7 +43,7 @@ jobs:
 
   deploy:
     needs: validate
-    if: github.ref == 'refs/heads/dev' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.SUPERSET_AUTO_DEPLOY == 'true'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-latest
     environment: superset-production
     concurrency:
@@ -55,10 +55,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Autenticar na GCP via identidade federada
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SUPERSET_SERVICE_ACCOUNT != ''
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SUPERSET_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID }}
+      - name: Autenticar na GCP com a conta de deploy do portal
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER == '' || vars.GCP_SUPERSET_SERVICE_ACCOUNT == ''
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
           project_id: ${{ vars.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID }}
       - uses: google-github-actions/setup-gcloud@v3
       - name: Publicar na VM Core por IAP

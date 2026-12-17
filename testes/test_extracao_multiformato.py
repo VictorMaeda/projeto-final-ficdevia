@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from unittest.mock import patch
 import docx
 import openpyxl
 import pymupdf
+import pytest
 
 from engenharia_dados.banco.adaptador_elementos import construir_elementos_chunking
 from engenharia_dados.banco.conexao_dados import (
@@ -87,6 +89,36 @@ def _gerar_xlsx_com_pii() -> bytes:
     buf = BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def test_pdf_com_tabela_preserva_servicos_e_pagina() -> None:
+    arquivo = Path(__file__).resolve().parents[1] / "documentos desafio" / "SEDUC_situacao_problema.pdf"
+    resultado = extrair_conteudo_multiformato(arquivo.name, arquivo.read_bytes(), "pdf_textual")
+    assert resultado.tabelas[0]["pagina"] == 1
+    linhas = resultado.tabelas[0]["linhas"]
+    assert {f"SED{i:02}" for i in range(1, 11)} <= {linha[0].strip() for linha in linhas}
+
+
+@pytest.mark.parametrize(("formato", "dados"), [
+    ("csv", b"escola,municipio\nA,Cuiaba,extra"),
+    ("csv", b"escola,municipio\nA"),
+    ("csv", b"escola,escola\nA,B"),
+    ("json", b'{"aluno":{"ano":2026,"ano":2027}}'),
+    ("json", b'{"ano":NaN}'),
+])
+def test_estrutura_invalida_nao_perde_dados_silenciosamente(formato, dados):
+    with pytest.raises(ValueError):
+        extrair_conteudo_multiformato("dados." + formato, dados, formato)
+
+
+def test_datas_da_planilha_sao_serializaveis():
+    wb = openpyxl.Workbook()
+    wb.active.append(["data"])
+    wb.active.append([datetime(2026, 12, 16, 10, 30)])
+    buf = BytesIO()
+    wb.save(buf)
+    resultado = extrair_conteudo_multiformato("datas.xlsx", buf.getvalue(), "xlsx")
+    assert resultado.tabelas[0]["registros"][0]["dados"]["data"] == "2026-12-16T10:30:00"
 
 
 def test_extracao_txt_csv_xlsx_docx_json_mascara_pii_em_texto_e_tabelas() -> None:
@@ -242,7 +274,7 @@ def test_pdf_digitalizado_respeita_provider_openai_e_trata_tesseract_ausente() -
     with patch("pytesseract.image_to_string", side_effect=RuntimeError("tesseract nao instalado")):
         res_auto = extrair_conteudo_multiformato("scan.pdf", pdf_img, "pdf_digitalizado", config=cfg_auto)
     assert res_auto.elementos == []
-    assert any("OCR local indisponivel" in aviso for aviso in res_auto.avisos)
+    assert any("OCR local indisponível" in aviso for aviso in res_auto.avisos)
 
 
 def test_audio_openai_e_local_windows_safe_limpa_temporario() -> None:
@@ -310,3 +342,52 @@ def test_mascarar_pii_preserva_institucional_quando_solicitado() -> None:
 
     somente_oficial = mascarar_pii("Fale com matricula@seduc.mt.gov.br", preservar_institucional=True)
     assert somente_oficial.pii_detectado is False
+
+
+@pytest.mark.parametrize(("nome", "conteudo"), [
+    ("arquivo.docx", b"texto"),
+    ("arquivo.xlsx", b"PK\x03\x04texto"),
+    ("arquivo.mp3", b"texto"),
+    ("arquivo.json", b"{invalido"),
+    ("arquivo.csv", b"a,b\n1,2,3"),
+    ("arquivo.html", b"texto"),
+])
+def test_validacao_rejeita_conteudo_incompativel_com_extensao(nome, conteudo):
+    with pytest.raises(ValueError):
+        validar_entrada_multiformato(nome, conteudo)
+
+
+def test_audio_webm_real_validado_e_decodificado_com_pyav(tmp_path: Path) -> None:
+    from io import BytesIO
+    import av
+    import faster_whisper.audio as fw_audio
+    import faster_whisper.transcribe as fw_transcribe
+    from engenharia_dados.extracao.extratores import _compatibilizar_faster_whisper
+
+    buf = BytesIO()
+    c = av.open(buf, "w", format="webm")
+    s = c.add_stream("libopus", rate=48000)
+    frame = av.AudioFrame(format="s16", layout="mono", samples=960)
+    frame.sample_rate = 48000
+    for pkt in s.encode(frame):
+        c.mux(pkt)
+    for pkt in s.encode(None):
+        c.mux(pkt)
+    c.close()
+    webm_bytes = buf.getvalue()
+
+    meta = validar_entrada_multiformato("Gravacao 16-12-2026 22-30-00.webm", webm_bytes)
+    assert meta.formato_detectado == "audio"
+    assert meta.extensao == ".webm"
+
+    # Tambem aceita WebM/Matroska com DocType alem dos primeiros 64 bytes
+    cabecalho_extendido = b"\x1a\x45\xdf\xa3" + (b"\x00" * 120) + b"matroska"
+    assert validar_entrada_multiformato("rec.webm", cabecalho_extendido).formato_detectado == "audio"
+
+    webm_file = tmp_path / "rec.webm"
+    webm_file.write_bytes(webm_bytes)
+    _compatibilizar_faster_whisper()
+    samples = fw_audio.decode_audio(str(webm_file))
+    assert len(samples) > 0
+    assert str(samples.dtype) == "float32"
+    assert fw_transcribe.decode_audio is fw_audio.decode_audio

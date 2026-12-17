@@ -8,11 +8,21 @@ from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from engenharia_dados.catalogo.acervo_seduc_web import FONTES_WEB_BLOQUEADAS
+from engenharia_dados.catalogo.acervo_seduc_web import CATALOGO_ACERVO_WEB_SEDUC, FONTES_WEB_BLOQUEADAS
 from engenharia_dados.storage.silo_cliente import ProtocoloStorage
 from backend.banco.metadados import tabela_existe
+from backend.domain import revisar_texto_catalogado
+from backend.dominio.seduc.servicos import (
+    CATALOGO_SERVICOS_SEDUC,
+    SINONIMOS_SERVICOS_SEDUC,
+    identificar_servicos_por_texto,
+    termos_busca_textual_or,
+    texto_normalizado_corrigido,
+)
 from .contratos import ConsultaDocumental, Evidencia
 
+_SERVICOS_POR_CODIGO = {item["codigo"]: item for item in CATALOGO_SERVICOS_SEDUC}
+_FONTES_WEB_POR_CODIGO = {item["codigo"]: item for item in CATALOGO_ACERVO_WEB_SEDUC}
 
 def _normalizar(value: str) -> str:
     return ''.join(c for c in unicodedata.normalize('NFKD', value.lower()) if not unicodedata.combining(c))
@@ -26,7 +36,20 @@ def servicos_do_banco(sessao: Session) -> list[dict]:
         return []
     table = 'analytics_gold.dim_servico_seduc' if schema else 'dim_servico_seduc'
     rows = sessao.execute(text(f'SELECT codigo, nome, descricao, publico_alvo FROM {table} ORDER BY codigo LIMIT 50')).mappings().all()
-    return [dict(row) for row in rows]
+    catalogo = []
+    for row in rows:
+        item = dict(row)
+        referencia = _SERVICOS_POR_CODIGO.get(item["codigo"], {})
+        for campo in ("nome", "descricao", "publico_alvo"):
+            if item[campo] and campo in referencia:
+                item[campo] = revisar_texto_catalogado(item[campo], referencia[campo])
+        catalogo.append(item)
+    return catalogo
+
+
+def revisar_texto_fonte(codigo: str, campo: str, texto: str) -> str:
+    referencia = _FONTES_WEB_POR_CODIGO.get(codigo, {}).get(campo)
+    return revisar_texto_catalogado(texto, referencia) if referencia else texto
 
 
 STOPWORDS_CATALOGO = frozenset({
@@ -49,16 +72,21 @@ def _tokens_relevantes(texto: str) -> set[str]:
 
 def catalogo_do_banco(sessao: Session, termo: str) -> list[Evidencia]:
     rows = servicos_do_banco(sessao)
+    if not rows:
+        return []
     termo_limpo = termo.strip()
-    tokens_brutos = set(re.findall(r'\w+', _normalizar(termo_limpo)))
-    tokens = _tokens_relevantes(termo_limpo)
+    termo_corrigido = texto_normalizado_corrigido(termo_limpo)
+    tokens_brutos = set(re.findall(r'\w+', termo_corrigido))
+    tokens = _tokens_relevantes(termo_corrigido)
     generico = not termo_limpo or bool(tokens_brutos & TERMOS_GENERICOS_CATALOGO)
     if not tokens and not generico:
         return []
+    bonus_sinonimos = dict(identificar_servicos_por_texto(termo_limpo))
     encontrados = []
     for row in rows:
-        searchable = _tokens_relevantes(f"{row['codigo']} {row['nome']} {row['descricao']}")
-        score = len(tokens & searchable)
+        sinonimos_row = " ".join(SINONIMOS_SERVICOS_SEDUC.get(row['codigo'], ()))
+        searchable = _tokens_relevantes(f"{row['codigo']} {row['nome']} {row['descricao']} {sinonimos_row}")
+        score = len(tokens & searchable) * 2 + bonus_sinonimos.get(row['codigo'], 0)
         if score or generico:
             encontrados.append((score, Evidencia(id=f"SERVICO-{row['codigo']}",
                 title=f"Serviço cadastrado: {row['nome']}",
@@ -85,7 +113,7 @@ class RecuperadorPostgresSilo:
                     FROM public.vw_acervo_recuperavel t
                     JOIN acervo_estruturado.documentos_versoes v ON v.id = t.versao_documento_id
                     JOIN catalogo_local.fontes_acervo f ON f.id = t.fonte_id
-                    WHERE v.vigente = true
+                    WHERE v.vigente = true AND v.nao_confiavel IS FALSE
                       AND v.pii_detectado = false AND f.autorizado = true
                       AND f.status_vigencia = 'vigente'
                       AND f.codigo_documento <> ALL(CAST(:fontes_bloqueadas AS text[]))
@@ -96,6 +124,26 @@ class RecuperadorPostgresSilo:
                     LIMIT 5
                 """), {'pergunta': pergunta[:2000], 'servico': servico or '',
                        'fontes_bloqueadas': sorted(FONTES_WEB_BLOQUEADAS)}).mappings().all()
+                if not rows:
+                    consulta_or = termos_busca_textual_or(pergunta)
+                    if consulta_or:
+                        rows = connection.execute(text("""
+                            SELECT t.id, t.identificador, t.titulo, t.conteudo,
+                                   t.versao_documento, v.caminho_silo, v.sha256, v.tamanho_bytes
+                            FROM public.vw_acervo_recuperavel t
+                            JOIN acervo_estruturado.documentos_versoes v ON v.id = t.versao_documento_id
+                            JOIN catalogo_local.fontes_acervo f ON f.id = t.fonte_id
+                            WHERE v.vigente = true AND v.nao_confiavel IS FALSE
+                              AND v.pii_detectado = false AND f.autorizado = true
+                              AND f.status_vigencia = 'vigente'
+                              AND f.codigo_documento <> ALL(CAST(:fontes_bloqueadas AS text[]))
+                              AND (:servico = '' OR CAST(f.servicos_relacionados AS jsonb) ? :servico)
+                              AND to_tsvector('portuguese', t.conteudo) @@ websearch_to_tsquery('portuguese', :consulta_or)
+                            ORDER BY ts_rank_cd(to_tsvector('portuguese', t.conteudo),
+                                                websearch_to_tsquery('portuguese', :consulta_or)) DESC, t.id
+                            LIMIT 5
+                        """), {'consulta_or': consulta_or[:2000], 'servico': servico or '',
+                               'fontes_bloqueadas': sorted(FONTES_WEB_BLOQUEADAS)}).mappings().all()
         except SQLAlchemyError:
             return ConsultaDocumental(estado='indisponivel')
         if not rows:
@@ -116,6 +164,7 @@ class RecuperadorPostgresSilo:
             if not objetos[identity]:
                 return ConsultaDocumental(estado='revisao_necessaria')
             evidencias.append(Evidencia(id=f"{row['identificador']}:trecho:{row['id']}:v{row['versao_documento']}",
-                title=str(row['titulo']), content=str(row['conteudo'])[:8000],
+                title=revisar_texto_fonte(row['identificador'], 'titulo', str(row['titulo'])),
+                content=str(row['conteudo'])[:8000],
                 url=f"/api/acervo/{quote(row['identificador'], safe='')}/documento"))
         return ConsultaDocumental(estado='evidencia', evidencias=evidencias)

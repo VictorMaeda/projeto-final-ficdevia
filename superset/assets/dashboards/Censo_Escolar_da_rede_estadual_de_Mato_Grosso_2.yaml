@@ -1,0 +1,184 @@
+dashboard_title: Censo Escolar da rede estadual de Mato Grosso
+description: null
+css: null
+slug: seduc-censo-escolar
+certified_by: null
+certification_details: null
+published: true
+uuid: fa89494f-267a-47ac-b818-f6cb3b1b0ca9
+position:
+  CHART-10:
+    children: []
+    id: CHART-10
+    meta:
+      chartId: 10
+      height: 62
+      sliceName: Municípios com mais matrículas nos anos selecionados
+      uuid: fceeaf03-337c-4d47-854c-0981bca3072c
+      width: 12
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-2
+    type: CHART
+  CHART-6:
+    children: []
+    id: CHART-6
+    meta:
+      chartId: 6
+      height: 48
+      sliceName: Escolas recenseadas por ano
+      uuid: b6ca7fec-c758-4643-8e70-5c47533fa998
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    type: CHART
+  CHART-7:
+    children: []
+    id: CHART-7
+    meta:
+      chartId: 7
+      height: 48
+      sliceName: Matrículas na educação básica por ano
+      uuid: 62e8c596-c34d-46d0-b938-76ff13751ee5
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    type: CHART
+  CHART-8:
+    children: []
+    id: CHART-8
+    meta:
+      chartId: 8
+      height: 50
+      sliceName: Matrículas no fundamental e no médio
+      uuid: 945d5ef9-745e-40e7-85e7-54975b8e7d69
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-1
+    type: CHART
+  CHART-9:
+    children: []
+    id: CHART-9
+    meta:
+      chartId: 9
+      height: 50
+      sliceName: Vínculos docentes por ano
+      uuid: 5935508e-fa8d-45aa-a250-5afec8c7cb49
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-1
+    type: CHART
+  DASHBOARD_VERSION_KEY: v2
+  GRID_ID:
+    children:
+    - ROW-0
+    - ROW-1
+    - ROW-2
+    id: GRID_ID
+    parents:
+    - ROOT_ID
+    type: GRID
+  HEADER_ID:
+    id: HEADER_ID
+    meta:
+      text: Censo Escolar da rede estadual de Mato Grosso
+    type: HEADER
+  ROOT_ID:
+    children:
+    - GRID_ID
+    id: ROOT_ID
+    type: ROOT
+  ROW-0:
+    children:
+    - CHART-6
+    - CHART-7
+    id: ROW-0
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-1:
+    children:
+    - CHART-8
+    - CHART-9
+    id: ROW-1
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-2:
+    children:
+    - CHART-10
+    id: ROW-2
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+metadata:
+  native_filter_configuration:
+  - id: NATIVE_FILTER-ano
+    name: Ano do Censo
+    filterType: filter_select
+    type: NATIVE_FILTER
+    targets:
+    - column:
+        name: ano
+      datasetUuid: 2ac94913-8c41-4666-b520-80b13b6689c2
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    cascadeParentIds: []
+    controlValues:
+      multiSelect: true
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+  - id: NATIVE_FILTER-municipio
+    name: Município
+    filterType: filter_select
+    type: NATIVE_FILTER
+    targets:
+    - column:
+        name: municipio
+      datasetUuid: 2ac94913-8c41-4666-b520-80b13b6689c2
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    cascadeParentIds: []
+    controlValues:
+      multiSelect: true
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+  color_scheme: seduc_mt
+  chart_configuration: {}
+  default_filters: '{}'
+  timed_refresh_immune_slices: []
+  expanded_slices: {}
+  refresh_frequency: 0
+  label_colors: {}
+  shared_label_colors:
+  - Matrículas na educação básica
+  map_label_colors: {}
+  color_scheme_domain: []
+  cross_filters_enabled: true
+version: 1.0.0

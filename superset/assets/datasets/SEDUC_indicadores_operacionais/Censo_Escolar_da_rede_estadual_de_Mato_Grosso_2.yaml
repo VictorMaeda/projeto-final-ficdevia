@@ -1,0 +1,148 @@
+table_name: Censo Escolar da rede estadual de Mato Grosso
+main_dttm_col: null
+description: null
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: seduc_dados
+schema: analytics_gold
+sql: "WITH escolas AS (\n    SELECT f.ano_censo::text AS ano,\n           COALESCE(NULLIF(BTRIM(e.no_municipio),\
+  \ ''), 'Município não informado') AS municipio,\n           f.co_entidade AS escola,\n\
+  \           f.qt_mat_bas AS matriculas,\n           f.qt_mat_fund AS fundamental,\n\
+  \           f.qt_mat_med AS medio,\n           f.qt_mat_eja AS eja,\n          \
+  \ f.qt_mat_esp AS especial,\n           f.qt_doc_bas AS docentes\n    FROM analytics_gold.fato_censo_escolar_mt\
+  \ AS f\n    LEFT JOIN analytics_gold.dim_escola_mt AS e USING (co_entidade)\n)\n\
+  SELECT ano, municipio,\n       COUNT(*) AS escolas,\n       SUM(matriculas) AS matriculas,\n\
+  \       SUM(fundamental) AS fundamental,\n       SUM(medio) AS medio,\n       SUM(eja)\
+  \ AS eja,\n       SUM(especial) AS especial,\n       SUM(docentes) AS docentes\n\
+  FROM escolas\nGROUP BY ano, municipio"
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: 2ac94913-8c41-4666-b520-80b13b6689c2
+metrics:
+- metric_name: count
+  verbose_name: COUNT(*)
+  metric_type: count
+  expression: COUNT(*)
+  description: null
+  d3format: null
+  currency: null
+  extra: null
+  warning_text: null
+columns:
+- column_name: matriculas
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: fundamental
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: especial
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: escolas
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: eja
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: docentes
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: medio
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LONGINTEGER
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: ano
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+- column_name: municipio
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: STRING
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 3ee539e2-4305-40a7-ba83-b2835c94edd0

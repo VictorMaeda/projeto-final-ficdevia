@@ -107,13 +107,22 @@ Abra um túnel seguro do seu computador para a VM (mantendo esse terminal aberto
 ```bash
 gcloud compute ssh "$GCP_VM_NAME" --zone="$GCP_ZONE" --tunnel-through-iap \
   -- -N \
-  -L 8084:127.0.0.1:8084 \
-  -L 8082:127.0.0.1:8082 \
-  -L 9001:127.0.0.1:9001
+    -L 9000:127.0.0.1:9000 \
+    -L 9001:127.0.0.1:9001
 ```
 
 Depois acesse no navegador:
 
-* **Apache Hop Web UI**: `http://localhost:8084` — abra o projeto `seduc-mt-dados` e execute o workflow `workflows/wf_ingestao_mestre.hwf` (ele orquestra preparação do ambiente, coletores, Spark Silver/Gold e validação Postgres).
-* **Spark Master UI**: `http://localhost:8082`
+* **Apache Hop Web UI** em `https://hop.<domínio-dos-pipelines>` — abra o projeto `seduc-mt-dados` e execute o workflow `workflows/wf_ingestao_mestre.hwf` (ele orquestra preparação do ambiente, coletores, Spark Silver/Gold e validação Postgres).
+* **Spark Master UI** em `https://spark.<domínio-dos-pipelines>`
 * **Silo S3 Console**: `http://localhost:9001`
+
+Com o túnel aberto, use `SILO_ENDPOINT=http://127.0.0.1:9000` para rodar o portal localmente com o Silo remoto.
+
+### Configuração de segurança do deploy
+
+- Configure `CADDY_BIND_HOST` na interface que atende o tráfego HTTPS. Mantenha `BIND_HOST` em loopback para o Core local. Quando os pipelines estiverem em outra VM, use o IP privado da VM Core e limite o acesso no firewall à VM de pipelines. Hop e Spark são publicados pelos domínios HTTPS do Caddy.
+- Em produção, defina `AMBIENTE=producao`, `ATIVAR_CONTAS_DEMO=false`, `COOKIE_SEGURO=true`, credenciais próprias e `SILO_ENDPOINT` com a URL HTTPS da API S3, na porta ou domínio da API. O console web do Silo tem outra finalidade.
+- Configure `PORTAL_ORIGIN` e a integração privada conforme o guia do Superset. Se precisar identificar os IPs de origem atrás do Caddy, restrinja `FORWARDED_ALLOW_IPS` aos proxies confiáveis. O contador de requisições é local a cada processo do portal. Use limite compartilhado no proxy ou gateway se houver réplicas.
+- O portal transcreve áudio e executa OCR dos anexos do cidadão localmente. Provisione o modelo base do faster-whisper para o usuário do contêiner e mantenha Tesseract com o idioma português. `PERMITIR_TEXTO_CIDADAO_IA_EXTERNA` habilita texto livre em chat, extração de campos, busca individual e minuta. Mantenha o valor padrão `false` até haver autorização para o uso externo. O mascaramento por padrões cobre formatos reconhecíveis e não garante anonimização de texto livre.
+- Para atualizar um volume de cache já criado pelo worker como root, conceda escrita no cache `/tmp/inep_2025` ao UID/GID 10001 antes de recriar o worker.

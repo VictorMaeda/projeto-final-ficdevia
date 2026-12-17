@@ -4,6 +4,7 @@ import re
 from urllib.parse import urlencode
 
 from backend.domain import normalize
+from backend.dominio.seduc.servicos import identificar_servicos_por_texto
 from engenharia_dados.catalogo.acervo_seduc_web import CATALOGO_ACERVO_WEB_SEDUC
 
 from .contratos import FerramentasPortal, ResultadoAgente
@@ -42,6 +43,13 @@ _PERGUNTAS = {
     "documentos": "Para qual serviço você precisa dos documentos? Por exemplo, matrícula, transferência ou EJA.",
     "eja": "Você quer se matricular na EJA ou obter a certificação?",
 }
+_CONSULTA_SOLICITACAO_SEM_PROTOCOLO = re.compile(
+    r"(?:\b(?:minhas?|meus?|ess+a|ess+e|est[ae]|da|do|a|o|nest[ae]|ness+e)\s+"
+    r"(?:solicitac(?:ao|oes)|pedido(?:s)?|protocolo(?:s)?|demanda(?:s)?)\b"
+    r"|\b(?:andamento|situacao|status)\s+(?:do|da|de)\s+(?:meu|minha|pedido|solicitac(?:ao|oes)|atendimento|protocolo)\b"
+    r"|\b(?:meus pedidos|minhas solicitacoes|meus protocolos|andamento|complementac(?:ao|oes)|pendencia(?:s)?)\b)"
+)
+_COMO_ABRIR = re.compile(r"\b(?:como|quero|preciso|posso)\s+(?:abrir|fazer|solicitar|enviar|criar)\b")
 
 
 def _texto_normalizado(texto: str) -> str:
@@ -60,13 +68,13 @@ def _assunto_recente(historico: list[dict[str, str]]) -> str:
 def servico_explicito(mensagem: str) -> str | None:
     if re.search(rf"\b{_EJA}\b", _texto_normalizado(mensagem)):
         return "SED08"
+    matches = identificar_servicos_por_texto(mensagem)
+    if matches and matches[0][1] >= 3:
+        return matches[0][0]
     return None
 
 
 def servico_do_chat(mensagem: str, historico: list[dict[str, str]]) -> str | None:
-    servico = servico_explicito(mensagem)
-    if servico:
-        return servico
     texto = _texto_normalizado(mensagem)
     if _DETALHE_EJA.fullmatch(texto) or _PERGUNTA_DOCUMENTOS.fullmatch(texto):
         for item in reversed(historico):
@@ -74,8 +82,10 @@ def servico_do_chat(mensagem: str, historico: list[dict[str, str]]) -> str | Non
                 continue
             anterior = _texto_normalizado(item["conteudo"])
             if not (_DETALHE_EJA.fullmatch(anterior) or _PERGUNTA_DOCUMENTOS.fullmatch(anterior)):
-                return servico_explicito(anterior)
-    return None
+                serv_anterior = servico_explicito(anterior)
+                if serv_anterior:
+                    return serv_anterior
+    return servico_explicito(mensagem)
 
 
 def _pedido_vagas(texto: str) -> bool:
@@ -161,11 +171,93 @@ def _orientar_vagas(
     )
 
 
+def eh_consulta_protocolo_sem_numero(mensagem: str) -> bool:
+    texto = _texto_normalizado(mensagem)
+    return bool(
+        not re.search(r"SEDUC-\d{4}-[\w-]+", mensagem, re.IGNORECASE)
+        and _CONSULTA_SOLICITACAO_SEM_PROTOCOLO.search(texto)
+        and not _COMO_ABRIR.search(texto)
+    )
+
+
+def orientar_protocolo(ferramentas: FerramentasPortal, versao_prompt: str) -> ResultadoAgente:
+    itens = ferramentas.listar_solicitacoes(5) if ferramentas.listar_solicitacoes else []
+    if not itens:
+        return ResultadoAgente(
+            texto=(
+                "Sou o assistente virtual da SEDUC-MT. Não encontrei solicitações registradas na sua conta no momento. "
+                "Se quiser consultar uma específica, informe o número do protocolo (ex.: SEDUC-2026-...) ou abra um novo atendimento."
+            ),
+            revisao_necessaria=False,
+            modelo=None,
+            ferramentas=["listar_solicitacoes"] if ferramentas.listar_solicitacoes else [],
+            versao_prompt=versao_prompt,
+        )
+    if len(itens) == 1:
+        item = itens[0]
+        proto = item["protocolo"]
+        situacao = item["situacao"]
+        codigo = item.get("codigo_situacao", "")
+        pendencias = item.get("pendencias") or []
+        texto = f"Sou o assistente virtual da SEDUC-MT. Sua solicitação **{proto}** está na situação: **{situacao}**."
+        if codigo == "respondida":
+            texto += " A resposta oficial aprovada já está disponível nos detalhes do pedido."
+        elif codigo == "aguardando_complementacao":
+            if pendencias:
+                texto += "\n\nPendência(s) para complementação:\n" + "\n".join(f"• {p}" for p in pendencias)
+            texto += "\n\nAcesse o atendimento abaixo para enviar as informações ou anexos solicitados."
+        else:
+            texto += " Ainda não há decisão final aprovada; acompanhe as atualizações nos detalhes do atendimento."
+        return ResultadoAgente(
+            texto=texto,
+            fontes=[{
+                "id": f"PROTOCOLO-{proto}",
+                "title": f"Abrir atendimento {proto}",
+                "url": f"#/solicitacao/{item['request_id']}",
+            }],
+            revisao_necessaria=False,
+            modelo=None,
+            ferramentas=["listar_solicitacoes"],
+            versao_prompt=versao_prompt,
+        )
+
+    linhas = []
+    fontes = []
+    for item in itens:
+        proto = item["protocolo"]
+        linha = f"• **{proto}** — {item['situacao']}"
+        if item.get("codigo_situacao") == "aguardando_complementacao":
+            linha += " (requer complementação)"
+        linhas.append(linha)
+        fontes.append({
+            "id": f"PROTOCOLO-{proto}",
+            "title": f"{proto} ({item['situacao']})",
+            "url": f"#/solicitacao/{item['request_id']}",
+        })
+    return ResultadoAgente(
+        texto=(
+            "Sou o assistente virtual da SEDUC-MT. Encontrei estas solicitações recentes na sua conta — de qual delas você gostaria de saber?\n\n"
+            + "\n".join(linhas)
+            + "\n\nVocê pode informar o número do protocolo aqui (ex.: SEDUC-2026-...) ou clicar em uma das opções abaixo."
+        ),
+        fontes=fontes,
+        revisao_necessaria=False,
+        modelo=None,
+        ferramentas=["listar_solicitacoes"],
+        versao_prompt=versao_prompt,
+    )
+
+
 def orientar_chat(
     mensagem: str, historico: list[dict[str, str]], versao_prompt: str,
     ferramentas: FerramentasPortal, esclarecimento: str | None = None,
 ) -> ResultadoAgente | None:
     texto = _texto_normalizado(mensagem)
+    if esclarecimento == "protocolo" or (
+        eh_consulta_protocolo_sem_numero(mensagem)
+        and ferramentas.listar_solicitacoes is not None
+    ):
+        return orientar_protocolo(ferramentas, versao_prompt)
     resposta = _PERGUNTAS.get(esclarecimento)
     if _SAUDACAO.fullmatch(texto):
         resposta = "Estou por aqui! Qual é a sua dúvida?"
@@ -176,7 +268,7 @@ def orientar_chat(
         assunto = _assunto_recente(historico)
         if servico_explicito(assunto) == "SED08" and not re.search(r"\b(matricula|certificacao)\b", assunto):
             resposta = "Você quer conferir os documentos para se matricular na EJA ou para a certificação?"
-        elif not re.search(r"\b(matricula|rematricula|transferencia|historico|certificado|certificacao|declaracao)\b", assunto):
+        elif not identificar_servicos_por_texto(assunto) and not re.search(r"\b(matricula|rematricula|transferencia|historico|certificado|certificacao|declaracao)\b", assunto):
             resposta = _PERGUNTAS["documentos"]
     elif not resposta:
         return _orientar_vagas(texto, historico, ferramentas, versao_prompt,

@@ -1,0 +1,50 @@
+slice_name: Matrículas na educação básica por ano
+description: ''
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  time_range: No filter
+  x_axis: ano
+  groupby: []
+  metrics:
+  - expressionType: SIMPLE
+    column:
+      column_name: matriculas
+      type: BIGINT
+    aggregate: SUM
+    label: Matrículas na educação básica
+    hasCustomLabel: true
+    optionName: metric_matriculas
+    sqlExpression: null
+  row_limit: 100
+  orientation: vertical
+  show_value: true
+  show_legend: false
+  color_scheme: seduc_mt
+  x_axis_sort: name
+  x_axis_sort_asc: true
+  truncateYAxis: false
+  y_axis_format: ',d'
+  adhoc_filters: []
+  datasource: 2__table
+query_context: '{"datasource": {"id": 2, "type": "table"}, "form_data": {"viz_type":
+  "echarts_timeseries_bar", "time_range": "No filter", "x_axis": "ano", "groupby":
+  [], "metrics": [{"expressionType": "SIMPLE", "column": {"column_name": "matriculas",
+  "type": "BIGINT"}, "aggregate": "SUM", "label": "Matr\u00edculas na educa\u00e7\u00e3o
+  b\u00e1sica", "hasCustomLabel": true, "optionName": "metric_matriculas", "sqlExpression":
+  null}], "row_limit": 100, "orientation": "vertical", "show_value": true, "show_legend":
+  false, "color_scheme": "seduc_mt", "x_axis_sort": "name", "x_axis_sort_asc": true,
+  "truncateYAxis": false, "y_axis_format": ",d", "adhoc_filters": [], "datasource":
+  "2__table"}, "force": false, "result_format": "json", "result_type": "full", "queries":
+  [{"columns": ["ano"], "metrics": [{"expressionType": "SIMPLE", "column": {"column_name":
+  "matriculas", "type": "BIGINT"}, "aggregate": "SUM", "label": "Matr\u00edculas na
+  educa\u00e7\u00e3o b\u00e1sica", "hasCustomLabel": true, "optionName": "metric_matriculas",
+  "sqlExpression": null}], "filters": [], "orderby": [["ano", true]], "extras": {"having":
+  "", "where": ""}, "row_limit": 100, "order_desc": false, "time_range": "No filter",
+  "post_processing": []}]}'
+cache_timeout: null
+uuid: 62e8c596-c34d-46d0-b938-76ff13751ee5
+version: 1.0.0
+dataset_uuid: 2ac94913-8c41-4666-b520-80b13b6689c2

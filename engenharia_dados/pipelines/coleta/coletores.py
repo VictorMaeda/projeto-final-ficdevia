@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from backend.dominio.seduc.servicos import CATALOGO_SERVICOS_SEDUC
 from engenharia_dados.banco.repositorios_dados import (
     RepositorioGold,
     RepositorioPipelineAuditoria,
@@ -21,70 +22,6 @@ URL_ICAL_SECRETARIO = (
 URL_CKAN_MT = "https://dadosabertos.mt.gov.br/api/3/action/package_search"
 URL_PNCP_SEARCH = "https://pncp.gov.br/api/search/"
 URL_PNCP_CONTRATACOES = URL_PNCP_SEARCH
-
-CATALOGO_SERVICOS_SEDUC: list[dict[str, str]] = [
-    {
-        "codigo": "SED01",
-        "nome": "Matricula escolar",
-        "descricao": "Solicitacao de matricula em escola da rede estadual de Mato Grosso.",
-        "publico_alvo": "Estudantes e responsaveis legais",
-    },
-    {
-        "codigo": "SED02",
-        "nome": "Transferencia escolar",
-        "descricao": "Transferencia entre unidades escolares da rede estadual.",
-        "publico_alvo": "Estudantes e responsaveis legais",
-    },
-    {
-        "codigo": "SED03",
-        "nome": "Renovacao de matricula",
-        "descricao": "Rematricula de estudante ja vinculado a rede estadual.",
-        "publico_alvo": "Estudantes e responsaveis legais",
-    },
-    {
-        "codigo": "SED04",
-        "nome": "Historico escolar",
-        "descricao": "Emissao e orientacao para obtencao de historico escolar.",
-        "publico_alvo": "Estudantes, egressos e responsaveis",
-    },
-    {
-        "codigo": "SED05",
-        "nome": "Certificado de conclusao",
-        "descricao": "Obtencao de certificado de conclusao do ensino medio ou EJA.",
-        "publico_alvo": "Estudantes e egressos",
-    },
-    {
-        "codigo": "SED06",
-        "nome": "Declaracao escolar",
-        "descricao": "Solicitacao de declaracao de escolaridade ou frequencia.",
-        "publico_alvo": "Estudantes e responsaveis legais",
-    },
-    {
-        "codigo": "SED07",
-        "nome": "Localizacao de escolas",
-        "descricao": "Consulta de escolas estaduais por municipio e etapa ofertada.",
-        "publico_alvo": "Cidadaos em geral",
-    },
-    {
-        "codigo": "SED08",
-        "nome": "Educacao de Jovens e Adultos (EJA)",
-        "descricao": "Requisitos, unidades aplicadoras/certificadoras e ingresso na EJA.",
-        "publico_alvo": "Jovens e adultos",
-    },
-    {
-        "codigo": "SED09",
-        "nome": "Educacao Especial",
-        "descricao": "Orientacao sobre Atendimento Educacional Especializado (AEE).",
-        "publico_alvo": "Estudantes e responsaveis legais",
-    },
-    {
-        "codigo": "SED10",
-        "nome": "Documentacao para matricula",
-        "descricao": "Conferencia de requisitos e documentos exigidos para matricula.",
-        "publico_alvo": "Estudantes e responsaveis legais",
-    },
-]
-
 
 def semear_dim_servico_seduc(sessao: Session) -> int:
     """Popula a dimensao SED01-SED10 em analytics_gold de forma idempotente."""

@@ -1,0 +1,21 @@
+name: seduc-testes
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: rf05
+      POSTGRES_DB: rf05_test
+      POSTGRES_PASSWORD: ${RF05_PG_PASSWORD:?Execute o preparador de testes}
+    ports:
+      - "127.0.0.1:${RF05_PG_PORT:-55434}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./postgres/init-schemas.sql:/docker-entrypoint-initdb.d/01-schemas.sql:ro
+      - ./postgres/init-testes.sql:/docker-entrypoint-initdb.d/02-testes.sql:ro
+      - ../engenharia_dados/banco/migrations:/migrations:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rf05", "-d", "rf05_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

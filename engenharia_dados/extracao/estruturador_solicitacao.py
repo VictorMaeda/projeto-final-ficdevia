@@ -43,6 +43,14 @@ CAMPOS_OBRIGATORIOS_POR_SERVICO: dict[CodigoServico, tuple[str, ...]] = {
 }
 
 
+_ROTULOS_CAMPOS_OBRIGATORIOS = {
+    "municipio": "Município",
+    "etapa_ensino": "Etapa de ensino",
+    "escola_citada": "Escola citada",
+    "documentos_mencionados": "Documentos mencionados",
+}
+
+
 class ProcessadorSolicitacaoDados:
     """Processa anexos e texto da solicitacao, estrutura dados_extraidos e persiste DicionarioResposta (RF10)."""
 
@@ -192,6 +200,7 @@ class ProcessadorSolicitacaoDados:
                     conteudo,
                     anexo.formato,
                     mascarar_pii_nos_elementos=True,
+                    midia_sensivel=True,
                     config=self.config,
                 )
                 anexo.status_leitura = "extraido"
@@ -211,10 +220,15 @@ class ProcessadorSolicitacaoDados:
                     metodo_tabela = "ocr"
 
                 for el in resultado.elementos[:50]:
-                    evidencias_campos.append({
+                    evidencia = {
                         "arquivo": anexo.nome_original, "pagina": el.pagina,
                         "linha": el.linha_inicio, "ordem": el.ordem, "texto": el.conteudo_texto,
-                    })
+                    }
+                    if el.tipo_elemento == "registro_tabular" and isinstance(el.dados_tabela_json, dict):
+                        evidencia["registro"] = el.dados_tabela_json
+                        if resultado.formato == "xlsx":
+                            evidencia["aba"] = el.secao_hierarquia
+                    evidencias_campos.append(evidencia)
                     ref = f"{anexo.nome_original}"
                     if el.pagina:
                         ref += f" · pág. {el.pagina}"
@@ -288,8 +302,8 @@ class ProcessadorSolicitacaoDados:
             except (ErroValidacaoEntrada, ValueError, Exception) as exc:
                 erros_leitura += 1
                 anexo.status_leitura = "erro"
-                anexo.erro_leitura = str(exc)
-                pendencias.append(f"Falha ao ler anexo '{anexo.nome_original}': {exc}")
+                anexo.erro_leitura = "Não foi possível processar este arquivo."
+                pendencias.append(f"Falha ao ler anexo '{anexo.nome_original}'. Confira o formato e reenvie o arquivo.")
                 verificacoes.append(
                     {
                         "regra": "extracao_anexo_rf02_rf03",
@@ -333,7 +347,7 @@ class ProcessadorSolicitacaoDados:
         pendencias.extend(conflitos)
         if (campos_estruturados.get("servico_identificado")
                 and campos_estruturados["servico_identificado"] != solicitacao.categoria):
-            pendencias.append("A classificação sugerida difere do serviço selecionado; conferir em revisão humana.")
+            pendencias.append("A classificação sugerida difere do serviço selecionado. Confira na revisão humana.")
 
         categoria = CodigoServico(solicitacao.categoria)
         if categoria != CodigoServico.OUTROS and not solicitacao.servico_codigo:
@@ -359,7 +373,8 @@ class ProcessadorSolicitacaoDados:
                 or (campo == "escola_citada" and (campos_formulario.get("escola") or campos_formulario.get("escola_origem")))
             )
             if not campos_estruturados.get(campo) and not tem_no_formulario:
-                pendencias.append(f"Campo obrigatorio ausente para {categoria.value}: '{campo}'.")
+                rotulo = _ROTULOS_CAMPOS_OBRIGATORIOS[campo]
+                pendencias.append(f"Campo obrigatório ausente no serviço {categoria.value}: “{rotulo}”.")
                 campos_ausentes = True
 
         pendencias_existentes = set(
@@ -412,7 +427,7 @@ class ProcessadorSolicitacaoDados:
             self.sessao,
             solicitacao,
             situacao_destino,
-            motivo="Dados estruturados e persistidos (aguardando revisao/complementacao)",
+            motivo="Dados estruturados e salvos. Aguardando revisão ou complementação.",
             autor_id=autor_id,
         )
 

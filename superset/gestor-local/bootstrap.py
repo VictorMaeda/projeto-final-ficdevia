@@ -7,7 +7,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from educacao import provisionar_censo, provisionar_ideb
-from paineis import ATENDIMENTO
+from paineis import ATENDIMENTO, ORIGENS_LOCAIS
 
 HERE = Path(__file__).resolve().parent
 ORIGIN = 'http://127.0.0.1:5500'
@@ -190,7 +190,7 @@ def publicar(api, dashboard_id, position, filters):
                                      'chart_configuration': {}, 'color_scheme': 'seduc_mt'}),
         'published': True,
     })
-    api.call(f'dashboard/{dashboard_id}/embedded', 'POST', {'allowed_domains': [ORIGIN]})
+    api.call(f'dashboard/{dashboard_id}/embedded', 'POST', {'allowed_domains': list(ORIGENS_LOCAIS)})
     print(f'Dashboard {dashboard_id} disponível para incorporação em {ORIGIN}', flush=True)
 
 

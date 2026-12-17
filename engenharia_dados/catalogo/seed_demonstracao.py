@@ -66,8 +66,8 @@ def executar_seed_ficticio_operacional(
             "categoria": CodigoServico.SED02,
             "texto": "Solicito transferencia escolar em Sinop.",
             "chave": "demo-seduc-003",
-            "anexo_nome": "anexo_invalido.json",
-            "anexo_bytes": b"{json-corrompido-demo",
+            "anexo_nome": "pedido_transferencia.json",
+            "anexo_bytes": b'{"municipio": "Sinop"}',
         },
     ]
 

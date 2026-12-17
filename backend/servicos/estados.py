@@ -99,7 +99,7 @@ def validar_transicao(
     if nova not in permitidas:
         opcoes = ", ".join(sorted(item.value for item in permitidas))
         raise ErroTransicaoInvalida(
-            f"Nao pode mudar de '{atual.value}' para '{nova.value}'. Opcoes validas: {opcoes}."
+            f"Não é possível mudar de '{atual.value}' para '{nova.value}'. Opcoes validas: {opcoes}."
         )
 
 
