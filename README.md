@@ -2,6 +2,8 @@
 
 Aplicação web de atendimento ao cidadão da **Secretaria de Estado de Educação de Mato Grosso (SEDUC-MT)** com recepção de solicitações (`SED01`–`SED10`), processamento documental multiformato, RAG sobre acervo institucional oficial, agente inteligente (Agno), painel gerencial em **Apache Superset**, geração de minutas e revisão humana obrigatória.
 
+> **Aviso de Uso Restrito:** Este repositório é disponibilizado exclusivamente para **avaliação técnica/institucional e portfólio**. Todos os direitos reservados aos autores. É proibido o uso em produção, comercialização, modificação ou redistribuição sem autorização prévia por escrito. Consulte o arquivo [`LICENSE`](LICENSE).
+
 ---
 
 ## 1. Pré-requisitos
@@ -274,3 +276,15 @@ Veja o índice completo em [`docs/README.md`](docs/README.md):
 - **Arquitetura, RAG (RF05), Minutas (RF08) e Web:** [`docs/arquitetura/`](docs/arquitetura/)
 - **Banco de Dados:** [`docs/banco/catalogo-schemas-tabelas-seduc.md`](docs/banco/catalogo-schemas-tabelas-seduc.md)
 - **Superset (Painel Gerencial — RF07):** [`superset/README.md`](superset/README.md)
+
+---
+
+## 10. Autoria e Licença
+
+**Desenvolvido por:**
+- Fabricio Mauro de Oliveira Figueiredo
+- Gabriel Moreira Branco
+- Leonardo de Oliveira Ramos
+- Victor Maeda Chinen
+
+**Licença:** Todos os direitos reservados (`All Rights Reserved`). Disponibilizado exclusivamente para fins de **avaliação** e **portfólio**. Para mais detalhes sobre as restrições de uso, consulte [`LICENSE`](LICENSE).
