@@ -434,3 +434,54 @@ def test_retomar_pedido_legado_em_erro_com_dicionario_preserva_versoes_e_encamin
                 ).all()
             )
             assert versoes == [1, 2]
+
+
+def test_reabrir_revisao_em_erro_com_execucao_v1_concluida_abre_versao_2(tmp_path):
+    from backend.banco.modelos import ExecucaoAgente
+    from backend.esquemas.dicionario_resposta import DicionarioResposta
+    from backend.servicos.estados import mudar_estado
+
+    client, _ = _criar_cliente(tmp_path)
+    with client:
+        login(client)
+        pedido = abrir_pedido(client)
+        with client.app.state.session_factory.begin() as sessao:
+            sol = sessao.get(Solicitacao, int(pedido))
+            dic_legado = DicionarioResposta(
+                protocolo=sol.protocolo,
+                categoria=sol.categoria,
+                situacao="erro_processamento",
+                versao=1,
+            )
+            sessao.add(
+                DicionarioRespostaTabela(
+                    solicitacao_id=sol.id,
+                    versao=1,
+                    categoria=sol.categoria,
+                    situacao="erro_processamento",
+                    dados_json=dic_legado.model_dump(mode="json"),
+                    publicavel=False,
+                )
+            )
+            sessao.add(
+                ExecucaoAgente(
+                    solicitacao_id=sol.id,
+                    chave_idempotencia=f"atendimento_individual:{sol.id}:v1",
+                    tarefa="atendimento_individual",
+                    estado="revisao_humana",
+                    tentativa=1,
+                    checkpoint={"versao": 1, "resultados": {}},
+                )
+            )
+            mudar_estado(sessao, sol, "em_processamento", motivo="Falha anterior")
+            mudar_estado(sessao, sol, "erro_processamento", motivo="Revertido para erro")
+
+        login(client, "servidor")
+        reaberta = client.post(
+            f"/api/solicitacoes/{pedido}/correcoes",
+            json={"version": 1, "reason": "Reabrir para nova tentativa"},
+        )
+        assert reaberta.status_code == 200
+        corpo = reaberta.json()
+        assert corpo["status"] in {"aguardando_revisao", "aguardando_complementacao"}
+        assert corpo["version"] == 2

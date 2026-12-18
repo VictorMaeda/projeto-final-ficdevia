@@ -1117,15 +1117,16 @@ async function submitRequest(form) {
       pendingFiles.forEach(f => files.append('files', f));
       await api(`/solicitacoes/${record.id}/anexos`, { method: 'POST', body: files });
     }
+    let sent = null;
     try {
-      await api(`/solicitacoes/${record.id}/envio`, { method: 'POST', body: {} });
+      sent = await api(`/solicitacoes/${record.id}/envio`, { method: 'POST', body: {} });
     } catch (error) {
       if (error.status !== 503 || typeof error.payload?.retryable !== 'boolean') throw error;
       if (error.payload.retryable) {
         submit.textContent = 'Finalizando análise…';
         try {
           await new Promise(resolve => setTimeout(resolve, 400));
-          await api(`/solicitacoes/${record.id}/retomar`, { method: 'POST', body: {} });
+          sent = await api(`/solicitacoes/${record.id}/retomar`, { method: 'POST', body: {} });
         } catch (retryError) {
           if (retryError.status !== 503 || typeof retryError.payload?.retryable !== 'boolean') throw retryError;
           openSubmittedRequest(form, record);
@@ -1140,7 +1141,17 @@ async function submitRequest(form) {
     }
     loadNotifications();
     openSubmittedRequest(form, record);
-    toast('Solicitação enviada', 'success', `Protocolo ${record.protocol} encaminhado para análise.`);
+    if (sent?.status === 'aguardando_complementacao') {
+      toast(
+        'Solicitação registrada com pendência',
+        'warning',
+        sent.pending?.length
+          ? `Faltam informações para concluir esta etapa: ${sent.pending.join(' · ')}`
+          : 'Ainda faltam informações obrigatórias para enviar à revisão.',
+      );
+    } else {
+      toast('Solicitação enviada', 'success', `Protocolo ${record.protocol} encaminhado para análise.`);
+    }
   } catch (error) {
     showFormError(form, error, '#request-error');
     if (state.submission?.record) $('#request-error').textContent += ` Protocolo salvo: ${state.submission.record.protocol}.`;
@@ -1159,9 +1170,9 @@ async function detail(id, token, reviewing = false) {
   const canComplement = !reviewing && (isCitizen() || isAdmin()) && ['aguardando_complementacao', 'erro_processamento', 'recebida'].includes(record.status);
   const fields = Object.entries(record.fields || {}).filter(([, value]) => value);
   const retry = record.processing?.interrupted ? `<div class="callout warning" role="status"><p>O processamento não foi concluído.${record.processing.retryable ? ' Você pode tentar novamente.' : ' A equipe deverá conferir o pedido.'}</p>${record.processing.retryable ? '<button class="btn btn-secondary btn-sm" data-action="retry-processing">Tentar novamente</button>' : ''}</div>` : '';
-  const pending = retry + (record.pending?.length ? callout(record.pending.join(' · '), 'warning') : '');
+  const pending = retry + (record.pending?.length ? callout(`${record.status === 'aguardando_complementacao' ? 'Etapa incompleta — informe os itens pendentes abaixo para avançar para revisão: ' : ''}${record.pending.join(' · ')}`, 'warning') : '');
   const canRate = record.owner_id === state.user?.id;
-  const response = record.response ? `<section class="detail-section" id="pedido-resposta"><div class="mb-17 section-head"><h2>Resposta oficial</h2><span class="badge badge-green">APROVADA</span></div><div class="response-box"><p class="pre-wrap">${e(formatTextWithSources(record.response.text, record.response.sources))}</p><p class="mt-15 field-hint">Revisada por ${e(record.response.approved_by)} · ${e(datetime(record.response.approved_at))} · Versão ${record.response.version}</p></div><div class="mt-17">${sourceList(record.response.sources, { numbered: true })}</div>${canRate ? `<div class="mt-25"><h3>Avalie este atendimento</h3><div class="rating-buttons" aria-label="Avaliar atendimento">${[1, 2, 3, 4, 5].map(n => `<button class="rating-btn ${record.rating === n ? 'selected' : ''}" data-rating="${n}" data-id="${e(id)}" aria-label="Nota ${n} de 5" aria-pressed="${record.rating === n}">${n}</button>`).join('')}</div></div>` : ''}</section>` : '';
+  const response = record.response ? `<section class="detail-section" id="pedido-resposta"><div class="mb-17 section-head"><h2>Resposta oficial</h2><span class="badge badge-green">APROVADA</span></div><div class="response-box"><p class="pre-wrap">${chatText({ role: 'assistant', text: formatTextWithSources(record.response.text, record.response.sources) })}</p><p class="mt-15 field-hint">Revisada por ${e(record.response.approved_by)} · ${e(datetime(record.response.approved_at))} · Versão ${record.response.version}</p></div><div class="mt-17">${sourceList(record.response.sources, { numbered: true })}</div>${canRate ? `<div class="mt-25"><h3>Avalie este atendimento</h3><div class="rating-buttons" aria-label="Avaliar atendimento">${[1, 2, 3, 4, 5].map(n => `<button class="rating-btn ${record.rating === n ? 'selected' : ''}" data-rating="${n}" data-id="${e(id)}" aria-label="Nota ${n} de 5" aria-pressed="${record.rating === n}">${n}</button>`).join('')}</div></div>` : ''}</section>` : '';
   const extractedAnexos = record.analysis?.dados_extraidos?.anexos || [];
   const extractedFields = Object.entries(record.analysis?.dados_extraidos?.campos_estruturados || {}).filter(([, val]) => val !== null && val !== '' && (!Array.isArray(val) || val.length));
   const verificacoes = record.analysis?.verificacoes || [];
@@ -1170,17 +1181,53 @@ async function detail(id, token, reviewing = false) {
     ${observacoesInternas.length ? `<div class="mt-16">${callout(observacoesInternas.join(' · '), 'warning')}</div>` : ''}
     ${extractedFields.length ? `<div class="mt-16"><h3>Campos estruturados extraídos</h3><dl class="definition-grid">${extractedFields.map(([k, v]) => `<div><dt>${e(fieldLabel(k))}</dt><dd>${e(Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : v)}</dd></div>`).join('')}</dl></div>` : ''}
     ${verificacoes.length ? `<div class="mt-16"><h3>Verificações automáticas</h3><ul class="audit-list">${verificacoes.map(v => {
-      const titulo = v.campo ? fieldLabel(v.campo) : (v.regra || 'Verificação');
-      const statusTexto = v.status === 'extraido' ? 'Extraído' : v.status === 'inconsistente' ? 'Inconsistente' : (v.status || 'Registrada');
-      const badgeCls = ['aprovada', 'ok', 'extraido'].includes(v.status) ? 'badge-success' : 'badge-amber';
+      if (typeof v === 'string') return `<li>${e(v)}</li>`;
+      const ruleLabels = {
+        extracao_anexo_rf02_rf03: 'Leitura e extração de anexo',
+        campo_com_evidencia: 'Conferência de dado informado',
+        verificacao_conteudo: 'Verificação de conteúdo',
+        verificacao_anexo: 'Verificação de anexo',
+      };
+      const rawRule = v.regra || v.titulo || v.nome || v.tipo || v.item || v.etapa || '';
+      const rawStatus = v.status || v.resultado || v.situacao || (typeof v.aprovado === 'boolean' ? (v.aprovado ? 'aprovada' : 'falha') : typeof v.ok === 'boolean' ? (v.ok ? 'ok' : 'falha') : '');
+      const statusTexto = ({ extraido: 'Extraído', inconsistente: 'Inconsistente', aprovada: 'Aprovada', ok: 'OK', falha: 'Falha' })[rawStatus] || rawStatus || 'Registrada';
+      const badgeCls = ['aprovada', 'ok', 'extraido'].includes(rawStatus) ? 'badge-success' : 'badge-amber';
       const origemArq = v.arquivo || v.origem?.arquivo;
       const origemLabel = origemArq === 'texto_solicitacao' ? 'Texto da solicitação' : origemArq;
-      const detalhe = v.detalhe || (v.valor ? `Valor: ${Array.isArray(v.valor) ? v.valor.join(', ') : v.valor}` : '');
+      let detalhe = v.detalhe || v.descricao || v.mensagem || v.motivo || v.observacao || (v.valor ? `Valor: ${Array.isArray(v.valor) ? v.valor.join(', ') : v.valor}` : '');
+      if (!detalhe && v && typeof v === 'object') {
+        const ignorar = new Set(['campo', 'regra', 'titulo', 'nome', 'tipo', 'item', 'etapa', 'status', 'resultado', 'situacao', 'aprovado', 'ok', 'arquivo', 'origem', 'valor']);
+        const extras = Object.entries(v).filter(([k, val]) => !ignorar.has(k) && val !== null && val !== undefined && val !== '');
+        if (extras.length) detalhe = extras.map(([k, val]) => `${k}: ${typeof val === 'object' ? JSON.stringify(val) : val}`).join(' · ');
+      }
+      const fallbackRule = !rawRule && detalhe
+        ? (/anexo|arquivo|documento/i.test(detalhe) ? 'Verificação de anexo' : /formul[aá]rio|conte[uú]do|dados/i.test(detalhe) ? 'Verificação de conteúdo' : 'Verificação')
+        : 'Verificação';
+      const ruleLabel = ruleLabels[rawRule] || (rawRule ? rawRule.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()) : fallbackRule);
+      const titulo = v.campo ? fieldLabel(v.campo) : ruleLabel;
       return `<li><strong>${e(titulo)}</strong> · <span class="badge ${badgeCls}">${e(statusTexto)}</span>${origemLabel ? ` · <span class="muted">${e(origemLabel)}</span>` : ''}${detalhe ? `<br><span class="muted">${e(detalhe)}</span>` : ''}</li>`;
     }).join('')}</ul></div>` : ''}
     ${extractedAnexos.length ? `<div class="mt-16"><h3>Extração documental</h3><ul class="audit-list">${extractedAnexos.map(a => `<li><strong>${e(a.arquivo)}</strong> · ${e(a.formato)} (${e(a.metodo_extracao)}) · ${a.total_elementos} elemento(s), ${a.total_tabelas} tabela(s)${a.trechos_origem?.length ? `<details class="mt-6"><summary>Ver trechos extraídos (${a.trechos_origem.length})</summary><ul class="audit-list">${a.trechos_origem.slice(0, 5).map(t => `<li><small class="muted">${t.pagina ? `Pág. ${t.pagina}` : ''}${t.linha_inicio ? ` · Linha ${t.linha_inicio}` : ''}${t.secao ? ` · ${e(t.secao)}` : ''}</small><br>${e(t.trecho)}</li>`).join('')}</ul></details>` : ''}</li>`).join('')}</ul></div>` : ''}` : '';
 
-  $('#main').innerHTML = heading(selected?.title || record.service_id, `Protocolo ${record.protocol} · Registrado em ${datetime(record.created_at)}`, button(reviewing ? 'Fila de revisão' : 'Solicitações', reviewing ? '#/revisoes' : '#/solicitacoes', 'folder', 'btn-secondary')) + statusExplanation(record, reviewing) + pending + `<div class="two-columns"><div class="panel"><section class="detail-section" id="pedido-informacoes"><div class="status-title"><h2>Informações do pedido</h2>${badge(record.status)}</div><p class="request-created-at field-hint">Registrado em ${e(datetime(record.created_at))}</p><dl class="definition-grid"><div><dt>Solicitante</dt><dd>${e(record.requester_name)}</dd></div><div><dt>Estudante</dt><dd>${e(record.student || 'Não informado')}</dd></div><div><dt>Finalidade</dt><dd>${e(record.purpose)}</dd></div><div><dt>Vínculo</dt><dd>${e(record.relationship || 'Não informado')}</dd></div>${fields.map(([key, value]) => `<div><dt>${e(selected?.fields.find(f => f.key === key)?.label || key)}</dt><dd>${e(value)}</dd></div>`).join('')}</dl></section><section class="detail-section"><h2>Descrição do atendimento</h2><p class="pre-wrap">${e(record.description)}</p></section><section class="detail-section" id="pedido-anexos"><h2>Documentos enviados <span class="count-pill">${record.attachments.length}</span></h2>${record.attachments.length ? `<ul class="file-list">${record.attachments.map(a => `<li class="file-item"><div class="file-row"><span class="file-badge">${icon(a.format === 'audio' ? 'mic' : 'file', 18)}</span><div class="file-meta"><div class="file-title"><a href="${e(a.url)}" target="_blank" rel="noopener noreferrer">${e(a.name)}</a></div><div class="file-size">${number(a.size / 1024)} KB · ${e(a.format)} · ${e(({ recebido: 'Recebido', extraido: 'Extraído', erro: 'Erro de leitura' })[a.status] || a.status)}${a.error ? ` (${e(a.error)})` : ''}</div></div><div class="file-actions"><a class="icon-button" href="${e(a.url)}" target="_blank" rel="noopener noreferrer" aria-label="Baixar ${e(a.name)}" title="Baixar documento">${icon('download', 16)}</a>${canComplement ? `<button class="icon-button icon-button-danger" type="button" data-delete-attachment="${e(a.id)}" data-attachment-name="${e(a.name)}" aria-label="Excluir ${e(a.name)}" title="Excluir documento da solicitação"${!svcOk('database') ? ' disabled' : ''}>${icon('trash', 16)}</button>` : ''}</div></div></li>`).join('')}</ul>` : '<p class="text-sm muted">Nenhum anexo enviado.</p>'}</section>${response}${!record.response ? `<section class="detail-section" id="pedido-resposta">${callout('A resposta será disponibilizada após a revisão humana.', 'blue')}</section>` : ''}${canComplement ? `<section class="detail-section"><h2>${record.status === 'recebida' ? 'Concluir envio' : 'Complementar informações'}</h2><form id="complement-form" data-id="${e(id)}"><div class="field"><label for="complement-text">Informações adicionais</label><textarea id="complement-text" name="text" required maxlength="5000" placeholder="Informe os dados solicitados pela equipe."${!svcOk('database') ? ' disabled' : ''}></textarea></div>${!svcOk('storage') ? callout('Envio de anexos bloqueado: armazenamento de arquivos (Silo) fora do ar.', 'warning') : ''}<label class="dropzone${!svcOk('storage') || !svcOk('database') ? ' is-disabled' : ''}" id="dropzone" for="request-files">${icon('upload', 25)}<p><strong>${!svcOk('storage') ? 'Anexos indisponíveis no momento' : 'Adicionar anexos'}</strong>${!svcOk('storage') ? '' : ' ou arraste para esta área'}</p><input id="request-files" type="file" multiple accept="${(state.meta.upload?.extensions || []).join(',')}"${!svcOk('storage') || !svcOk('database') ? ' disabled' : ''}></label><ul class="file-list" id="selected-files"></ul><div class="form-error" id="complement-error" role="alert"></div><div class="mt-17 button-row"><button class="btn" type="submit"${!svcOk('database') ? ' disabled' : ''}>Enviar complementação</button>${record.status === 'recebida' ? `<button class="btn btn-secondary" type="button" data-action="finalize-request"${!svcOk('database') ? ' disabled' : ''}>Concluir sem complementar</button>` : ''}</div></form></section>` : ''}${reviewing ? `<section class="detail-section" id="pedido-analise"><h2>Análise e minuta</h2><dl class="definition-grid"><div><dt>Versão em análise</dt><dd>${record.version}${record.analysis?.versao_esquema ? ` · Esquema ${e(record.analysis.versao_esquema)}` : ''}</dd></div><div><dt>Resultado proposto</dt><dd>${e(record.analysis?.resultado_proposto || 'Aguardando processamento')}</dd></div></dl>${extractedHtml}<div class="mt-20">${sourceList(record.analysis?.fontes || selected?.sources, { numbered: true })}</div>${canReview ? `<form id="review-form" data-id="${e(id)}" data-version="${record.version}" class="mt-23"><div class="field"><label for="review-draft">Minuta da resposta individual</label><textarea id="review-draft" class="report-editor" name="text" maxlength="20000"${!svcOk('database') ? ' disabled' : ''}>${e(record.analysis?.minuta_resposta || '')}</textarea></div><div class="field"><label for="review-reason">Justificativa ou pendência</label><textarea id="review-reason" name="reason" required placeholder="Registre a justificativa da decisão."${!svcOk('database') ? ' disabled' : ''}></textarea></div><div class="form-error" id="review-error" role="alert"></div><div class="button-row"><button class="btn" type="submit" name="decision" value="aprovar"${!svcOk('database') ? ' disabled' : ''}>${icon('check', 16)}Aprovar e disponibilizar</button><button class="btn btn-secondary" type="submit" name="decision" value="complementar"${!svcOk('database') ? ' disabled' : ''}>Solicitar complementação</button><button class="btn btn-secondary" type="submit" name="decision" value="corrigir"${!svcOk('database') ? ' disabled' : ''}>Devolver para correção</button><button class="btn btn-danger" type="submit" name="decision" value="reprovar"${!svcOk('database') ? ' disabled' : ''}>Reprovar</button></div></form>` : ['respondida', 'em_correcao', 'reprovada', 'erro_processamento'].includes(record.status) ? `<form id="reopen-form" data-id="${e(id)}" data-version="${record.version}" class="mt-23"><div class="field"><label for="reopen-reason">Motivo para abrir nova revisão</label><input id="reopen-reason" name="reason" required maxlength="1000"${!svcOk('database') ? ' disabled' : ''}></div><button class="btn btn-secondary" type="submit"${!svcOk('database') ? ' disabled' : ''}>${icon('renew', 16)}Abrir nova revisão</button><p class="field-hint">Ao reabrir, a resposta anterior deixa de ser exibida até nova aprovação.</p></form>` : ''}</section>${record.reviews?.length ? `<section class="detail-section"><h2>Decisões registradas</h2><ul class="audit-list">${record.reviews.slice().reverse().map(r => `<li><strong>${e(r.by)}</strong> · ${e(datetime(r.at))}<br>${e(r.reason)}<br><span class="muted">Versão ${r.version} · ${e(r.decision)}</span></li>`).join('')}</ul></section>` : ''}` : ''}</div><aside class="aside-stack sticky-aside"><section class="panel" id="pedido-historico"><div class="panel-body"><h3>Histórico do atendimento</h3><ol class="timeline">${record.history.slice().reverse().map(h => `<li><strong>${e(h.label)}</strong><small>${e(datetime(h.at))}</small></li>`).join('')}</ol></div></section><section class="support-card">${icon('shield', 27)}<h3>Revisão humana obrigatória</h3><p>Toda resposta individual é revisada por um servidor antes da disponibilização.</p><p class="field-hint">Este protocolo acompanha o atendimento e não efetiva matrícula ou emissão oficial na unidade escolar.</p></section></aside></div>`;
+  const historyActionLabels = {
+    recebida: 'Solicitação recebida',
+    em_processamento: 'Em processamento',
+    aguardando_complementacao: 'Complementação solicitada',
+    aguardando_revisao: 'Encaminhado para revisão',
+    em_correcao: 'Devolvido para correção',
+    aprovada: 'Resposta aprovada',
+    respondida: 'Resposta disponibilizada',
+    reprovada: 'Atendimento reprovado',
+    erro_processamento: 'Erro de processamento',
+  };
+  const historyHtml = record.history.slice().reverse().map(h => {
+    const acao = historyActionLabels[h.situacao_nova] || statusLabel(h.situacao_nova) || h.label || 'Atualização';
+    const motivo = (h.label || '').trim();
+    const mostrarMotivo = motivo && motivo.toLowerCase() !== acao.toLowerCase();
+    return `<li><strong>${e(acao)}</strong>${mostrarMotivo ? `<span class="timeline-detail">${e(motivo)}</span>` : ''}<small>${e(datetime(h.at))}</small></li>`;
+  }).join('');
+
+  $('#main').innerHTML = heading(selected?.title || record.service_id, `Protocolo ${record.protocol} · Registrado em ${datetime(record.created_at)}`, button(reviewing ? 'Fila de revisão' : 'Solicitações', reviewing ? '#/revisoes' : '#/solicitacoes', 'folder', 'btn-secondary')) + statusExplanation(record, reviewing) + pending + `<div class="two-columns"><div class="panel"><section class="detail-section" id="pedido-informacoes"><div class="status-title"><h2>Informações do pedido</h2>${badge(record.status)}</div><p class="request-created-at field-hint">Registrado em ${e(datetime(record.created_at))}</p><dl class="definition-grid"><div><dt>Solicitante</dt><dd>${e(record.requester_name)}</dd></div><div><dt>Estudante</dt><dd>${e(record.student || 'Não informado')}</dd></div><div><dt>Finalidade</dt><dd>${e(record.purpose)}</dd></div><div><dt>Vínculo</dt><dd>${e(record.relationship || 'Não informado')}</dd></div>${fields.map(([key, value]) => `<div><dt>${e(selected?.fields.find(f => f.key === key)?.label || key)}</dt><dd>${e(value)}</dd></div>`).join('')}</dl></section><section class="detail-section"><h2>Descrição do atendimento</h2><p class="pre-wrap">${e(record.description)}</p></section><section class="detail-section" id="pedido-anexos"><h2>Documentos enviados <span class="count-pill">${record.attachments.length}</span></h2>${record.attachments.length ? `<ul class="file-list">${record.attachments.map(a => `<li class="file-item"><div class="file-row"><span class="file-badge">${icon(a.format === 'audio' ? 'mic' : 'file', 18)}</span><div class="file-meta"><div class="file-title"><a href="${e(a.url)}" target="_blank" rel="noopener noreferrer">${e(a.name)}</a></div><div class="file-size">${number(a.size / 1024)} KB · ${e(a.format)} · ${e(({ recebido: 'Recebido', extraido: 'Extraído', erro: 'Erro de leitura' })[a.status] || a.status)}${a.error ? ` (${e(a.error)})` : ''}</div></div><div class="file-actions"><a class="icon-button" href="${e(a.url)}" target="_blank" rel="noopener noreferrer" aria-label="Baixar ${e(a.name)}" title="Baixar documento">${icon('download', 16)}</a>${canComplement ? `<button class="icon-button icon-button-danger" type="button" data-delete-attachment="${e(a.id)}" data-attachment-name="${e(a.name)}" aria-label="Excluir ${e(a.name)}" title="Excluir documento da solicitação"${!svcOk('database') ? ' disabled' : ''}>${icon('trash', 16)}</button>` : ''}</div></div></li>`).join('')}</ul>` : '<p class="text-sm muted">Nenhum anexo enviado.</p>'}</section>${response}${!record.response ? `<section class="detail-section" id="pedido-resposta">${callout('A resposta será disponibilizada após a revisão humana.', 'blue')}</section>` : ''}${canComplement ? `<section class="detail-section"><h2>${record.status === 'recebida' ? 'Concluir envio' : 'Complementar informações'}</h2><form id="complement-form" data-id="${e(id)}"><div class="field"><label for="complement-text">Informações adicionais</label><textarea id="complement-text" name="text" required maxlength="5000" placeholder="Informe os dados solicitados pela equipe."${!svcOk('database') ? ' disabled' : ''}></textarea></div>${!svcOk('storage') ? callout('Envio de anexos bloqueado: armazenamento de arquivos (Silo) fora do ar.', 'warning') : ''}<label class="dropzone${!svcOk('storage') || !svcOk('database') ? ' is-disabled' : ''}" id="dropzone" for="request-files">${icon('upload', 25)}<p><strong>${!svcOk('storage') ? 'Anexos indisponíveis no momento' : 'Adicionar anexos'}</strong>${!svcOk('storage') ? '' : ' ou arraste para esta área'}</p><input id="request-files" type="file" multiple accept="${(state.meta.upload?.extensions || []).join(',')}"${!svcOk('storage') || !svcOk('database') ? ' disabled' : ''}></label><ul class="file-list" id="selected-files"></ul><div class="form-error" id="complement-error" role="alert"></div><div class="mt-17 button-row"><button class="btn" type="submit"${!svcOk('database') ? ' disabled' : ''}>Enviar complementação</button>${record.status === 'recebida' ? `<button class="btn btn-secondary" type="button" data-action="finalize-request"${!svcOk('database') ? ' disabled' : ''}>Concluir sem complementar</button>` : ''}</div></form></section>` : ''}${reviewing ? `<section class="detail-section" id="pedido-analise"><h2>Análise e minuta</h2><dl class="definition-grid"><div><dt>Versão em análise</dt><dd>${record.version}${record.analysis?.versao_esquema ? ` · Esquema ${e(record.analysis.versao_esquema)}` : ''}</dd></div><div><dt>Resultado proposto</dt><dd>${e(record.analysis?.resultado_proposto || 'Aguardando processamento')}</dd></div></dl>${extractedHtml}<div class="mt-20">${sourceList(record.analysis?.fontes || selected?.sources, { numbered: true })}</div>${canReview ? `<form id="review-form" data-id="${e(id)}" data-version="${record.version}" class="mt-23"><div class="field"><label for="review-draft">Minuta da resposta individual</label><textarea id="review-draft" class="report-editor" name="text" maxlength="20000"${!svcOk('database') ? ' disabled' : ''}>${e(record.analysis?.minuta_resposta || '')}</textarea></div><div class="field"><label for="review-reason">Justificativa ou pendência</label><textarea id="review-reason" name="reason" required placeholder="Registre a justificativa da decisão."${!svcOk('database') ? ' disabled' : ''}></textarea></div><div class="form-error" id="review-error" role="alert"></div><div class="button-row"><button class="btn" type="submit" name="decision" value="aprovar"${!svcOk('database') ? ' disabled' : ''}>${icon('check', 16)}Aprovar e disponibilizar</button><button class="btn btn-secondary" type="submit" name="decision" value="complementar"${!svcOk('database') ? ' disabled' : ''}>Solicitar complementação</button><button class="btn btn-secondary" type="submit" name="decision" value="corrigir"${!svcOk('database') ? ' disabled' : ''}>Devolver para correção</button><button class="btn btn-danger" type="submit" name="decision" value="reprovar"${!svcOk('database') ? ' disabled' : ''}>Reprovar</button></div></form>` : ['respondida', 'em_correcao', 'reprovada', 'erro_processamento'].includes(record.status) ? `<form id="reopen-form" data-id="${e(id)}" data-version="${record.version}" class="mt-23"><div class="field"><label for="reopen-reason">Motivo para abrir nova revisão</label><input id="reopen-reason" name="reason" required maxlength="1000"${!svcOk('database') ? ' disabled' : ''}></div><button class="btn btn-secondary" type="submit"${!svcOk('database') ? ' disabled' : ''}>${icon('renew', 16)}Abrir nova revisão</button><p class="field-hint">Ao reabrir, a resposta anterior deixa de ser exibida até nova aprovação.</p></form>` : ''}</section>${record.reviews?.length ? `<section class="detail-section"><h2>Decisões registradas</h2><ul class="audit-list">${record.reviews.slice().reverse().map(r => `<li><strong>${e(r.by)}</strong> · ${e(datetime(r.at))}<br>${e(r.reason)}<br><span class="muted">Versão ${r.version} · ${e(r.decision)}</span></li>`).join('')}</ul></section>` : ''}` : ''}</div><aside class="aside-stack sticky-aside"><section class="panel" id="pedido-historico"><div class="panel-body"><h3>Histórico do atendimento</h3><ol class="timeline">${historyHtml}</ol></div></section><section class="support-card">${icon('shield', 27)}<h3>Revisão humana obrigatória</h3><p>Toda resposta individual é revisada por um servidor antes da disponibilização.</p><p class="field-hint">Este protocolo acompanha o atendimento e não efetiva matrícula ou emissão oficial na unidade escolar.</p></section></aside></div>`;
   if (canComplement) setupAudioAttachments();
   if (['em_processamento', 'recebida'].includes(record.status)) pollTimer = setTimeout(async () => { try { const next = await api(`/solicitacoes/${id}`); if (token === routeVersion && next.status !== record.status) route(); } catch {} }, 12000);
 }
@@ -2370,7 +2417,16 @@ document.addEventListener('click', async event => {
         }
         break;
       }
-      case 'finalize-request': await api(`/solicitacoes/${state.current.id}/envio`, { method: 'POST', body: {} }); route(); toast('Envio concluído', 'success', 'Solicitação encaminhada para análise da equipe.'); break;
+      case 'finalize-request': {
+        const finalized = await api(`/solicitacoes/${state.current.id}/envio`, { method: 'POST', body: {} });
+        route();
+        if (finalized?.status === 'aguardando_complementacao') {
+          toast('Etapa ainda incompleta', 'warning', finalized.pending?.length ? `Ainda faltam informações obrigatórias: ${finalized.pending.join(' · ')}` : 'Preencha os dados pendentes para avançar para revisão.');
+        } else {
+          toast('Envio concluído', 'success', 'Solicitação encaminhada para análise da equipe.');
+        }
+        break;
+      }
       case 'submit-intake-request':
         await submitIntakeRequest(target);
         break;
@@ -2564,13 +2620,14 @@ document.addEventListener('submit', async event => {
       const original = await api(`/solicitacoes/${form.dataset.id}`);
       const pending = state.files.filter(f => !original.attachments.some(a => a.name === f.name && a.size === f.size));
       if (pending.length) { const files = new FormData(); pending.forEach(f => files.append('files', f)); await api(`/solicitacoes/${form.dataset.id}/anexos`, { method: 'POST', body: files }); }
+      let updated = null;
       try {
-        await api(`/solicitacoes/${form.dataset.id}/complementacoes`, { method: 'POST', body: { text: values.text } });
+        updated = await api(`/solicitacoes/${form.dataset.id}/complementacoes`, { method: 'POST', body: { text: values.text } });
       } catch (error) {
         if (error.status !== 503 || !error.payload?.retryable) throw error;
         await new Promise(resolve => setTimeout(resolve, 400));
         try {
-          await api(`/solicitacoes/${form.dataset.id}/retomar`, { method: 'POST', body: {} });
+          updated = await api(`/solicitacoes/${form.dataset.id}/retomar`, { method: 'POST', body: {} });
         } catch (retryError) {
           if (retryError.status !== 503 || typeof retryError.payload?.retryable !== 'boolean') throw retryError;
           toast('Complementação salva com ressalva', 'warning', retryError.message);
@@ -2578,7 +2635,20 @@ document.addEventListener('submit', async event => {
           return;
         }
       }
-      toast('Complementação enviada', 'success', 'As informações adicionais foram encaminhadas para nova análise.'); route();
+      if (updated?.status === 'aguardando_complementacao' || updated?.pending?.length) {
+        toast(
+          'Complementação incompleta',
+          'warning',
+          updated?.pending?.length
+            ? `A informação enviada não atendeu todas as pendências. Ainda falta: ${updated.pending.join(' · ')}`
+            : 'A etapa ainda não foi concluída. Envie os dados solicitados para seguir para revisão.',
+        );
+      } else if (updated?.status === 'erro_processamento') {
+        toast('Complementação salva com pendência', 'warning', 'Não foi possível concluir a análise desta complementação. Tente novamente.');
+      } else {
+        toast('Complementação concluída', 'success', 'Informações validadas e encaminhadas para análise da equipe.');
+      }
+      route();
     }
     if (form.id === 'review-form') {
       if (!submit?.value) throw new Error('Escolha uma das ações de revisão.');
@@ -2592,7 +2662,17 @@ document.addEventListener('submit', async event => {
       toast(reviewFeedback[0], reviewFeedback[1], reviewFeedback[2]);
       route();
     }
-    if (form.id === 'reopen-form') { await api(`/solicitacoes/${form.dataset.id}/correcoes`, { method: 'POST', body: { reason: values.reason, version: Number(form.dataset.version) } }); toast('Nova revisão aberta', 'warning', 'A resposta anterior foi ocultada até nova aprovação.'); route(); }
+    if (form.id === 'reopen-form') {
+      const prevHtml = submit ? submit.innerHTML : '';
+      if (submit) submit.textContent = 'Reabrindo e reanalisando…';
+      try {
+        await api(`/solicitacoes/${form.dataset.id}/correcoes`, { method: 'POST', body: { reason: values.reason, version: Number(form.dataset.version) } });
+        toast('Nova revisão aberta', 'warning', 'A resposta anterior foi ocultada até nova aprovação.');
+        route();
+      } finally {
+        if (submit?.isConnected) submit.innerHTML = prevHtml;
+      }
+    }
 
     if (form.id === 'report-review-form') {
       if (!submit?.value) throw new Error('Escolha uma das ações de revisão.');

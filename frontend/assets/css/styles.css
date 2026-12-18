@@ -467,3 +467,19 @@ body.menu-open{overflow:hidden}
   margin-top: 0;
   border-radius: 8px;
 }
+#pedido-historico .timeline {
+  max-height: 320px;
+  overflow-y: auto;
+  padding-left: 10px;
+  padding-right: 8px;
+  margin-left: 0;
+  scrollbar-gutter: stable;
+}
+.timeline-detail {
+  display: block;
+  font-size: .75rem;
+  color: var(--muted);
+  line-height: 1.45;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}

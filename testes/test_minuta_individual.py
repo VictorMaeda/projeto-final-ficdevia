@@ -210,3 +210,59 @@ def test_provedor_openai_corrige_citacao_ausente_automaticamente(monkeypatch):
     assert len(chamadas) == 2
     assert texto == "Procure a escola [1]."
     assert referencias == ["DOC-1"]
+
+
+def test_provedor_openai_usa_alias_curto_para_chunk_longo_e_fallback_limpa_html(monkeypatch):
+    id_longo = "WEB_SED08_03:chunk:3be5bcd774c5ed5262bf51543172b45b80070d2fad28249f74f8d82c8e32e23b"
+    consulta_html = ConsultaDocumental(
+        estado="evidencia",
+        evidencias=[
+            Evidencia(
+                id=id_longo,
+                title="Portal MT — EJA",
+                content=(
+                    '-align-justify\\"><br></p><ul><li>Matrícula na EJA por área de conhecimento.</li></ul>", '
+                    '"title": "Quem pode utilizar?", "updated_at": "2024-05-23T13:58:43.452Z"}'
+                ),
+                url="/api/acervo/WEB_SED08_03/documento",
+            )
+        ],
+    )
+    # 1. Fallback deterministico limpa HTML e metadados JSON
+    _, texto_det, refs_det = redigir_minuta(dicionario(), consulta_html)
+    assert "<ul>" not in texto_det and "updated_at" not in texto_det
+    assert "Matrícula na EJA por área de conhecimento." in texto_det
+    assert refs_det == [id_longo]
+
+    # 2. Provedor OpenAI usa alias F1 no prompt e restaura ID longo na validacao
+    def responder(request):
+        corpo = json.loads(request.content.decode("utf-8"))
+        assert "F1" in corpo["messages"][1]["content"]
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "resultado_proposto": "Orientar sobre matrícula EJA",
+                                    "minuta_resposta": "A matrícula na EJA pode ser por área de conhecimento [F1].",
+                                    "referencias": ["F1"],
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(
+        minuta_individual,
+        "OpenAI",
+        lambda **kwargs: OpenAI(http_client=httpx.Client(transport=httpx.MockTransport(responder)), **kwargs),
+    )
+    provedor = minuta_individual.ProvedorOpenAIRedacao(chave="teste-local", modelo="gpt-4o-mini", timeout=10)
+    _, texto_ia, refs_ia = redigir_minuta(dicionario(), consulta_html, provedor=provedor)
+    assert texto_ia == "A matrícula na EJA pode ser por área de conhecimento [1]."
+    assert refs_ia == [id_longo]

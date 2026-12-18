@@ -137,6 +137,7 @@ class ProcessadorSolicitacaoDados:
                 DicionarioRespostaTabela.versao == solicitacao.versao_atual,
             )
         )
+        precisa_nova_versao = False
         if ja_existe_versao is not None:
             dic_existente = DicionarioResposta.model_validate(ja_existe_versao.dados_json)
             if dic_existente.situacao != SituacaoSolicitacao.ERRO_PROCESSAMENTO:
@@ -166,8 +167,7 @@ class ProcessadorSolicitacaoDados:
                 ):
                     return dic_existente
             else:
-                # Preserva a versão legada com erro e abre uma nova versão limpa.
-                solicitacao.versao_atual += 1
+                precisa_nova_versao = True
 
         if SituacaoSolicitacao(solicitacao.situacao) in (
             SituacaoSolicitacao.RECEBIDA,
@@ -184,6 +184,10 @@ class ProcessadorSolicitacaoDados:
                 motivo="Inicio do processamento de dados e extracao documental",
                 autor_id=autor_id,
             )
+
+        if precisa_nova_versao:
+            # Preserva a versão legada com erro e abre a nova versão já em em_processamento.
+            solicitacao.versao_atual += 1
 
         ja_existe_versao = self.sessao.scalar(
             select(DicionarioRespostaTabela).where(

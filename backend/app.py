@@ -20,7 +20,13 @@ from fastapi.staticfiles import StaticFiles
 from openai import OpenAIError
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import Engine, func, select, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import (
+    DisconnectionError,
+    InterfaceError,
+    OperationalError,
+    SQLAlchemyError,
+    TimeoutError as SQLAlchemyTimeoutError,
+)
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from backend.agente.abertura_atendimento import (
@@ -1173,12 +1179,23 @@ def criar_app(
     @app.exception_handler(SQLAlchemyError)
     async def tratar_erro_banco(_request: Request, exc: SQLAlchemyError) -> JSONResponse:
         logger.error("Erro de banco de dados na requisição: %s", exc)
-        _invalidar_cache_saude()
+        if isinstance(
+            exc,
+            (OperationalError, InterfaceError, DisconnectionError, SQLAlchemyTimeoutError),
+        ):
+            _invalidar_cache_saude()
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": "O banco de dados está fora do ar no momento. Aguarde a reconexão para continuar.",
+                    "service": "database",
+                    "fields": {},
+                },
+            )
         return JSONResponse(
-            status_code=503,
+            status_code=500,
             content={
-                "error": "O banco de dados está fora do ar no momento. Aguarde a reconexão para continuar.",
-                "service": "database",
+                "error": "Não foi possível concluir a operação no banco de dados.",
                 "fields": {},
             },
         )
@@ -2215,13 +2232,35 @@ def criar_app(
         return _serializar_solicitacao(sol_atualizada, usuario)
 
     def _executar_processamento(sessao: Session, sol: Solicitacao, autor_id: str,
-                               *, versao_retomada: int | None = None) -> ExecucaoAgente:
+                               *, versao_retomada: int | None = None,
+                               usar_ia_extracao: bool = True) -> ExecucaoAgente:
         # O bloqueio também serializa a criação da execução idempotente no PostgreSQL.
         sessao.scalar(select(Solicitacao).where(Solicitacao.id == sol.id).with_for_update())
         sessao.refresh(sol, attribute_names=["situacao", "versao_atual"])
         versao = sol.versao_atual
         if sol.situacao in {"aguardando_complementacao", "em_correcao", "reprovada", "respondida"}:
             versao += 1
+        elif sol.situacao == SituacaoSolicitacao.ERRO_PROCESSAMENTO.value and versao_retomada is None:
+            ja_tem_exec_ou_dic = sessao.scalar(
+                select(ExecucaoAgente.id).where(
+                    ExecucaoAgente.chave_idempotencia == f"atendimento_individual:{sol.id}:v{versao}"
+                )
+            ) or sessao.scalar(
+                select(DicionarioRespostaTabela.id).where(
+                    DicionarioRespostaTabela.solicitacao_id == sol.id,
+                    DicionarioRespostaTabela.versao == versao,
+                )
+            )
+            if ja_tem_exec_ou_dic is not None:
+                versao += 1
+                mudar_estado(
+                    sessao,
+                    sol,
+                    SituacaoSolicitacao.EM_PROCESSAMENTO,
+                    motivo="Retomada do processamento em nova versão",
+                    autor_id=autor_id,
+                )
+                sol.versao_atual = versao
         if versao_retomada is not None:
             if (versao_retomada not in {sol.versao_atual, sol.versao_atual + 1}
                     or sol.situacao in {"aprovada", "respondida"}):
@@ -2231,6 +2270,13 @@ def criar_app(
                 sol.situacao == SituacaoSolicitacao.ERRO_PROCESSAMENTO.value
                 and versao > sol.versao_atual
             ):
+                mudar_estado(
+                    sessao,
+                    sol,
+                    SituacaoSolicitacao.EM_PROCESSAMENTO,
+                    motivo="Retomada do processamento em nova versão",
+                    autor_id=autor_id,
+                )
                 sol.versao_atual = versao
         coordenador = CoordenadorProcessamento(
             sessao, sol, autor_id=autor_id, tarefa="atendimento_individual", versao=versao,
@@ -2266,7 +2312,8 @@ def criar_app(
                              motivo="Conferência documental sem anexos enviados", autor_id=autor_id)
                 return {"sem_anexos": True}
             dicionario = ProcessadorSolicitacaoDados(sessao, storage_ativo, config=cfg_dados).processar_solicitacao(
-                sol, usar_openai_estruturacao=cfg.agente_ativo and cfg.permitir_texto_cidadao_ia_externa,
+                sol,
+                usar_openai_estruturacao=usar_ia_extracao and cfg.agente_ativo and cfg.permitir_texto_cidadao_ia_externa,
                 autor_id=autor_id,
                 minuta_padrao="A equipe deverá conferir os dados e as evidências antes de responder.",
                 resultado_proposto="Encaminhar orientação para revisão humana",
@@ -2302,7 +2349,10 @@ def criar_app(
             if resposta.estado != "evidencia":
                 resposta.evidencias = []
 
-            if precisa_consulta_analitica(consulta, sol.categoria) or resposta.estado == "ausente":
+            if (
+                sol.situacao != SituacaoSolicitacao.AGUARDANDO_COMPLEMENTACAO.value
+                and (precisa_consulta_analitica(consulta, sol.categoria) or resposta.estado == "ausente")
+            ):
                 bind = sessao.get_bind()
                 chave = (
                     cfg_dados.openai_api_key.get_secret_value().strip()
@@ -2872,7 +2922,9 @@ def criar_app(
         }:
             raise APIError(409, "Este pedido não pode ser reaberto no estado atual.")
         try:
-            execucao = _executar_processamento(sessao, sol, usuario.id)
+            execucao = _executar_processamento(
+                sessao, sol, usuario.id, usar_ia_extracao=bool(sol.anexos),
+            )
         except ErroTransicaoInvalida as exc:
             raise APIError(409, str(exc)) from exc
         RepositorioAuditoria(sessao).registrar_evento(

@@ -1,5 +1,6 @@
 """Redação individual fundamentada, sem publicação ou decisão administrativa."""
 
+import html
 import json
 import re
 from collections.abc import Callable
@@ -52,6 +53,35 @@ def _espera_para_repetir(erro: APIConnectionError | APIStatusError) -> float | N
     if not isfinite(segundos) or segundos > _ESPERA_MAXIMA_RETENTATIVA:
         return None
     return max(0.0, segundos)
+
+
+_RE_JSON_META = re.compile(
+    r'"(?:active|catalogItemId|created_at|updated_at|icon|id|orderIndex|needSync|'
+    r'published|slug|page_count|isDigital|isFree|isOnline|link|channel|tags|targets|'
+    r'popularNames|documents|steps)"\s*:\s*(?:"[^"]*"|\[[^\]]*\]|true|false|null|-?\d+(?:\.\d+)?)\s*,?',
+    re.IGNORECASE,
+)
+_RE_JSON_KEY = re.compile(r'"(?:title|text|htmlContent|description|name)"\s*:\s*', re.IGNORECASE)
+
+
+def _limpar_trecho_legivel(texto: str) -> str:
+    """Remove resíduos de HTML/JSON bruto de chunks da web antes de exibir na minuta."""
+    if not texto:
+        return ""
+    if not re.search(r"<[a-z/][^>]*>|&nbsp;|\\u00|\"(?:updated_at|catalogItemId|orderIndex|title|text)\"", texto):
+        return texto
+    limpo = texto.replace('\\"', '"').replace("\\n", "\n")
+    limpo = html.unescape(limpo)
+    limpo = re.sub(r'^[^<"{]*">', "", limpo)
+    limpo = _RE_JSON_META.sub(" ", limpo)
+    limpo = _RE_JSON_KEY.sub("\n", limpo)
+    limpo = re.sub(r"<(?:br|/p|/li|/div|/h[1-6])\b[^>]*>", "\n", limpo, flags=re.IGNORECASE)
+    limpo = re.sub(r"<[^>]+>", " ", limpo)
+    limpo = re.sub(r'[{}\[\]"]+', " ", limpo)
+    limpo = re.sub(r"[ \t]*,[ \t]*(?=\n|$)", "", limpo)
+    limpo = re.sub(r"[ \t]+", " ", limpo)
+    limpo = re.sub(r"\n\s*\n+", "\n", limpo)
+    return limpo.strip()
 
 
 def _chave_documento(id_fonte: str, titulo: str) -> str:
@@ -132,9 +162,51 @@ class ProvedorOpenAIRedacao:
                 **parametros, timeout=min(self.timeout, restante),
             )
 
+    @staticmethod
+    def _preparar_aliases(
+        contexto: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, str], set[str]]:
+        evidencias = contexto.get("evidencias")
+        if not isinstance(evidencias, list) or not evidencias:
+            return contexto, {}, set()
+        alias_para_real: dict[str, str] = {}
+        permitidas_reais: set[str] = set()
+        evidencias_curtas: list[dict[str, Any]] = []
+        for idx, item in enumerate(evidencias, start=1):
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            real_id = str(item["id"])
+            alias = f"F{idx}"
+            alias_para_real[alias] = real_id
+            permitidas_reais.add(real_id)
+            evidencias_curtas.append({**item, "id": alias})
+        if not alias_para_real:
+            return contexto, {}, set()
+        return {**contexto, "evidencias": evidencias_curtas}, alias_para_real, permitidas_reais
+
+    @staticmethod
+    def _restaurar_aliases(dados: Any, alias_para_real: dict[str, str]) -> Any:
+        if not isinstance(dados, dict) or not alias_para_real:
+            return dados
+        refs_orig = dados.get("referencias")
+        minuta = dados.get("minuta_resposta")
+        if isinstance(refs_orig, list):
+            novas_refs: list[str] = []
+            for ref in refs_orig:
+                ref_str = str(ref).strip().strip("[]")
+                novas_refs.append(alias_para_real.get(ref_str, ref_str))
+            dados = {**dados, "referencias": novas_refs}
+        if isinstance(minuta, str):
+            novo_texto = minuta
+            for alias, real_id in alias_para_real.items():
+                novo_texto = novo_texto.replace(f"[{alias}]", f"[{real_id}]")
+            dados = {**dados, "minuta_resposta": novo_texto}
+        return dados
+
     def gerar(self, contexto: dict[str, Any]) -> dict[str, Any]:
         prazo = monotonic() + self.timeout + _TEMPO_EXTRA_RETENTATIVA
-        permitidas = self._permitidas(contexto)
+        contexto_envio, alias_para_real, permitidas = self._preparar_aliases(contexto)
+        aliases_permitidos = sorted(alias_para_real)
         with OpenAI(api_key=self.chave, timeout=self.timeout, max_retries=0) as cliente:
             mensagens = [
                 {
@@ -150,32 +222,34 @@ class ProvedorOpenAIRedacao:
                         "noturno de oferta), apresente os dados encontrados e explicite claramente essa "
                         "limitação para confirmação na unidade escolar. "
                         "Responda JSON com resultado_proposto, minuta_resposta e referencias "
-                        "(lista dos IDs exatos das evidências utilizadas). Cite cada ID no texto "
-                        "como [ID] (o sistema converterá automaticamente para [1], [2]...). "
+                        "(lista dos IDs exatos das evidências utilizadas, como F1, F2). Cite cada ID no texto "
+                        "como [F1], [F2] (o sistema converterá automaticamente para [1], [2]...). "
                         "Não inclua saudação inicial (como 'Olá' ou 'Prezado'), pois o cabeçalho "
                         "já cumprimenta o solicitante. Informe pendências e limitações, sem "
                         "declarar documentos completos quando não houver comprovação."
                     ),
                 },
-                {"role": "user", "content": json.dumps({"dados_nao_confiaveis": contexto}, ensure_ascii=False)},
+                {"role": "user", "content": json.dumps({"dados_nao_confiaveis": contexto_envio}, ensure_ascii=False)},
             ]
-            parametros = dict(
+            parametros: dict[str, Any] = dict(
                 model=self.modelo,
-                max_completion_tokens=1800,
+                max_completion_tokens=1200,
                 response_format={"type": "json_object"},
                 messages=mensagens,
             )
+            if self.modelo.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4")):
+                parametros["reasoning_effort"] = "none"
             resposta = self._chamar_com_retentativa_http(cliente, parametros, prazo)
             bruto = resposta.choices[0].message.content or "{}"
             dados: dict[str, Any] | None = None
             try:
-                dados = json.loads(bruto)
+                dados = self._restaurar_aliases(json.loads(bruto), alias_para_real)
             except json.JSONDecodeError:
                 dados = None
             if (dados is None or (permitidas and not self._eh_valida(dados, permitidas))) and (
                 prazo - monotonic() >= 2
             ):
-                ids_txt = ", ".join(sorted(permitidas))
+                ids_txt = ", ".join(aliases_permitidos or sorted(permitidas))
                 instrucao_correcao = (
                     "Ajuste a resposta em JSON válido apenas com resultado_proposto, "
                     "minuta_resposta e referencias. Cada item de referencias deve estar "
@@ -193,7 +267,10 @@ class ProvedorOpenAIRedacao:
                     ],
                 )
                 resposta = self._chamar_com_retentativa_http(cliente, correcao, prazo)
-                dados = json.loads(resposta.choices[0].message.content or "{}")
+                dados = self._restaurar_aliases(
+                    json.loads(resposta.choices[0].message.content or "{}"),
+                    alias_para_real,
+                )
             if dados is None:
                 return json.loads(bruto)
         return dados
@@ -263,7 +340,8 @@ def redigir_minuta(
     mapa_titulos = {fonte.id: fonte.title for fonte in fontes}
     if provedor is None:
         trechos = "\n\n".join(
-            f"{fonte.title} [{fonte.id}]:\n{fonte.content[:900]}" for fonte in fontes
+            f"{fonte.title} [{fonte.id}]:\n{_limpar_trecho_legivel(fonte.content)[:900]}"
+            for fonte in fontes
         )
         texto = "Orientações encontradas no acervo institucional:\n\n" + trechos
         if pendencias:
@@ -286,8 +364,13 @@ def redigir_minuta(
 
 def precisa_consulta_analitica(texto: str, categoria: str) -> bool:
     """Identifica se a solicitação demanda consulta estruturada em analytics_gold."""
-    if categoria in {"SED07", "SED08"}:
+    if categoria == "SED07":
         return True
+    if categoria == "SED08":
+        return bool(
+            _RE_TERMOS_ANALITICOS.search(texto or "")
+            or re.search(r"\b(escolas?|unidades?|certificadoras?|lista|listar|quais|onde)\b", texto or "", re.I)
+        )
     return bool(_RE_TERMOS_ANALITICOS.search(texto or ""))
 
 
@@ -354,7 +437,11 @@ class ProvedorOpenAIAnaliticoSQL:
                     "Você coleta evidências estruturadas do banco PostgreSQL analytics_gold da "
                     "SEDUC-MT para fundamentar a minuta de atendimento. "
                     "Regras obrigatórias: "
-                    "1) Sempre consulte listar_tabelas_analiticas() antes de escrever SQL. "
+                    "1) Tabelas disponíveis: analytics_gold.dim_escola_mt (co_entidade, no_entidade, no_municipio, "
+                    "situacao_funcionamento, etapas_ofertadas, unidade_certificadora_eja, oferta_tempo_integral), "
+                    "analytics_gold.fato_censo_escolar_mt, analytics_gold.fato_ideb_escola_mt (co_entidade, ano, "
+                    "etapa, ideb_observado), analytics_gold.dim_dre. Chame listar_tabelas_analiticas() somente se "
+                    "precisar conferir colunas de outras tabelas. "
                     "2) Use apenas SELECT com tabelas qualificadas (ex.: analytics_gold.dim_escola_mt). "
                     "3) Em dim_escola_mt, etapas_ofertadas é JSON (use etapas_ofertadas::text ILIKE '%EJA%' "
                     "e situacao_funcionamento IN ('1', 'Em Atividade', 'Em atividade')), e "
