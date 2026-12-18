@@ -17,7 +17,7 @@ Consolidação dos entregáveis exigidos na **Seção 11** de `documentos desafi
 | Acervo e instruções de indexação | `acervo docs seduc/`, `engenharia_dados/catalogo/`, `docs/arquitetura/guia-integracao-rf05.md`, `README.md` |
 | Documentação da arquitetura e do agente (PEAS) | `docs/agente/agente-agno.md`, `docs/agente/guia-integracao-rf11.md`, `docs/arquitetura/decisoes-rf05-rf08-rf11.md` |
 | Dashboard gerencial (Superset) | `superset/README.md`, `superset/assets/`, `superset/gestor-local/` |
-| Matriz de testes e evidências | Seção 2 deste documento + suíte automatizada em `testes/` (`pytest`) |
+| Matriz de testes e evidências | Seção 2 deste documento + suíte automatizada em `testes/` (`pytest`) + capturas em `docs/projeto/evidencias/` |
 | Relatório técnico (limitações, custos e riscos) | Seção 3 deste documento |
 
 ---
@@ -44,6 +44,13 @@ A suíte contém cenários com resultados esperados para login e isolamento, ane
 Os exemplos principais estão em `testes/test_integracao_web_dados.py` e `testes/test_seguranca_e_fluxos_portal.py`. Para executar a demonstração integrada, cadastre um pedido fictício, anexe um documento fictício, conclua o envio, revise e aprove a resposta como servidor e confirme a visualização pelo titular. Em seguida, gere um relatório, registre uma decisão e confira a versão. O cadastro de fontes exige banco, Silo e credenciais de indexação configurados.
 
 **Registro das verificações:** a suíte automatizada (`pytest`) cobre os fluxos de entrada, extração multiformato, RAG, geração de minutas, revisão humana e segurança, e os painéis do Superset contam com validação estática em `superset/scripts/validate_assets.py`. A execução integrada com PostgreSQL, Silo, OpenAI e Superset depende da disponibilidade e configuração desses serviços no ambiente.
+
+**Evidências visuais do ambiente em execução (`docs/projeto/evidencias/`):**
+- **Abertura e entrada multiformato (`RF01`–`RF03`):** `01a-nova-solicitacao-formulario.png`, `01b-nova-solicitacao-anexo-audio.png`, `02a-acompanhamento-cidadao-audio-extraido.png`, `02b-acompanhamento-cidadao-bloqueio-revisao.png`
+- **Extração, revisão humana e entrega controlada (`RF03`, `RF09`, `RF10`):** `03a-revisao-servidor-campos-e-verificacoes.png`, `03b-revisao-servidor-extracao-e-fontes.png`, `03c-revisao-servidor-minuta-e-decisao.png`, `03d-revisao-servidor-aprovada-toast.png`, `04a-resposta-oficial-cidadao-topo.png`, `04b-resposta-oficial-aprovada-e-avaliacao.png`
+- **Chatbot RAG e localização de escolas (`RF05`, `RF06`, `RF11`, `SED07`):** `05-chatbot-rag-e-consulta-protocolo.png`, `06a-escolas-mapa-e-filtros.jpg`, `06b-escolas-lista-e-ideb.png`
+- **Dashboard Superset e relatórios gerenciais (`RF07`–`RF09`):** `07a-indicadores-superset-topo.png`, `07b-indicadores-superset-graficos.png`, `08a-relatorios-lista-e-filtros.png`, `08b-relatorio-minuta-aprovada.png`, `08c-relatorio-indicadores-evolucao.png`, `08d-relatorio-indicadores-detalhes.png`
+- **Acervo oficial e perfis de acesso (`RF05`, `RF12`):** `09-documentos-e-fontes-acervo.png`, `10-usuarios-gestao-perfis.png`
 
 Para gerar evidência executável atualizada na máquina local:
 ```bash
